@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5f7">
+  <title>BrewScribe</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#composer">Skip to recording</a>
+<header class="app-header">
+  <div><h1>BrewScribe</h1><p>Your brew day, recorded.</p></div>
+  <span class="badge">Local pre-alpha</span>
+</header>
+<main>
+  <section class="connection" aria-label="Connection and local storage">
+    <div><p id="status" role="status" aria-live="polite" aria-atomic="true">Opening local storage...</p></div>
+    <button id="sync" class="secondary" type="button" disabled hidden>Retry connection</button>
+  </section>
+  <p id="clock-warning" class="notice">Server clock confidence has not been checked. Recorded times may be unreliable.</p>
+  <p id="error" role="alert" hidden></p>
+
+  <section class="card log-overview" aria-labelledby="log-title">
+    <div class="section-heading">
+      <div><p class="eyebrow">BREW LOG</p><h2 id="log-title" tabindex="-1">Ready when you are</h2></div>
+      <span id="log-badge" class="badge">Not started</span>
+    </div>
+    <p id="day-state" class="muted">Start a log to keep measurements, additions, and notes together. No recipe or targets required.</p>
+    <label for="days">Open or previous log</label>
+    <select id="days" disabled aria-describedby="log-choice-help"><option value="">No saved logs yet</option></select>
+    <button id="open-log" class="secondary" type="button" disabled>Open log</button>
+    <p id="log-choice-help" class="muted">Choose a log, then Open log. Other actions use the log named above.</p>
+    <div class="actions">
+      <button id="close" class="secondary caution" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
+      <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
+      <button id="return-open" class="secondary" type="button" hidden>Return to open log</button>
+      <button id="download" class="secondary" type="button" disabled hidden>Download summary ZIP</button>
+    </div>
+    <p id="finish-help" class="muted" hidden>Finishes this log only. It does not stop CraftBeerPi or your equipment.</p>
+    <p id="summary-state" class="muted"></p>
+    <div class="new-log">
+      <h3>Start a new brew day</h3>
+      <form id="start-form">
+        <label id="new-log-name" for="brew-name">Brew name
+          <input id="brew-name" maxlength="256" placeholder="Brew day" autocomplete="off">
+        </label>
+        <button id="start" type="submit" disabled>Start brew log</button>
+      </form>
+      <p id="start-help" class="muted">You can brew manually or follow a CraftBeerPi recipe.</p>
+    </div>
+    <details id="log-tools">
+      <summary>Local backup &amp; export details</summary>
+      <div class="details-body">
+        <div class="actions">
+          <button id="backup" class="secondary" type="button" disabled>Download local backup</button>
+        </div>
+        <p class="muted">Closing copies temperatures from CraftBeerPi's existing logs. A summary may still be missing entries held by other offline devices. A local backup includes only this device's records.</p>
+      </div>
+    </details>
+  </section>
+
+  <div class="brew-workspace">
+    <div class="record-column">
+      <section id="composer" class="card composer" aria-labelledby="record-heading" tabindex="-1">
+        <div class="section-heading">
+          <div><h2 id="record-heading">Stage worksheet</h2></div>
+          <a id="jump-history" class="secondary-link" href="#history-heading">Review recent entries</a>
+        </div>
+        <p id="recording-availability" class="notice">Start a brew log above to record your first entry.</p>
+          <fieldset id="recording-fields" disabled>
+            <legend class="sr-only">Stage readings, additions and notes</legend>
+            <nav class="stage-navigation" aria-label="Brew-day stage navigation" aria-describedby="stage-navigation-help">
+              <p id="stage-position" class="eyebrow">NO STAGE SELECTED</p>
+              <h3 id="stage-title" tabindex="-1">General entry</h3>
+              <div class="stage-actions">
+                <button id="previous-stage" type="button" class="secondary" disabled>Previous stage</button>
+                <button id="next-stage" type="button" class="secondary">Next stage</button>
+              </div>
+              <div class="reading-jumps" role="group" aria-label="Go to a reading">
+                <a id="jump-volume" class="secondary-link" href="#volume">Volume</a>
+                <a id="jump-gravity" class="secondary-link" href="#gravity">Gravity</a>
+                <a id="jump-ph" class="secondary-link" href="#ph">pH</a>
+              </div>
+              <p id="stage-records" class="muted">Choose a stage to see its recorded entries.</p>
+            </nav>
+            <div class="context-field">
+              <label for="context">Brew-day stage <span class="optional">(optional)</span></label>
+              <select id="context" aria-describedby="recording-context"><option value="">General entry - no checkpoint</option></select>
+              <div class="context-description">
+                <p id="recording-context" class="muted" hidden></p>
+                <button id="clear-context" type="button" class="quiet" hidden>Clear checkpoint</button>
+              </div>
+              <p id="context-status" class="muted" role="status"></p>
+              <section id="recipe-work" class="recipe-work" aria-labelledby="recipe-heading">
+                <div class="section-heading"><h3 id="recipe-heading">Recipe reminders</h3><span id="prompt-count" class="badge">0</span></div>
+                <p id="recipe-status" class="muted"></p>
+                <div id="recipe-prompts"></div>
+                <p id="recipe-reference-summary" class="muted" hidden></p>
+                <details id="earlier-reminders"><summary>Earlier &amp; addressed reminders</summary><div id="recipe-earlier"></div></details>
+                <details id="recipe-facts"><summary>Planned recipe water &amp; grist</summary>
+                  <p class="muted">Recipe values, not actual readings or doses. Nothing here changes your log.</p>
+                  <ul id="recipe-reference-values"></ul><p id="recipe-reference-availability" class="muted"></p>
+                </details>
+                <details class="recipe-detail"><summary>Recipe steps &amp; observation details</summary>
+                  <ol id="recipe-steps"></ol>
+                  <p class="muted">The server observes steps once a second while a log is open; this page refreshes at each sync (normally every 15 seconds). Offline, the last saved observations are shown. Times are observations, not an exact reconstruction. A recorded response addresses a reminder, not the whole stage. Recipe finished is a log-closing notice, not a missing measurement.</p>
+                </details>
+              </section>
+            </div>
+            <div class="vessel-field">
+              <label id="vessel-label" for="vessel">Vessel</label>
+              <select id="vessel" disabled aria-describedby="vessel-status"><option value="">Loading configured vessels...</option></select>
+              <p id="vessel-status" class="muted">Connect to CraftBeerPi to load its configured vessels.</p>
+              <p id="transfer-vessel-help" class="muted" hidden>For final transfer, a suggested Boil Kettle is the source, not a received volume. Choose the vessel you actually measured above, whether source or configured receiver. No destination is inferred.</p>
+              <p id="addition-target-warning" class="notice" hidden></p>
+              <button id="use-mash-vessel" type="button" class="secondary" hidden>Use recipe mash vessel</button>
+              <label id="confirm-mash-target-label" class="checkbox-label" hidden><input id="confirm-mash-target" type="checkbox"><span id="confirm-mash-target-text">I have checked the actual target vessel for this addition.</span></label>
+            </div>
+          <form id="entry-form" novalidate aria-label="Volume, gravity and pH readings">
+            <p class="muted">Enter any readings you took. Save one or several together; blank readings are not recorded.</p>
+            <div id="reading-actions" class="save-row" role="group" aria-label="Reading actions">
+              <button id="save" type="submit" disabled aria-describedby="reading-destination">Save readings</button>
+              <button id="clear-readings" type="button" class="quiet" aria-label="Clear unsaved readings">Clear</button>
+              <p id="reading-destination" class="save-destination"></p>
+              <p id="save-status" class="save-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            </div>
+            <div id="reading-errors" class="field-error" role="alert" hidden></div>
+            <div class="reading-groups">
+            <fieldset id="volume-group" class="reading-group">
+              <legend>Volume</legend>
+              <div class="field-grid">
+              <label for="volume-unit">Volume unit<select id="volume-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
+              <div><label for="volume">Volume</label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
+              </div>
+              <p class="muted">Your volume unit is remembered on this browser for fresh stages and reloads. Returning drafts keep their own unit.</p>
+              <p id="flow" class="calculation" hidden></p>
+              <section id="flow-trend" class="flow-trend" aria-labelledby="flow-heading" hidden>
+                <div class="section-heading"><h3 id="flow-heading">Net volume-change rate</h3><span id="flow-rate-unit" class="muted"></span></div>
+                <div id="flow-plot">
+                  <div class="flow-graph">
+                    <div class="flow-scale" aria-hidden="true"><span id="flow-high"></span><span id="flow-low"></span></div>
+                    <svg id="flow-chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-labelledby="flow-chart-title flow-chart-description"></svg>
+                  </div>
+                  <div class="flow-direction muted" aria-hidden="true"><span>Earlier intervals</span><span>Latest</span></div>
+                </div>
+                <details id="flow-values-details"><summary>Flow values</summary>
+                  <p class="muted">Average net volume change between saved readings, not an instantaneous pump rate. Negative values mean the vessel volume decreased.</p>
+                  <table class="flow-table"><thead><tr><th scope="col">Interval</th><th id="flow-rate-column" scope="col">Rate</th><th scope="col">Elapsed</th></tr></thead><tbody id="flow-values"></tbody></table>
+                </details>
+                <details id="flow-warning-details" hidden><summary>Interval limits &amp; timing gaps</summary><ul id="flow-warnings" class="muted"></ul></details>
+              </section>
+              <details class="field-help"><summary>About volume &amp; flow</summary><p class="muted">Volume change uses saved readings for this vessel, unit and temperature basis, including readings waiting to sync. A per-minute average is shown only within the same stage and over at least one minute; shorter or cross-stage spot checks show the actual volume change and elapsed interval, not a runoff rate. Across browser reloads or devices, readings are compared in receipt order with elapsed time unknown; no rate is inferred.</p></details>
+            </fieldset>
+            <fieldset id="gravity-group" class="reading-group">
+              <legend>Gravity</legend>
+              <div class="field-grid">
+                <label for="instrument">Instrument<select id="instrument"><option value="refractometer">Refractometer</option><option value="hydrometer">Hydrometer</option></select></label>
+                <label for="scale">Scale<select id="scale"><option value="brix">Brix</option><option value="sg">Specific gravity</option></select></label>
+              </div>
+              <p class="muted">Your gravity instrument and scale are remembered on this browser for fresh stages and reloads. Existing stage drafts keep their own choices.</p>
+              <label for="gravity">Gravity reading</label>
+              <input id="gravity" type="number" inputmode="decimal" step="any" placeholder="e.g. 12 Brix" aria-describedby="gravity-conversion">
+              <div id="refractometer-fields" hidden>
+                <details class="instrument-summary"><summary>Refractometer setup &amp; estimate details</summary>
+                  <p id="instrument-summary" class="muted">No refractometer setup saved on this browser. You can save raw Brix; corrected dilution advice needs your instrument setup.</p>
+                  <button id="change-instrument" type="button" class="quiet">Set up refractometer</button>
+                </details>
+                <label id="atc-confirmation" class="checkbox-label" hidden><input id="atc-range" type="checkbox"> For this reading, the sample and prism have equalized and are within my meter's stated ATC range.</label>
+                <output id="gravity-conversion" class="calculation" hidden></output>
+                <button id="use-gravity" type="button" class="secondary" disabled hidden>Use SG in dilution calculator</button>
+                <details class="field-help"><summary>About this SG estimate</summary>
+                  <p class="muted">For unfermented wort, 0-40 Brix. Raw readings and the setup used are retained in each entry. No generic temperature adjustment is invented. Without confirmed ATC, enter the gravity sample/prism temperature below; it must match your saved calibration temperature for dilution advice.</p>
+                </details>
+              </div>
+              <p id="hydrometer-help" class="muted" hidden>Original readings are retained. Hydrometer temperature correction is not yet implemented.</p>
+              <div class="field-grid sample-fields">
+                <label for="gravity-temperature-unit">Gravity temperature unit<select id="gravity-temperature-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select></label>
+                <div><label for="gravity-temperature">Gravity sample temperature <span class="optional">(optional)</span></label><input id="gravity-temperature" type="number" inputmode="decimal" step="any"></div>
+              </div>
+            </fieldset>
+            <fieldset id="ph-group" class="reading-group">
+              <legend>pH</legend>
+              <label for="ph">pH reading</label>
+              <input id="ph" type="number" inputmode="decimal" min="0" max="14" step="any" placeholder="e.g. 5.35" aria-describedby="ph-help">
+              <div class="field-grid sample-fields">
+                <label for="ph-temperature-unit">pH temperature unit<select id="ph-temperature-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select></label>
+                <div><label for="ph-temperature">pH sample temperature <span class="optional">(optional)</span></label><input id="ph-temperature" type="number" inputmode="decimal" step="any"></div>
+              </div>
+              <p id="stage-guidance" class="notice" hidden></p>
+              <p id="runnings-guidance" class="notice" hidden>Sample the incoming wort stream before it mixes into the receiving kettle, not the mixed kettle. Cool the sample to 68-77 F (20-25 C) and record its actual temperature. A runoff pH approaching 6.0 is a risk indicator: review whether to continue collection, along with falling gravity, grain-bed temperature, and sparge-water alkalinity. It is not an automatic stop or proof of astringency. BrewScribe never stops a pump or changes the recipe.</p>
+              <p id="ph-help" class="muted">Cool a separate sample to 68-77 F (20-25 C), then let the reading stabilize. Record its actual temperature; no universal pH correction is applied. This may be a different sample from your gravity reading.</p>
+              <details class="field-help"><summary>pH sampling &amp; calibration</summary>
+                <p>Calibrate with fresh pH 4 and 7 buffers following your meter's instructions. Automatic temperature compensation does not convert hot-mash pH to room-temperature pH. Compare samples at similar temperatures.</p>
+                <p>Bru'n Water suggests pH 5.3-5.5 for most mashes, not as a last-runnings cutoff. Follow your recipe's target rather than treating this range as a requirement for every beer.</p>
+              </details>
+            </fieldset>
+            </div>
+          </form>
+          <div class="secondary-areas">
+            <details id="additions-area">
+              <summary>Water &amp; other additions</summary>
+              <form id="addition-form" novalidate aria-label="Actual water or other addition">
+                <div class="save-row" id="addition-actions">
+                  <button id="save-addition" type="submit" class="secondary" disabled aria-describedby="addition-destination">Save addition</button>
+                  <p id="addition-destination" class="save-destination"></p>
+                  <p id="addition-save-status" class="save-status" role="status" aria-live="polite"></p>
+                </div>
+                <p id="addition-target" class="addition-target">Target: choose the actual configured vessel above.</p>
+                <p id="addition-context" class="muted">Shortcuts fill names and usual units only, never doses.</p>
+                <div id="water-presets" class="ingredient-presets" role="group" aria-label="Common water additions"></div>
+                <details id="more-ingredients"><summary>More ingredient shortcuts</summary><div id="extra-presets" class="ingredient-presets"></div></details>
+                <label for="addition-name">Ingredient or product</label>
+                <input id="addition-name" maxlength="128" placeholder="Water, DME, lactic acid (88%)...">
+                <p id="acid-strength-help" class="muted">For acid, include the bottle strength in the product name if known (for example, lactic acid 88%). If unknown, say “strength unknown”. BrewScribe never guesses strength or a dose.</p>
+                <label for="amount">Quantity <span id="addition-unit-hint" class="optional">(g by default)</span></label>
+                <input id="amount" type="text" maxlength="128" placeholder="e.g. 3 g" autocomplete="off" spellcheck="false" aria-describedby="addition-quantity-preview">
+                <p id="addition-quantity-preview" class="muted" role="status" hidden></p>
+                <label id="custom-unit-label" class="checkbox-label" hidden><input id="custom-unit" type="checkbox"><span id="custom-unit-text"></span></label>
+              </form>
+            </details>
+            <details id="hops-area">
+              <summary>Hops</summary>
+              <form id="hops-form" novalidate aria-label="Actual hop addition">
+                <div class="save-row" id="hops-actions">
+                  <button id="save-hops" type="submit" class="secondary" disabled aria-describedby="hops-destination">Save hops</button>
+                  <p id="hops-destination" class="save-destination"></p>
+                  <p id="hops-save-status" class="save-status" role="status" aria-live="polite"></p>
+                </div>
+                <label for="hop-name">Hop name</label>
+                <input id="hop-name" maxlength="128" placeholder="e.g. Citra">
+                <label for="hop-amount">Weight <span class="optional">(oz by default)</span></label>
+                <input id="hop-amount" type="text" maxlength="128" placeholder="e.g. 1 oz or 28 g" autocomplete="off" spellcheck="false" aria-describedby="hop-quantity-preview hop-help">
+                <p id="hop-quantity-preview" class="muted" role="status" hidden></p>
+                <label for="alpha-acid">Alpha acid (%) <span class="optional">(optional)</span></label>
+                <input id="alpha-acid" type="number" inputmode="decimal" min="0" max="100" step="any" aria-describedby="hop-help">
+                <p id="hop-help" class="muted">Use the percentage on this hop packet, or leave it blank if unknown. Ounces are weight ounces, not fluid ounces. Records actual additions, not an IBU calculation.</p>
+              </form>
+            </details>
+            <details id="notes-area">
+              <summary>Notes</summary>
+              <form id="note-form" novalidate aria-label="Stage note">
+                <div class="save-row" id="note-actions">
+                  <button id="save-note" type="submit" class="secondary" disabled aria-describedby="note-destination">Save note</button>
+                  <p id="note-destination" class="save-destination"></p>
+                  <p id="note-save-status" class="save-status" role="status" aria-live="polite"></p>
+                </div>
+                <label for="note">Note<textarea id="note" rows="4" maxlength="4000" placeholder="What is worth remembering?"></textarea></label>
+                <p class="muted">Notes keep this stage or checkpoint, but do not require a vessel.</p>
+              </form>
+            </details>
+          </div>
+          </fieldset>
+        <p id="draft-state" class="draft-state" hidden></p>
+      </section>
+
+      <section class="card history" aria-labelledby="history-heading">
+        <div class="section-heading"><h2 id="history-heading" tabindex="-1">Recent activity</h2><span id="entry-count" class="muted">No entries yet</span></div>
+        <a class="secondary-link" href="#composer">Return to worksheet</a>
+        <p id="history-empty" class="empty-state">Your first reading belongs here. Record only what you actually measured or added.</p>
+        <p id="history-order" class="muted" hidden>Newest receipts first; entries waiting on this device appear at the top. Open entry details for original timestamps and clock confidence.</p>
+        <ol id="entries"></ol>
+        <button id="history-toggle" class="secondary" type="button" aria-expanded="false" aria-controls="entries" hidden>Show all entries</button>
+      </section>
+    </div>
+
+    <aside class="support-column" aria-label="Recipe and brew-day tools">
+      <details class="card" id="water-reference">
+        <summary>Water &amp; mash reference guide</summary>
+        <div class="details-body">
+          <p>Illustrations, not universal targets. Ratios below mean <strong>chloride : sulfate</strong>, in ppm (mg/L). Absolute concentrations, beer style and source water matter; a ratio alone is insufficient.</p>
+          <ul>
+            <li><strong>1:1</strong> — 50 ppm chloride / 50 ppm sulfate. An equal-concentration illustration, not a requirement for a “balanced” beer.</li>
+            <li><strong>2:1</strong> — 150 ppm chloride / 75 ppm sulfate. Bru'n Water reports this example for juicy IPA: chloride emphasizes fullness.</li>
+            <li><strong>1:2</strong> — 50 ppm chloride / 100 ppm sulfate. A sulfate-forward illustration for a drier finish, not a prescribed pale-ale profile.</li>
+          </ul>
+          <p>High combined chloride, sulfate or sodium can taste harsh or minerally. Mash pH depends on grist and alkalinity, not just water pH. Compare cooled samples at 68–77 F (20–25 C); meter ATC does not turn hot mash pH into room-temperature pH.</p>
+          <p>Water/grist ratio uses explicit mash water and grain weight only — not sparge water or total batch volume. No acid-dose or ion-adjustment engine is provided; salt hydration, acid strength and starting water are not inferred.</p>
+          <a href="https://www.brunwater.com/water-knowledge" target="_blank" rel="noopener noreferrer">Source: Bru'n Water, Water Knowledge (new tab)</a>
+        </div>
+      </details>
+      <details class="card">
+        <summary>When to take a reading</summary>
+        <div class="details-body">
+          <p id="stage-navigation-help">Stages do not control CraftBeerPi or mark work complete. Stage and recipe linkage are remembered for each log. Unfinished fields stay in this tab only; save before reloading.</p>
+          <p>Choose any manual stage in the recording form; no recipe is required. Every stage supports pH, gravity, volume, additions, and notes.</p>
+          <p><strong>Mash:</strong> check pH about 15 minutes after mixing grain and water, and again at the end before mash-out or transfer.</p>
+          <p>Reading timestamps show when you press Save. If you enter an earlier sample, put its actual sampling time in Notes; a note does not change the reading's timestamp.</p>
+          <p><strong>Runnings:</strong> sample the incoming stream separately from mixed boil-kettle wort. Check last runnings while collection is still in progress.</p>
+          <p><strong>Before / after boil &amp; transfer:</strong> record the actual volumes, gravity readings, and other details you need. Choosing a stage does not mark it complete.</p>
+        </div>
+      </details>
+      <details id="dilution-tool" class="card">
+        <summary>Calculators</summary>
+        <div class="details-body">
+          <h3>Water dilution</h3>
+          <p class="muted">Advice only. Assumes corrected SG, compatible reference-temperature volumes, and no extract loss. Nothing is logged as an addition until you record it.</p>
+          <form id="dilution-form" novalidate>
+            <div class="field-grid">
+              <label for="dilution-volume">Current volume<input id="dilution-volume" type="number" inputmode="decimal" min="0" step="any" required></label>
+              <label for="dilution-unit">Unit<select id="dilution-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
+              <label for="dilution-sg">Corrected SG<input id="dilution-sg" type="number" inputmode="decimal" min="1" max="1.5" step="any" required></label>
+              <label for="target-sg">Target SG<input id="target-sg" type="number" inputmode="decimal" min="1" max="1.5" step="any" required></label>
+            </div>
+            <button type="submit" class="secondary">Calculate water addition</button>
+          </form>
+          <output id="dilution-result" aria-live="polite"></output>
+          <div class="external-calculator">
+            <h3>External acid calculator</h3>
+            <a id="acid-calculator-link" class="secondary-link"
+              href="https://www.brewersfriend.com/mash-chemistry-and-brewing-water-calculator/"
+              target="_blank" rel="noopener noreferrer" aria-describedby="acid-calculator-help">
+              <span>Open acid calculator</span>
+              <span class="muted">Brewer's Friend · new tab</span>
+            </a>
+            <p id="acid-calculator-help" class="muted">Requires an internet connection. No recipe or readings are sent. Calculator advice is separate from your brew log; record only what you actually add.</p>
+          </div>
+        </div>
+      </details>
+      <details class="card">
+        <summary>Clock &amp; offline storage</summary>
+        <div class="details-body">
+          <p id="clock-status" class="muted">Server clock confidence has not been checked.</p>
+          <p class="muted">Flow trends use compatible volume readings from the same vessel, unit, and temperature basis. Rates need usable elapsed time in one browser session and are never joined across reloads or devices. Plain volume differences remain available, labeled in receipt order when elapsed time is unknown. The chart remains available offline.</p>
+          <p id="offline-support" class="muted">Browser storage is device-specific. Clearing site data removes unsynchronized entries.</p>
+        </div>
+      </details>
+      <section class="card" aria-labelledby="instrument-heading">
+        <h2 id="instrument-heading">Browser setup</h2>
+        <p class="muted">Set up your refractometer once on this browser. Readings keep their own copy of the settings you used.</p>
+        <button id="open-instrument-settings" type="button" class="secondary">Instrument &amp; preferred units</button>
+        <details id="equipment-setup">
+          <summary>Equipment roles (optional)</summary>
+          <form id="equipment-role-form" aria-describedby="equipment-role-scope">
+            <p id="equipment-role-scope" class="muted">For unfamiliar vessel names, save roles once on this browser. A recipe target or explicit stage choice takes priority. Unique HLT / Hot Liquor Tank, Mash Tun and Boil Kettle names work without setup. No equipment is operated and no recorded data changes.</p>
+            <fieldset>
+              <legend>Browser equipment roles</legend>
+              <label for="equipment-hlt">HLT / Hot Liquor Tank</label><select id="equipment-hlt"></select>
+              <label for="equipment-mash">Mash Tun</label><select id="equipment-mash"></select>
+              <label for="equipment-boil">Boil Kettle</label><select id="equipment-boil"></select>
+            </fieldset>
+            <button id="save-equipment-roles" type="submit" class="secondary">Save equipment roles</button>
+            <button id="clear-equipment-roles" type="button" class="quiet">Clear saved roles</button>
+            <p id="equipment-role-status" class="muted" role="status"></p>
+            <p id="equipment-role-error" class="field-error" role="alert" hidden></p>
+          </form>
+        </details>
+      </section>
+    </aside>
+  </div>
+</main>
+<dialog id="instrument-dialog" aria-labelledby="instrument-title" aria-describedby="instrument-scope">
+  <h2 id="instrument-title">Instrument &amp; preferred units</h2>
+  <p id="instrument-scope" class="muted">Saved only in this browser, across brew logs. These are instrument settings, not sample readings. Changing them does not rewrite previous entries.</p>
+  <form id="instrument-form">
+    <label for="preferred-temperature-unit">Preferred sample-temperature unit</label>
+    <select id="preferred-temperature-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select>
+    <p class="muted">For fresh stage worksheets only. Existing stage drafts keep their own units and numbers. Default: Fahrenheit. Changing a sample's unit does not change this preference.</p>
+    <label for="wort-factor">Wort correction factor, if measured</label>
+    <input id="wort-factor" type="number" inputmode="decimal" min="0" step="any" placeholder="Leave blank if unknown">
+    <p class="muted">Displayed Brix divided by reference Brix. BrewScribe divides by your measured factor; no default is guessed.</p>
+    <label for="refractometer-atc">Automatic temperature compensation (ATC) capability</label>
+    <select id="refractometer-atc"><option value="unknown">Not confirmed</option><option value="yes">Yes, this meter has ATC</option><option value="no">No ATC</option></select>
+    <div class="field-grid">
+      <label for="calibration-temperature">Calibration temperature <span class="optional">(if known)</span><input id="calibration-temperature" type="number" inputmode="decimal" step="any"></label>
+      <label for="calibration-unit">Calibration unit<select id="calibration-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select></label>
+    </div>
+    <p class="muted">Use your meter's documentation. ATC range and sample/prism equilibration must still be confirmed for each reading. Sample temperature belongs with the reading, not here.</p>
+    <p id="instrument-error" role="alert" hidden></p>
+    <div class="actions dialog-actions">
+      <button id="save-instrument" type="submit">Save instrument setup</button>
+      <button id="cancel-instrument" type="button" class="secondary">Cancel</button>
+      <button id="clear-instrument" type="button" class="quiet">Clear saved setup</button>
+    </div>
+  </form>
+</dialog>
+<footer>Built for brew day. No fermentation features. BrewScribe never operates your equipment.</footer>
+</body>
+</html>

@@ -1,0 +1,1027 @@
+# BrewScribe
+
+Local-first brew-day collection and calculations for CraftBeerPi 4.
+
+**Status: local pre-alpha (`0.1.0.dev23`). Do not install into a brewing
+controller yet.** The manual browser workflow and optional CraftBeerPi
+registration, vessel selection, recipe observation/checkpoints, pH recording,
+and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
+triggers, hydrometer corrections, recipe imports, and calibration workflows remain planned.
+The dashboard layout is provisional. There are no hardware-control functions.
+
+A loopback-only development HTTP API is available to exercise the server side
+without installing into an existing CraftBeerPi environment.
+
+## Continuing this work
+
+Read [HANDOFF.md](HANDOFF.md) for the current state, decisions, verification
+record, demo recovery instructions, and remaining work.
+[UI-WORKLOG.md](UI-WORKLOG.md) records implementation history and final
+acceptance; read its latest section rather than treating older pending
+notes as the current status.
+
+The design rationale and verified graduate/professional references are in
+[DESIGN-REFERENCES.md](DESIGN-REFERENCES.md). The fixed-field stage worksheet
+keeps Volume, Gravity, and pH visible together, with independent additions
+and notes. See the continuation record for the running demo and packaged
+version.
+
+### User-directed kettle defaults (dev23; separate requirement gate, not another study cycle)
+
+The brewer requested step-appropriate kettle defaults. Explicit log/stage
+choices and unfinished worksheet vessels come first, then an applicable
+unambiguous current recipe target, saved browser equipment roles, and finally
+one unique conventional configured-name match. Strike uses HLT / Hot Liquor
+Tank; legacy/early/end mash uses Mash Tun; first/last runnings uses the
+receiving Boil Kettle; before/during/after boil uses Boil Kettle. Direct-heated
+recipe targets take priority over those conventions. General entries have no
+invented role. Final transfer suggests the Boil Kettle as the **source**;
+select the actual measured configured source or receiver, not an assumed
+fermentation destination.
+
+The Vessel selector stays visible and directly editable, with the reason
+beside it. Duplicate, ambiguous and removed targets require a clear choice,
+not a first-in-list guess or rebinding an old name to a new ID. Optional
+**Browser setup → Equipment roles** supports unfamiliar names without
+requiring setup for obvious conventional vessels. Roles and explicit choices
+work with the last saved offline configuration, clearly labelled as cached.
+New explicit choices are remembered per log/stage across deliberate recipe
+link changes; earlier exact-context choices remain supported. Drafts remain
+tab-local and cannot move vessels during polls, even with incomplete numeric
+input. Changing defaults never rewrites entries, raw timestamps, captured
+names, recipe links, preferences or offline queue payloads.
+
+### Study 12 corrections (dev22)
+
+- Switching a typed reading's unit or scale back to the one it was entered
+  under releases its meaning warning. A different unit still needs explicit
+  confirmation or a re-entered reading; fine adjustment and stage drafts
+  preserve that safeguard. No numbers are converted.
+- Enter from a fine-adjustment control returns keyboard focus to its cleared
+  reading after Save, rather than losing focus when that control is disabled.
+- Every invalid reading identifies its position among the readings needing
+  correction. The linked error list remains available; focus still goes to
+  the first problem and the whole bundle remains unsaved.
+- Finished logs explain that remaining tab-only fields cannot be recorded.
+  When another log is open, guidance points to **Return to open log**, not
+  the disabled Start action. Recipe-free runnings guidance no longer implies
+  an available recipe, and gravity confirmation correctly refers to a scale.
+- Close unit misses such as `gm`, `gms`, `grm`, `mls` and `tsp.` suggest an
+  explicit correction instead of offering to save them as custom units.
+  Commas get decimal-point/no-thousands-separator guidance. Nothing is
+  silently corrected; legitimate custom units still require confirmation.
+
+Reloaded stages and browser preferences, existing contextual Save rows,
+deliberate vessel/recipe choices, immutable historical records, SQLite
+schema, raw times/CSV/checksums/cutoffs and exact offline acknowledgements
+are unchanged. Private reproduction did not substantiate the reported
+reload or phone Save regressions; no redesign was made for those claims.
+
+### Study 11 corrections (dev21)
+
+- Compatible neighbouring volume readings still show their plain difference
+  after a browser reload or on another device. When capture times cannot be
+  compared, the worksheet and report say **elapsed time unknown** and
+  **compared in receipt order**; neither invents elapsed time or a flow rate.
+  Rate-chart lines remain separate across those gaps.
+- Gravity instrument and scale choices are remembered on this browser for
+  fresh stages and reloads. Existing stage drafts keep their choices, typed
+  readings retain their meaning checks, and per-reading ATC is not remembered.
+- Replacing an unfinished addition quantity updates the live guard to the
+  current text, without changing its original unit. A rejected quantity has
+  one local explanation rather than an identical preview below it. An empty
+  offline queue no longer claims anything was just saved.
+- Human reports use the same tablet plural as live receipts and show the
+  original typed addition quantity beside its normalized amount.
+
+SQLite schema, deliberate recipe links, immutable historical records,
+raw timestamps/temperature CSV/checksums/cutoffs, existing preferences,
+queue IDs and exact atomic acknowledgements are unchanged.
+
+### Study 10 corrections (dev20)
+
+- **Volume**, **Gravity** and **pH** links below the stage controls go straight
+  to that reading, including on short phones. These are navigation shortcuts:
+  the separate fields, stage, vessel and deliberate recipe link do not change.
+  Active reminders remain visible and field positions stay familiar.
+- Save checks every entered reading before recording anything. When several
+  readings need correction, each has its own message and a linked error list
+  below Save. Focus moves to the first problem; no part of the bundle is saved.
+- If changing a unit or gravity scale leaves a typed number outside its
+  supported range, the error gives that range and asks you to switch back or
+  enter the actual number. It no longer points to a hidden confirmation button.
+  No reading is converted or silently relabeled.
+- Immediate receipts repeat the actual saved values and units, including
+  separate sample temperatures, as well as their stage, vessel and server
+  receipts. A later selection cannot change what the receipt confirms.
+- Report wording uses **Boil**, plain temperature-archive descriptions and
+  unpadded planned pH. Readings are numeric: typed trailing zeros such as
+  `5.30` are not retained, and the report now says so rather than promising
+  original typed precision. Stored values, historical snapshots and exports
+  are not rewritten. Finish describes copying temperatures only if existing
+  temperature logs are configured.
+
+SQLite schema, explicit recipe links, immutable historical records, raw
+timestamps/temperature CSV/checksums/cutoffs, browser preferences, queue IDs
+and exact atomic acknowledgements are unchanged.
+
+### Study 9 corrections (dev19)
+
+- Removing an explicit addition or hop unit no longer silently changes the
+  quantity to the displayed default. Include the measured unit, or clear the
+  quantity before using that default. The guard follows a stage draft;
+  original typed text is retained in a saved entry.
+- Saving a preferred sample-temperature unit updates empty fields, including
+  the current and returning stages. **Clear** also uses that preference.
+  Temperatures already typed keep their own units and confirmation checks;
+  no sample is converted or relabeled.
+- At tablet widths, unit choices line up with their numeric fields rather
+  than with the fine-adjustment controls below them.
+- Water-dilution errors appear beside the field needing correction, move
+  keyboard focus there, and retain your input. Editing clears old advice;
+  calculating still does not record an actual addition.
+- A report's reminder dismissal identifies the saved reminder's stage and
+  observed recipe state. Dismissal is not a measurement response. Saved
+  readings cannot be attached to a reminder afterward: link deliberately
+  before saving, or add an explanatory note without duplicating a reading.
+
+SQLite schema, recipe associations, historical snapshots, raw times and
+exports, browser preferences and atomic offline acknowledgements are unchanged.
+
+### Study 8 corrections (dev18)
+
+- Planned water and grist show the recipe's stated quantity and unit first,
+  for example **7.5 US gal (about 28.4 L)**. The worksheet and summary report
+  use only that saved recipe's explicit input. Older snapshots without usable
+  source units retain their normalized display; original JSON stays unchanged.
+- Intervals below one minute stay labeled in seconds, including **about 59 sec**
+  at 59.55 seconds. Rate eligibility still uses the exact elapsed time.
+- Hop typo guidance lists only weights. Volume units are identified as
+  volumes, not as usable hop weights.
+- A bare addition quantity remembers its original displayed default through
+  ingredient changes and stage navigation. Returning to that same default
+  releases the guard; a different default still needs an explicit unit or
+  a cleared quantity. A trailing decimal point is unfinished, not a dose.
+- Bare `gal`, `gallon` and `gallons` are ambiguous between US and Imperial.
+  Their hint asks for **US gal**, or a spelled-out different unit deliberately
+  confirmed as custom. They are never silently interpreted or converted.
+
+Separate readings, deliberate vessel/recipe choices, browser preferences,
+offline queue identities, historical snapshots and archive cutoffs are unchanged.
+
+### Study 7 corrections (dev17)
+
+- Starting, finishing, opening or returning to a log clears all four forms'
+  old save messages and field errors. A receipt from the previous log no
+  longer appears to confirm a save in the new log. Saved entries are unchanged.
+- **Clear** removes the unsaved readings' errors as well as their values.
+  It does not remove recorded entries, addition/note drafts or instrument setup.
+- Planned recipe facts include explicitly supplied sparge water, even when
+  mash water and grist are unknown. Sparge water is never used to invent a
+  mash water/grist ratio.
+- When the browser already knows it is offline, the first local-data display
+  says so and offers **Retry connection**. Startup still probes the server,
+  and automatic upload and exact acknowledgements are unchanged.
+
+Sample-temperature units still use the explicitly saved browser preference
+on fresh stages; changing one sample's unit does not change that preference.
+Volume units retain their documented last-choice behavior. Plausible numbers
+cannot establish a person's intended unit; check the visible unit, and use
+**Instrument & preferred units** to change the temperature default.
+No historical values or implicit recipe links are changed.
+
+### Study 6 corrections (dev16)
+
+- Each contextual Save row shows its destination stage and actual selected
+  vessel, including on a phone while entering a reading. Receipts name the
+  destination that was saved, not a later selection. Notes explicitly have
+  no vessel. Historical entries remain append-only; a mistaken reading still
+  needs an explanatory note, not a silent edit.
+- Choose **Open or previous log**, then press **Open log**. Browsing the
+  list with arrow keys no longer switches logs or moves keyboard focus.
+  Finish and export always apply to the log named in the heading above.
+- Instrument, scale and unit choices precede their numeric readings in both
+  visual and keyboard order. Changing an already entered number's meaning
+  still requires explicit confirmation, with no automatic conversion.
+- Confirming a changed gravity scale or sample-temperature unit immediately
+  refreshes the SG estimate and its dilution action. Other instrument and
+  sample-condition requirements still apply. Confirming a legitimate custom
+  quantity unit also clears its old rejection; it does not save the addition.
+- Flow warnings identify their particular interval and its two volumes.
+  A short earlier interval no longer appears to deny a later valid rate.
+  The original readings, capture times and calculation eligibility are unchanged.
+
+### Study 5 corrections (dev15)
+
+- Earlier samples use Notes for their brewer-reported sampling time. The
+  reminder and reference guide now explain that the reading's timestamp is
+  still when Save was pressed; no archived times are rewritten.
+- Correcting hop weight clears the old error, just as water quantities do.
+  Switching ingredients with an unfinished quantity gives its correction
+  instruction once, without changing the amount or guessing a new unit.
+- Offline status distinguishes saved changes from their entries, for example
+  **3 saved changes (4 entries) waiting to send**. Queue IDs and atomic uploads
+  are unchanged.
+- Only the secondary form being used keeps its Save row pinned. An open Hops
+  form no longer pins Save hops above a note being written.
+- Reports do not pad measured pH with an extra zero. Displayed volume-change
+  rates in the worksheet and report are approximate, rounded to two significant
+  digits; exact calculations and raw readings remain in the data files.
+
+Rates still use adjacent readings within one vessel/unit/basis/capture session
+and require the same stage and at least one minute. Returning to a stage after
+an intervening different-stage reading does not establish a continuous interval
+in the earlier stage. Vessel choices remain deliberate per stage; unconfigured
+transfer vessels and original typed pH trailing-zero precision are not supported.
+
+### Study 4 corrections (dev14)
+
+- Typing a water-addition name updates the usual-unit hint and live preview
+  immediately, including before leaving the name field. Save also checks the
+  current name. A changed ingredient never reinterprets an existing bare
+  quantity: supply its explicit unit or clear it first.
+- Changing an entered reading's unit clears the old unit-specific error,
+  but still requires confirmation of the number's new meaning. No conversion
+  or automatic assumption is made. The explicit browser preference still
+  controls sample-temperature units on fresh stages.
+- Hop quantity errors use weight examples (`1 oz` or `28 g`). `0z` is flagged
+  as a possible `oz` typo, not silently corrected.
+- Draft notices state that reloads and closing the page lose unsaved fields.
+  Recipe-free mash guidance asks for the actual vessel without referring to
+  a nonexistent recipe vessel.
+- Finished logs label unanswered reminders **unaddressed**, with no linking
+  or dismissal actions or instructions to record a new response. Historical
+  responses, dismissals and recipe snapshots are unchanged.
+
+### Study 3 safeguards (dev13)
+
+- Fine adjustment never starts an empty measurement: type an actual value
+  first, then use its slider or −/+ buttons. Invalid numbers also leave those
+  controls disabled. A vertical touch scroll canceled by the browser restores
+  the value that was present before the slider gesture.
+- An SG-shaped value such as `1.052` entered as Brix needs an explicit
+  scale check, without converting or guessing what was measured. Confirmed
+  custom units stay visible; likely typos such as `grms` and `ozs` stay blocked.
+- Returning to an open log, starting and finishing keep keyboard focus on
+  the log heading. Recent activity uses `1.050 SG` and `°Bx`.
+- Summary calculations retain every eligible adjacent volume interval per
+  vessel/unit/basis/capture session, not only the last pair. Rates still need
+  the same stage and at least one minute. Rounded elapsed-time labels do not
+  change the original millisecond timing or calculations in `summary.json`.
+- Repeated activation of the same recipe step/stage/phase replaces its older
+  unanswered reminder in the waiting list. Earlier cards and original recipe
+  observations remain available; no existing reading is credited to a new
+  reminder, and a new recipe snapshot starts a separate reminder history.
+
+Saved measurements still cannot be edited or voided in this pre-alpha.
+Record an explanatory note if a saved actual reading was a mistake; the
+original receipt remains unchanged. This limitation has not been disguised
+as an undo feature.
+
+## What exists locally
+
+- A SQLite brew-day record with active, interrupted, and finished states.
+- Optional recipe, target, and equipment snapshots; collecting needs none.
+- Timestamped entries retaining their original data and source identifier.
+- Stable entry IDs for duplicate-free upload retries. Reusing an ID with
+  different content raises a conflict; a failed batch writes no new entries.
+- Retry-safe brew-day creation with a client-supplied ID and start timestamp.
+  A competing day is rejected explicitly instead of silently merging records.
+- Delayed entries can sync into a finished day without reopening it or being
+  attached to the next day.
+- A server-assigned sequence for synchronization, independent of measurement
+  and server wall-clock ordering.
+- Per-boot monotonic capture times, NTP confidence, and immutable clock
+  observations for bad-clock recovery. Raw timestamps are never replaced.
+- Separate interruption and finish operations. The core does not pretend
+  that opening a database detects a Pi shutdown.
+- Explicit-unit calculations for average volume flow, target arrival time,
+  extract points, grain potential, efficiency, dilution, boil-off volume,
+  and DME mass at a fixed final volume.
+- A one-time copy of existing selected temperature logs when closing a day,
+  followed by a downloadable ZIP summary. No second live temperature logger.
+- A browser dashboard with Start, raw measurements (including pH), additions, notes, Close,
+  Download summary ZIP, and a device-local JSON backup.
+- A vessel dropdown populated from CraftBeerPi's configured kettles, with an
+  offline-cached list. Entries retain both the kettle ID and the name at capture.
+- IndexedDB transactions retaining entries and retry commands before reporting
+  local save success. Uploads use their original IDs; conflicts stay queued.
+- Offline average flow and water dilution calculations, with stated assumptions.
+- A cached offline page on localhost or HTTPS. Plain HTTP Pi clients can
+  continue on an already-open page but cannot reopen it offline.
+- Optional CraftBeerPi registration at `/brewscribe/`, authenticated API and
+  download routes, and existing-log flushing before Start and Close boundaries.
+
+The low-level store keeps raw entry objects. The development API validates
+manual volume, gravity, pH, addition, and note entries, including units, timestamps,
+and bounded request sizes. It rejects browser attempts to forge automatic
+sensor/step events or report a clean Pi shutdown. Missing sample or calibration
+temperatures do not prevent saving a raw gravity reading, and no corrected
+value is guessed.
+
+## Recording without repeated setup
+
+The log selector, **Start brew log**, **Finish brew day**, and the finished
+log's **Download summary ZIP** are visible in the Brew log card, not hidden
+inside an expand arrow. Only local backup/export details are secondary.
+Only one log can be open; the new-log hint names the log to finish first.
+Finishing requires confirmation, warns about unsaved fields, and never
+stops CraftBeerPi or equipment. Viewing an older log offers **Return to
+open log**; selecting a preset without a quantity does not pretend there
+is an unsaved actual addition.
+
+Saved changes upload automatically after Save, when connectivity returns,
+and every 15 seconds. There is no routine Sync now button. **Retry connection**
+appears only after a connection/update failure and disappears after recovery.
+Uploading never submits unsaved fields.
+
+Each recording form keeps its own Save and feedback nearby, including on
+short phone screens. Invalid values are marked beside the affected field
+with a clear **Not saved** message and correction focus. Expected offline
+capture explains local success and retry without a raw browser exception;
+storage, HTTP conflict and protocol failures remain explicit.
+After synchronization, the nearby Save message names the actual server
+receipts instead of continuing to imply that the entry is waiting. Keyboard
+Save keeps focus in the form. **Review recent entries** jumps directly to
+the latest receipts, with a return link to the worksheet.
+
+The stage worksheet has separate, permanently labelled **Volume**,
+**Gravity**, and **pH** fields. There is no entry-type dropdown, radio group,
+or tab that changes what a numeric field means. Enter one or several actual
+readings, then choose **Save readings**. Blank readings are not invented,
+and an invalid filled reading prevents the whole bundle from being saved.
+Valid siblings and one retry command commit atomically on this device.
+
+**Previous stage** and **Next stage** follow the brew-day sequence, starting
+with **Strike water** before Early mash and including **Boil** between
+Before boil and After boil; they
+never advance CraftBeerPi's recipe, mark missing readings as taken, or
+operate equipment. Separate tab-local drafts preserve unfinished work when
+you change context. **Clear unsaved readings** affects only the current
+worksheet's measurement draft, not saved records, additions, notes or setup.
+Drafts alone do not survive reloading the page or closing the tab.
+The selected stage and valid recipe link are remembered per log on this
+browser across reload and log switching. A missing/stale remembered link
+is explained and needs deliberate selection before another capture.
+Unaddressed recipe reminders stay visible, even while another reminder
+is linked. Step states incorporate the recorded transitions, including in
+historical logs; this page refreshes at sync, normally every 15 seconds.
+Heat completion does not create another Strike water reminder when the
+active reminder already exists. The Recipe finished notice is not counted
+as a missing measurement. Selecting a stage never silently links a waiting
+reminder: use **Link this reminder** deliberately.
+
+The vessel selector uses an explicit choice, then the applicable recipe,
+browser equipment role, or unique conventional configured-name match. It remains directly editable; there
+is no Change-vessel reveal button. Explicit choices are remembered for
+that log/stage (with earlier log/context choices retained). Ambiguous or removed mappings require a choice.
+Runnings use a known receiving boil kettle, never the mash step's kettle.
+
+Numeric reading controls pair sliders with exact entry and fine adjustment.
+They do not invent initial readings or silently clamp precise typed values.
+The normal volume slider spans 0-20 US gallons (or 0-80 liters), with
+0.01-gallon fine adjustments; exact typed volumes beyond that range remain supported.
+Changing a scale/unit keeps the typed number and explicitly asks you to
+confirm its new meaning or re-enter the actual number before Save. Sliders
+and nudges do not bypass that decision; past saved readings are unchanged.
+The selected volume unit is remembered on this browser across reloads and
+fresh stages; returning drafts keep their own unit. This adds a setting,
+not a new storage schema or a reinterpretation of old entries.
+
+**Water & other additions** is one fixed-purpose form, not two competing
+routes with different unit defaults. It opens naturally for Strike water
+and mash; unused post-mash entry can collapse, preserving explicit choices
+and drafts. Ingredient shortcuts
+include Calcium chloride, Gypsum, Epsom salt, Water, Baking soda,
+Non-iodized salt, Chalk, Pickling lime, Lactic acid, Phosphoric acid and
+Campden tablet. These select a name and usual unit, never an amount,
+concentration, ion target or recommended dose. Custom product names remain
+editable; include actual acid strength when known.
+
+Additions and hops each have one quantity field: `3g`,
+`2.5 mL`, `1/2 tablet`, or `1 oz`. Bare numbers use the explicitly shown
+default (usually g for salts, mL for acids and oz for hops), and a live
+preview shows what will be recorded. Explicit units override that default
+without converting the amount. Ingredient changes keep the original text:
+valid bare quantities retain their existing unit; incomplete old quantities
+cannot adopt a different default until cleared or supplied with an explicit
+unit. Invalid quantities stay unsaved with a nearby explanation.
+Likely unit typos such as `gg` and `mml` are rejected; legitimate unusual
+units have a deliberate confirmation path rather than an unconditional
+arbitrary-string save. The original quantity text is retained along with
+the parsed amount and unit. Existing entries and queues are not re-parsed.
+
+The presets were checked against
+[Bru'n Water's water knowledge](https://www.brunwater.com/water-knowledge)
+(hardness, alkalinity, acids and Campden treatment) and
+[Brewfather's water calculator documentation](https://docs.brewfather.app/recipes/water-calculator).
+This is actual-addition recording, not a water-chemistry or dosing calculator.
+No tablet mass, chemical hydration state or acid concentration is guessed.
+
+Hops, other additions, and notes have their own fixed-purpose areas and
+Save actions; saving readings does not record an unfinished addition or note.
+In **Hops**, weight defaults to **oz**
+unless you have an unfinished amount with a different unit; typed amounts
+are not silently converted. The optional **Alpha acid (%)** field retains
+the packet's percentage unchanged, including zero when supplied. It is
+cleared after saving so the next hop variety does not inherit it. Other
+additions do not show or save hop-only fields. Hop weights also support
+g, lb, and kg. This records the actual addition; it does not calculate IBU.
+
+For mash stages, **Water & other additions** shows the configured mash
+target. The ingredient determines a consistent usual unit: Gypsum uses g
+and lactic/phosphoric acid use mL at every stage, without converting an
+existing typed quantity. Include acid identity and bottle strength in its name, such
+as `Lactic acid (88%)`. A contradictory boil-vessel override is flagged
+rather than silently recording a mash adjustment there. Hops remains
+separate and secondary, not the default mash action.
+Hops opens naturally in **Boil**, not just Before boil.
+
+**Instrument setup** is separate from daily capture. Save the refractometer
+wort factor, ATC capability, and calibration temperature/unit once on this
+browser. Entries retain their effective setup values, including unit
+conversion where needed; changing setup does not rewrite history. Sample
+temperature and ATC equilibration/range confirmation belong to each reading.
+Gravity and pH have separate sample-temperature fields and units; one
+sample's temperature is never silently reused for the other.
+Sample temperatures outside the broad cooled-sample range of 50-95 F
+(10-35 C) require a separate explicit confirmation of the exact value and
+unit before Save. This is a unit-slip check, not a required brewing target
+or a temperature correction. Changing the number or unit requires checking
+again; missing temperatures remain optional. The summary flags out-of-range
+actual sample temperatures without replacing them, including older entries.
+Unknown setup still allows raw Brix capture, but not corrected dilution
+advice. This profile is browser-local, not a cross-device settings service.
+Browser setup also saves the preferred sample-temperature unit (F by
+default). A fresh stage uses that preference, not another stage's ad-hoc
+C selection; a returning draft keeps its own explicit unit and warning.
+Readable gravity history includes the actual sample temperature, and
+dilution SG is shown to four decimals while its unrounded estimate remains
+available to the calculation.
+
+Volume entry shows the actual volume change and elapsed capture interval.
+Cross-stage spot checks (such as boil-off and transfer) and intervals shorter
+than one minute are not presented as runoff rates, in the browser or summary.
+A net volume-change rate chart uses compatible readings in the same stage
+over at least one minute, including offline entries. Positive averages mean
+volume increased; negative averages mean it decreased. They are not
+instantaneous pump or runoff rates. The chart follows the selected
+vessel/unit, retains supported earlier intervals, and offers a numeric table.
+Different stages, short intervals, browser sessions, invalid intervals, or
+missing timing are not bridged by rate-chart lines. Plain differences across
+reloads or devices use receipt order with elapsed time unknown; receipt order
+does not establish the order in which different devices took measurements.
+The horizontal axis is reading intervals,
+not a claim that uncertain wall-clock timestamps are correct.
+
+The secondary **Open acid calculator** link opens Brewer's Friend in a new
+tab without sending recipe/readings, changing a draft, or recording an
+addition. API prefill is not implemented: no documented Brewer's Friend
+prefill interface was verified. Brewfather has authenticated recipe APIs,
+but connecting an account is a separate integration. Record actual acid
+identity/concentration, quantity/unit, and measured pH before and after;
+calculator suggestions are not actual additions.
+
+The CraftBeerPi adapter uses the host's session authentication; sign in through
+CraftBeerPi before syncing its dashboard. Its static page contains no records;
+the record and download endpoints require authentication. The loopback harness
+is a separate development server, not a way to expose that API to the network.
+
+The Vessel dropdown uses CraftBeerPi's kettle IDs and names, never a hard-coded
+HLT/BK list or a free-text replacement. Sync refreshes the list. Renaming a kettle
+does not rewrite old entries; separate kettles with the same name remain distinct
+for flow calculations. A removed selection must be chosen again, while pending
+offline entries keep their original vessel ID and name and can still upload.
+If the host is unreachable, the last saved list remains available. Without any
+configured or cached vessels, measurements and additions are unavailable but
+notes still work. Empty and invalid lists are reported explicitly.
+
+For the standalone localhost demo, add `--craftbeerpi-url http://127.0.0.1:8000`
+to read the existing simulator's configured vessels. This connection issues only
+GET requests, never changes configuration, and does not install BrewScribe in
+the simulator. Without this option, the demo reports that no host is connected
+rather than inventing vessel choices. The installed adapter reads the kettle
+controller directly through its authenticated API. The localhost client uses
+the canonical `/kettle/` and `/step2/` routes and refuses redirects.
+
+## Recipe checkpoints and manual brewing
+
+### Recipe brewing-water reference values
+
+BrewScribe can retain explicit planned mash-water, grist and water-profile
+values supplied by the active recipe. These are recipe references, not
+measurements, automatic treatment recommendations, or values inferred from
+recorded salt additions. A step-only recipe with just a name, temperatures
+and timers does not establish a water/grist ratio or source-water chemistry.
+
+The optional CraftBeerPi recipe metadata contract is
+`basic.brewing_reference`:
+
+```json
+{
+  "basic": {
+    "name": "Example recipe metadata, not a dosing recommendation",
+    "brewing_reference": {
+      "mash_water": {"value": 30, "unit": "l"},
+      "sparge_water": {"value": 15, "unit": "l"},
+      "grist": {"value": 8, "unit": "kg"},
+      "water_ions_ppm": {"chloride": 150, "sulfate": 75, "calcium": 60},
+      "mash_ph_target": 5.4
+    }
+  },
+  "steps": []
+}
+```
+
+Equivalent explicitly named fields directly in `basic` are also accepted.
+`grain_weight` is an alias for grist; `chloride_ppm` and `sulfate_ppm` can
+be supplied directly. Volumes require explicit L, mL, US gallons or US
+quarts; grain masses require explicit kg, g, lb or oz. Unqualified `gal`
+is not assumed to be US gallons. The original supplied fields are retained
+in `reference_input`; normalized planned values and calculated ratios are
+in `reference_values`.
+
+An already specified `water_grist_ratio` can instead be supplied as
+`{"value": 1.5, "unit": "US qt/lb"}` (or explicit `L/kg`).
+`chloride_sulfate_ratio` can be a finite number or a string such as `2:1`.
+These do not invent absolute volumes, weights or concentrations. When
+explicit underlying quantities are also supplied, calculations use those
+quantities and report disagreement with the specified ratio. A ratio
+without both absolute ion concentrations carries that availability warning.
+
+Water/grist uses **mash water only**, not sparge water, total water or batch
+volume. It is supplied in both L/kg and US qt/lb. Chloride:sulfate is
+chloride divided by sulfate, with both absolute ion concentrations retained
+in ppm. A supplied zero is known data, not a missing value; zero sulfate
+does not produce a finite target ratio. Missing/invalid values produce
+availability explanations rather than guessed numbers.
+
+Recipe-reference changes create immutable recipe observations just like
+other definition changes, so an older log must not borrow a later recipe's
+water profile. CraftBeerPi's existing basic metadata can hold these values;
+BrewScribe does not edit the controller, parse prose, or implement a full
+BeerSmith/BeerXML import to invent missing inputs.
+
+A recipe is optional. Start a brew log explicitly, then use **Checkpoint or
+stage** for strike water, early mash, end of mash, first runnings, last runnings,
+pre-boil, boil, post-boil, and final-volume/transfer readings.
+Selecting a stage associates it with the entries you save;
+they never claim that a stage or measurement has happened just because a reminder
+is shown. pH entries retain the vessel, reading, and optional sample temperature.
+There is no guessed universal correction from hot pH to room-temperature pH.
+
+Mash pH has separate `mash_start` and `mash_end` stages. The early reminder
+suggests about 15 minutes after mixing grain and water, not immediately at
+dough-in. Take the second reading at the end of the mash, before mash-out or
+transfer. Cool both samples to 68-77 F (20-25 C), record their actual
+temperatures, and wait for a stable meter reading. Calibrate with fresh pH 4
+and 7 buffers according to the meter's instructions. ATC compensates for the
+electrode response, not the chemical pH difference between hot and cool wort.
+Bru'n Water suggests 5.3-5.5 for most mashes; that is guidance, not a universal
+recipe target or an automatic acid-addition recommendation.
+
+References: [Bru'n Water's water knowledge](https://www.brunwater.com/water-knowledge)
+for temperature, calibration, and pH guidance; [Brulosophy's mash acid trial](https://brulosophy.com/2016/05/09/water-chemistry-pt-4-phosphoric-vs-lactic-acid-for-mash-ph-adjustment-exbeeriment-results/)
+for an example of sampling 15 minutes into the mash. The end-of-mash check is
+an additional comparison checkpoint, not a claim that every reference requires it.
+Earlier entries tagged `mash` remain unchanged and accepted for late offline uploads.
+
+First and last runnings are separate `first_runnings` and `last_runnings`
+stages, not synonyms for end-of-mash or mixed-kettle pre-boil readings.
+Sample wort flowing from the mash tun toward the boil kettle, before mixing
+with collected wort. Use the receiving boil kettle, not the mash step's kettle.
+When the recipe identifies that vessel unambiguously, BrewScribe should use
+its configured ID rather than asking again. Otherwise a saved browser role
+or unique configured Boil Kettle name can suggest the receiving ID; ambiguous
+or stale matches require a choice. No fake hard-coded vessel is created. Take the
+last sample while wort is still flowing so you can review whether to continue.
+Record pH and sample temperature; gravity and notes are also offered.
+
+The guidance calls attention to runoff pH rising toward 6.0, falling runoff
+gravity, grain-bed temperature, and sparge-water alkalinity. These are risk
+indicators, not proof that tannins have or have not been extracted, and not
+universal automatic stop thresholds. The room-temperature sampling and
+calibration guidance above applies; meter ATC does not turn a hot reading
+into room-temperature pH. See
+[Bru'n Water](https://www.brunwater.com/water-knowledge), particularly its
+discussion of pH and bicarbonate during sparging.
+
+When connected to CraftBeerPi, BrewScribe observes its **brewing** step controller
+once per second on the server, including when every browser is closed. It records
+recipe snapshots and changes to active, stopped, done, error, and reset states.
+An active or changed step offers volume, gravity, pH, addition, and note
+checkpoints using the step's configured kettle ID. Completion offers to close
+the log, but never closes it, advances a step, or operates equipment itself.
+No fermentation controller is read.
+
+No special BrewScribe recipe step is required. With existing `MashStep` rests,
+the first rest becoming active gets the early-mash guidance; completion of
+the last rest gets the end-of-mash guidance only when all mash rests are done.
+Intermediate rests, pauses, and errors retain generic checkpoints, not a
+claim that the whole mash has ended. Resuming a paused first rest does not
+repeat the early-mash label. The early reminder is not a timed alarm:
+observing an active step does not establish the dough-in time. End reminders
+cannot stop a recipe that has already advanced. Unknown/custom step types
+stay generic; a mash-out encoded as an ordinary `MashStep` is not inferred
+from its name or temperature. Use the manual end-of-mash checkpoint before
+that step when necessary. The manual checklist is always available without a recipe.
+
+New end-of-mash recipe checkpoints also carry first- and last-runnings pH
+contexts. Selecting either in the single composer preserves both the recipe
+checkpoint ID and the specific runnings stage. They stay available offline and share the parent
+checkpoint's dismissal. They prepare you for collection; BrewScribe does not
+detect actual wort flow or infer collection start/end from a temperature.
+Existing checkpoints remain unchanged; their runnings readings can still
+be recorded through the manual checklist. No server-core edits, new recipe
+step, or equipment controls are required.
+
+Observed times are not exact original transition times. Short intermediate
+states between observations may be unavailable; a step seen going from initial
+to done is recorded that way, without inventing a start. State and reminders
+commit together, survive restarts, and do not duplicate on repeated observations.
+No activity is appended to a finished log, and opening BrewScribe never starts
+a log automatically. Earlier activity is not reconstructed.
+
+Checkpoints persist across clients. **Dismiss reminder** is shared after sync,
+does not fabricate a reading, and can be queued offline. Recording from a
+checkpoint retains its ID with the actual entry and addresses that reminder.
+It does not dismiss it or claim the whole stage is complete. The API keeps
+legacy `pending`/`dismissed` status and supplies actual `recorded_entries`
+as response evidence, including late uploads. The current reminder is near
+the stage worksheet; earlier/addressed reminders are secondary. The stage
+selector remains one ordered list, not duplicated recipe/stage options.
+Use **Clear checkpoint** to record independently. The summary warns about
+checkpoints with neither a recorded response nor an explicit dismissal;
+new receipts/dismissals update its revision. A connection
+failure is reported and the last saved recipe/checkpoints remain available.
+
+## Refractometer Brix readings
+
+Selecting **Refractometer** defaults the scale to **Brix** and previews an SG
+estimate offline. The original Brix and supplied instrument/temperature metadata
+are saved unchanged. Reports recompute a separately labeled estimate using
+`unfermented_brix_to_sg_v1`:
+`SG = 1 + B / (258.6 - (B / 258.2) * 227.1)`, for 0-40 Brix.
+Here `B` is displayed Brix divided by the user's measured wort correction factor.
+The factor is defined as displayed Brix / reference Brix; no default such as
+1.04 is assumed. Without it, the displayed sugar-solution estimate is explicitly
+uncorrected. Higher raw readings can still be saved, without extrapolating SG.
+
+Save automatic temperature compensation (ATC) capability in instrument setup.
+For each applicable reading, confirm that the
+sample and prism have equalized and are within **your meter's** rated ATC range,
+or supply equalized sample/prism temperature using the saved calibration temperature. Different
+temperatures require cooling to calibration temperature or instrument-specific
+correction guidance; BrewScribe does not invent a universal refractometer
+temperature curve or apply an extra adjustment to an already compensated reading.
+**Use SG in dilution calculator** is enabled only with a supplied wort factor and
+confirmed temperature conditions. This fills the calculator, not an actual
+addition. These estimates are for unfermented wort, not alcohol-containing beer.
+
+Instrument-specific ATC ranges matter: for example, Hanna's
+[HI96841 documentation](https://hannainst.com/hi96841-digital-refractometer-for-beer.html)
+distinguishes its measurement-temperature range from its narrower ATC range.
+This is a reference example, not an assumption about the user's meter.
+
+## Power loss and incorrect time
+
+The Pi's displayed time is not proof that its clock is correct. Each new entry
+keeps its raw timestamp and receipt sequence, plus the server's boot ID,
+monotonic milliseconds, and synchronization state. Linux uses its OS boot ID;
+platforms without that facility use a process-specific clock ID.
+
+The time probe only reads the local host's NTP status, with a bounded timeout.
+It does not contact a time server or change the system clock. Unsupported or
+failed checks mean `unknown`, not synchronized. Simulation clocks are not
+declared synchronized merely because the host is.
+
+Clock steps and synchronization changes are recorded separately. A wall-clock
+step invalidates cached synchronization confidence. Once a later reading is
+known synchronized, earlier times in that same boot can receive an explicitly
+labeled estimate based on monotonic elapsed time. Original timestamps and
+measurements remain unchanged. No estimate crosses a reboot or process-only
+clock boundary, and outage duration is not invented.
+
+Browser entries may supply `source_clock` with a runtime UUID `clock_id` and
+integer `monotonic_ms`. Preserve that context in the upload queue. It refers to
+when the measurement was captured, not when it was uploaded. Do not attach a
+current capture time to a manually backdated measurement. A browser cannot
+declare its clock NTP-synchronized or gain server trust by copying a clock ID.
+
+`flow_from_timed_readings` uses monotonic elapsed time in one clock domain.
+It refuses to calculate across different boots or browser runtimes. A phone
+that stays running during a Pi reboot can still measure its own interval.
+
+API entries expose clock provenance and `estimated_*` fields under `timing`.
+The original top-level timestamps remain raw, including day start/finish times.
+History is ordered by receipt sequence, not by potentially incorrect dates.
+Legacy entries without timing provenance remain explicitly unqualified.
+
+`GET /api/clock` returns current confidence and recent clock observations.
+Day snapshots include `clock_revision`: when it changes, a client must re-fetch
+the full day to refresh estimated-time views even if `last_sequence` did not
+change. Clock observations do not create fake measurement entries.
+
+This metadata does not retroactively fix CraftBeerPi's existing temperature
+logs, which lack these per-reading boot and monotonic stamps. Their original
+timestamps and source order must be retained, and ambiguous timing called out.
+The dashboard polls clock confidence and refreshes the selected day's timing
+views. Original and estimated event times are labeled separately. OS shutdown
+detection is not wired; opening the database alone is not a shutdown detector.
+
+## Closing and downloading a brew log
+
+Use **Finish brew day** on the dashboard, confirm, then select **Download summary
+ZIP**. A disconnected close stays queued on that device. The final summary
+download waits until that device's entries and close request are acknowledged.
+**Download local backup** works without the server and includes pending
+operations as well as that device's cached entries.
+
+At Start, BrewScribe saves file identities, sizes, and small fingerprints,
+not temperature points. At Close, it records the closing file boundaries
+in the same SQLite transaction as the finished state, then copies that
+interval once. It uses file order and offsets rather than comparing wall
+timestamps, so a Pi returning to 1970 does not reorder or silently exclude
+readings. A start requested while disconnected cannot backdate these server
+boundaries or recover earlier temperature points.
+
+The downloadable ZIP contains:
+
+- `summary.html`: a standalone readable report with embedded temperature
+  graphs and warnings; no scripts, internet connection, or chart service.
+- `summary.json`: the day, raw manual entries, timing metadata, and available
+  flow calculations with their assumptions.
+- `events.csv`: manual entries and lifecycle/activity events.
+- `temperatures.csv`: the selected temperature points in source order.
+- `clock-observations.json`: all stored clock observations for the server
+  clock domains represented in the day, not just the latest 200 observations.
+
+The human report names stages, vessels, ingredients, recipe steps and
+sample temperatures instead of exposing code/IDs as its main timeline.
+Calculations are formatted for reading; original precision, timestamps,
+entries and clock provenance remain in the downloadable data and optional
+original-data details. Receipt sequence and estimated/unverified times are
+explicit rather than implied to be corrected.
+
+The browser can request its IANA time zone with
+`GET /api/days/{id}/summary/download?time_zone=America%2FLos_Angeles`.
+Direct API requests without a zone use explicitly labeled UTC. Time-zone
+conversion does not repair an uncertain clock or assign a zone to a
+timestamp that lacks one. Named-zone display uses Python `zoneinfo` and
+the declared `tzdata` dependency, including daylight-saving rules; each
+requested display zone has its own safe summary cache variant. Already
+downloaded ZIPs and archived temperatures are not rewritten.
+
+The report plots only the frozen, integrity-checked `temperatures.csv`,
+never rereads live source logs to draw a graph, and never starts another
+logger. Each sensor and declared unit has its own graph. The horizontal
+axis is retained sample order, **not elapsed time**: existing temperature
+logs cannot establish corrected clocks, outage lengths, or alignment
+between sensors. Raw timestamps remain available in the CSV and details.
+
+Small series show every finite reading. Invalid/missing readings and
+source/order/unit discontinuities break lines; a joined line does not
+prove that logging was uninterrupted. Longer series use at most 240
+clearly disclosed min/max display buckets per sensor/unit, retaining
+every finite reading's contribution and the complete original CSV.
+Unknown units are not converted. Missing data produces an explicit
+unavailable notice, not an invented curve. On narrow screens, scroll
+inside a graph to see its full width; labels remain readable and the
+surrounding report text fits the screen.
+
+Temperature units must be declared `c`, `f`, or `unknown`; they are not guessed.
+Temperature timestamps remain exactly as logged, with no invented time zone,
+boot identity, or correction. CSV text beginning with spreadsheet formula
+characters is prefixed with an apostrophe; the separate numeric temperature
+column remains numeric. Invalid, nonfinite, and partial source rows remain
+visible but do not count as valid numeric temperature points. Invalid UTF-8
+is explicitly flagged and displayed with replacement characters.
+
+Missing or rotated-away segments, detected rewrites/truncation, and uncertain
+timing produce explicit warnings. The copy can contain only readings already
+written to the retained CraftBeerPi files. The CraftBeerPi adapter flushes the
+existing log handlers before capturing Start and Close boundaries;
+the standalone harness cannot flush another process's buffers. Data lost
+before the original logger wrote it cannot be reconstructed.
+
+If copying fails, the day and closing boundary remain saved. Retrying, even
+after a process restart, uses the original cutoff rather than including later
+readings. A completed CSV recovered without its manifest is labeled
+`recovered_unverified`; a missing durable closing boundary is marked unavailable,
+not guessed. Cached temperature data is checked against its SHA-256 checksum.
+
+Downloads remain available after the original source logs have disappeared.
+Late client uploads rebuild the event summary without recopying temperatures.
+Each event/clock revision has its own ZIP file, so an updated summary does not
+overwrite an older download already open on Windows. The report states which
+receipt sequence it includes; download again after remaining clients sync.
+ZIP container dates are fixed to a valid date independent of the Pi's clock.
+
+## Calculation assumptions
+
+Volume units are `us_gal` or `l`; an ambiguous `gal` is rejected. Flow uses
+readings of the same vessel on the same temperature basis and is an average,
+not an instantaneous sensor reading. Target arrival assumes that rate
+continues. If flow is zero or away from the target, no arrival time is returned.
+
+Extract calculations use corrected SG and compatible reference-temperature
+volumes. Grain yields and DME yield must be supplied, not guessed. Efficiency
+above 100 percent remains visible for the dashboard to flag. Water and boil-off
+recommendations assume conservation of extract. The DME calculation assumes
+a fixed final volume, not that powder adds zero volume.
+
+Hydrometer temperature correction, hot-volume correction, and instrument-specific
+refractometer temperature curves remain unimplemented. Brix conversion has explicit
+wort-factor and temperature checks rather than inventing those corrections.
+
+## Agreed product behavior still to wire
+
+- Further worksheet refinement after a real brew-day walkthrough; automated
+  checks do not establish whether the interaction feels natural to a brewer.
+- Recipe inputs from BeerSmith, CraftBeerPi, manual entry, or no recipe/targets.
+- Selected sensors displayed from CraftBeerPi's existing readings and history,
+  not copied into a second continuous temperature log. BrewScribe adds manual
+  measurements, additions, notes, and brewing-step/equipment events. Clock
+  observations are timing metadata, not copies of sensor readings.
+- Direct event-driven step capture beyond the implemented one-second observations,
+  and equipment activity collection when the dashboard is closed.
+- Complete guided instrument calibration and correction workflows beyond the
+  implemented Brix conversion and explicit temperature-condition checks.
+- Explicit Start; recipe start automatically creates a record with notice and
+  Undo; manual HLT activation offers to start one if none is open.
+- Shared suppression of repeated HLT prompts across browser clients. Four
+  hours was proposed, not agreed as the final quiet period.
+- Explicit Finish, inactivity reminders, and a finish prompt at recipe
+  completion. Automatic sensor activity must not suppress inactivity reminders.
+- Clean Pi shutdown finishes the record; unexpected power loss leaves it open
+  for resumption. Server restart, Pi shutdown, and browser network loss must be
+  distinguished rather than treated as the same event.
+- Suggested corrections show assumptions and never operate equipment.
+  Suggestions are not logged as completed actions.
+- Guided boil-off, dead-space, and transfer-loss calibration, with review before
+  saving equipment values. New calibration must not alter past batch snapshots.
+
+Each device has its own queue. Clearing site data, private-browser cleanup,
+or losing the device can remove unsynchronized records; download local backups
+when needed. There is no promise that private browsing provides durable storage.
+Conflicting starts or reused IDs are reported without moving entries into a
+different batch. Other batches can still sync. Manual conflict resolution is
+not yet a guided workflow.
+
+Offline page reopening uses a service worker that caches only the page,
+styles, and scripts, never API responses or downloads. It requires a secure
+browser context: HTTPS, or localhost for local development. The interface
+states that limitation when opened through a plain HTTP Pi address.
+
+## Local development
+
+Python 3.9 or newer; the core tests use only the standard library. The optional
+host HTTP tests use the dependencies already supplied by CraftBeerPi.
+
+```powershell
+py -3.12 -m unittest discover -s tests -v
+node --test .\tests\browser_math.test.mjs .\tests\service_worker.test.mjs .\tests\vessels.test.mjs
+```
+
+For real-browser IndexedDB regression checks, run the following and open its
+printed localhost URL. The page reports PASS or FAIL and removes only its own
+temporary test database:
+
+```powershell
+py -3.12 .\tests\browser_runner.py --artifacts .\browser-check-artifacts
+```
+
+For the complete dashboard checks, open the printed root URL in a fresh test
+origin and run `await import("/__tests__/ui.js")` in the browser console.
+This also runs the IndexedDB regressions, then exercises the actual vessel
+dropdown, manual and recipe-linked pH, Brix conversion, offline retry,
+checkpoint dismissal, and summary download. It uses only an isolated temporary
+database and fake host fixtures; it never connects to a real CraftBeerPi server.
+Restart the runner for a fresh origin before rerunning a partially completed
+dashboard check.
+
+The separate user-directed kettle-default regression uses another fresh
+private fixture/profile, not the normal suite's already populated log.
+It exercises recipe-free stage defaults, recipe/direct-heated precedence,
+explicit choices and tab drafts, duplicate/renamed/removed vessels, optional
+browser roles, genuine offline reopening/retry, and native mouse/touch/keyboard
+Save interactions at desktop, tablet and phone-sized viewports:
+
+```powershell
+node .\tests\browser_headless.mjs --kettle-defaults <private-fixture-url> <private-profile-DevToolsActivePort> <owned-artifact-directory>
+```
+
+Use the existing headless runner with a newly launched private browser's
+loopback debugging port and a dedicated profile. Its evidence includes the
+role matrix, screenshots, exact offline receipts and downloaded synthetic ZIP.
+Viewport emulation does not establish physical-phone, human-use or complete
+accessibility conformance.
+
+For real responsive viewports, also run
+`await import("/__tests__/layout.js")` on that root page and inspect
+`window.brewscribeLayoutResult`. The isolated fixture checks 320, 390, 768,
+and 1280 pixel viewports; production anti-framing headers are unchanged.
+
+`tests/test_cbpi_http.py` also exercises actual host authentication, subapp
+routes, and a ZIP response. Run it with the existing CraftBeerPi environment;
+the standard-library run explicitly skips it if the host libraries are absent.
+
+Use temporary test databases, not a running controller's configuration.
+No existing plugin, simulator, controller, or equipment configuration is changed
+by these tests.
+
+To run the local dashboard and API, using a database of your choice:
+
+```powershell
+py -3.12 -m cbpi4_BrewScribe --database .\local.sqlite3 --port 8010
+```
+
+Open `http://127.0.0.1:8010/`. Starting this server does not install a plugin or
+change an existing controller.
+
+To copy selected existing logs at close, point the harness at a local log
+directory and declare the sensor IDs and their units:
+
+```powershell
+py -3.12 -m cbpi4_BrewScribe --database .\local.sqlite3 --port 8010 `
+  --temperature-logs .\existing-logs --sensor BK --sensor HLT --temperature-unit f
+```
+
+Selections are snapshotted for each day. Changing the command later does not
+change the source selection for a day already started. Runtime copies and
+summaries are stored beside the database in its `.archives` directory; they
+are not source files.
+
+It binds only to `127.0.0.1`, not to the brewery network, and rejects unrelated
+Host and Origin headers. Incomplete requests time out instead of holding a
+server thread open indefinitely. Stop it with Ctrl+C. Stopping this development harness
+does not claim that a Pi has shut down and does not finish an open brew day.
+
+The API currently supports:
+
+- `GET /api/health`
+- `GET /api/clock`
+- `GET /api/vessels` for configured kettle IDs and names
+- `GET /api/recipe` for the latest observed brewing recipe and recording-day ID
+- `GET /api/days`
+- `POST /api/days` with a UUID `day_id` and time-zone-qualified `started_at`;
+  optional `name`, `recipe`, `targets`, and `equipment`
+- `GET /api/days/{day_id}?after_sequence=0`
+- `POST /api/days/{day_id}/entries` with an `entries` array, up to 200 at once
+- `POST /api/days/{day_id}/finish` with an optional confirmed finish `reason`
+- `POST /api/days/{day_id}/resume` with an empty object
+- `GET /api/days/{day_id}/prompts` for shared recipe checkpoints
+- `POST /api/days/{day_id}/prompts` with `prompt_id` to dismiss a reminder
+- `GET /api/days/{day_id}/summary` after close, returning archive status/warnings
+- `GET /api/days/{day_id}/summary/download` after close, returning the ZIP attachment
+
+Each entry carries `entry_id`, `kind`, `occurred_at`, `source_id`, and `data`.
+An HTTP acknowledgement means the whole batch was committed. Clients must
+retain their queue until acknowledgement and reuse the original IDs on retry.
+Conflicts return HTTP 409; clients must preserve the conflicting local entries
+and ask for resolution, not discard or reassign them.
+
+## Optional CraftBeerPi connection
+
+The package exports the standard `setup(cbpi)` entry point. In an isolated test
+CraftBeerPi environment, a normal package installation allows its plugin loader
+to discover BrewScribe. Do not install into a brewing controller yet, and do
+not rely on an editable installation being discovered.
+
+The extension reads an optional `brewscribe.json` in the host's configuration
+folder. It never overwrites that file or the host's settings. Select only the
+brewing temperature series to archive, for example:
+
+```json
+{
+  "sensors": [
+    {"sensor_id": "BK", "label": "Boil kettle", "unit": "f"},
+    {"sensor_id": "HLT", "label": "Hot liquor tank", "unit": "f"}
+  ]
+}
+```
+
+An omitted unit uses the host's declared `TEMP_UNIT`, or `unknown` if not
+recognized. With no selection, manual recording still works and downloads
+explicitly state that temperatures were not configured. Invalid configuration
+fails visibly rather than silently dropping the selection.
+
+Records live under `brewscribe/brewday.sqlite3` inside that configuration folder.
+The extension registers no sensor listener and issues no equipment commands.
+It reuses the host's log-flush helper, or existing handlers on older hosts.
+The host logger may itself report a failed flush without raising an error;
+such readings remain unrecoverable and must not be assumed present.
+The dashboard is `/brewscribe/`; API paths use the `/brewscribe/api/` prefix.
+HTTP host integration tests use temporary configuration and real session
+middleware, not a running controller or rig.
+
+## Publication boundary
+
+Keep development local until alpha is agreed. No GitHub repository is needed
+before then; the first GitHub repository is to be private.
+
+Do not inherit an unrelated checkout's commit identity. Before the first commit,
+verify the intended personal author and committer settings. Before any public
+release, review the complete history, commit messages, package metadata,
+documentation, and artifacts for unintended work-account identifiers. No
+personal account details belong in generated source or test fixtures.

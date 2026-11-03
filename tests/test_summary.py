@@ -1,0 +1,554 @@
+import csv
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+from types import SimpleNamespace
+
+from cbpi4_BrewScribe import __version__
+from cbpi4_BrewScribe.service import APIError, BrewDayService
+from cbpi4_BrewScribe.store import BrewDayStore
+from cbpi4_BrewScribe.summary import SummaryError, SummaryManager
+from cbpi4_BrewScribe.temperature_logs import TemperatureLogs
+
+
+class SummaryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.logs = self.root / "source"
+        self.logs.mkdir()
+        self.active = self.logs / "sensor_BK.log"
+        self.active.write_bytes(b"2026-10-25 12:00:00.000,140.0\n")
+        self.store = BrewDayStore(
+            self.root / "brewday.sqlite3",
+            clock=lambda: datetime(1970, 1, 1, tzinfo=timezone.utc),
+        )
+        self.reader = TemperatureLogs(
+            self.logs, [{"sensor_id": "BK", "label": "Boil kettle", "unit": "f"}]
+        )
+        self.summaries = SummaryManager(self.store, self.root / "archives", self.reader)
+        self.service = BrewDayService(self.store, self.summaries)
+        self.start = {"day_id": str(uuid4()), "started_at": "2026-10-25T19:00:00Z"}
+        _, response = self.service.handle("POST", "/api/days", self.start)
+        self.day_id = response["day"]["day_id"]
+        self.path = f"/api/days/{self.day_id}"
+
+    def append(self, text):
+        with self.active.open("ab") as output:
+            output.write(text.encode("utf-8"))
+
+    def close(self):
+        return self.service.handle("POST", self.path + "/finish", {})[1]
+
+    def bundle(self):
+        _, download = self.service.handle("GET", self.path + "/summary/download")
+        with zipfile.ZipFile(download.path) as bundle:
+            values = {name: bundle.read(name) for name in bundle.namelist()}
+            dates = [item.date_time for item in bundle.infolist()]
+        return values, dates
+
+    def test_volume_spot_checks_show_actual_change_and_interval_not_a_runoff_rate(self):
+        for milliseconds, stages in [(2134, ("post_boil", "transfer")), (2134, ("boil", "boil")), (120000, ("pre_boil", "post_boil"))]:
+            clock_id = str(uuid4())
+            entries = [
+                SimpleNamespace(kind="volume", entry_id=str(i), sequence=i, timing={"source_clock": {"clock_id": clock_id, "monotonic_ms": ms}},
+                    data={"vessel": "Boil Kettle", "vessel_id": "bk", "value": volume, "unit": "l", "measurement_stage": stage})
+                for i, (ms, volume, stage) in enumerate(zip((0, milliseconds), (21.125, 20.5), stages))
+            ]
+            original = json.dumps([e.data for e in entries], sort_keys=True)
+            calculations, warnings = SummaryManager._calculations(entries)
+            self.assertEqual(warnings, [])
+            change = calculations[0]
+            self.assertEqual(change["kind"], "volume_change")
+            self.assertEqual(change["volume_change"], -.625)
+            self.assertEqual(change["elapsed_minutes"], milliseconds / 60000)
+            self.assertNotIn("rate_per_minute", change)
+            self.assertEqual(json.dumps([e.data for e in entries], sort_keys=True), original)
+
+    def test_sample_temperature_slips_are_flagged_without_changing_raw_data(self):
+        entries = [SimpleNamespace(kind=kind, sequence=i, data={"temperature": temperature, "temperature_unit": unit})
+            for i, (kind, temperature, unit) in enumerate([("ph", 23, "f"), ("gravity", 64, "c"), ("ph", 23, "c")])]
+        calculations, warnings = SummaryManager._calculations(entries)
+        self.assertEqual(calculations, [])
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("23 F", warnings[0])
+        self.assertIn("64 C", warnings[1])
+        self.assertEqual(entries[0].data["temperature"], 23)
+
+    def test_returning_to_a_stage_does_not_bridge_an_intervening_different_stage(self):
+        clock = str(uuid4())
+        entries = [
+            SimpleNamespace(kind="volume", entry_id=str(i), sequence=i,
+                timing={"source_clock": {"clock_id": clock, "monotonic_ms": ms}},
+                data={"vessel": "Boil Kettle", "vessel_id": "bk", "unit": "us_gal",
+                      "value": volume, "measurement_stage": stage})
+            for i, (ms, volume, stage) in enumerate([
+                (0, 6.4, "pre_boil"), (1000, 6.2, "boil"), (65000, 6.15, "pre_boil"),
+            ])
+        ]
+        calculations, warnings = SummaryManager._calculations(entries)
+        self.assertEqual(warnings, [])
+        self.assertEqual([c["entry_ids"] for c in calculations], [["0", "1"], ["1", "2"]])
+        self.assertTrue(all(c["kind"] == "volume_change" and "rate_per_minute" not in c
+                            for c in calculations))
+
+    def test_summary_keeps_every_adjacent_volume_interval_and_earlier_runoff_rate(self):
+        readings = [(0, 5, "first_runnings"), (67335, 12, "first_runnings"),
+                    (120000, 24, "pre_boil"), (180000, 26, "boil"),
+                    (240000, 23, "post_boil"), (300000, 21, "transfer")]
+        clock = str(uuid4())
+        entries = [
+            SimpleNamespace(kind="volume", entry_id=str(i), sequence=i,
+                timing={"source_clock": {"clock_id": clock, "monotonic_ms": ms}},
+                data={"vessel": "Boil Kettle", "vessel_id": "bk", "value": volume,
+                      "unit": "l", "measurement_stage": stage})
+            for i, (ms, volume, stage) in enumerate(readings)
+        ]
+        before = json.dumps([entry.data for entry in entries], sort_keys=True)
+        calculations, warnings = SummaryManager._calculations(entries)
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(calculations), 5)
+        self.assertEqual([c["entry_ids"] for c in calculations], [[str(i), str(i+1)] for i in range(5)])
+        self.assertEqual(calculations[0]["kind"], "average_volume_flow")
+        self.assertAlmostEqual(calculations[0]["rate_per_minute"], 7 / (67335 / 60000))
+        self.assertEqual(calculations[0]["elapsed_minutes"], 67335 / 60000)
+        self.assertTrue(all(c["kind"] == "volume_change" and "rate_per_minute" not in c for c in calculations[1:]))
+        for key, changed in [("unit", "us_gal"), ("basis", "temperature_corrected"), ("vessel_id", "hlt")]:
+            with self.subTest(key=key):
+                last = entries[-1].data.copy()
+                entries[-1].data[key] = changed
+                self.assertEqual(len(SummaryManager._calculations(entries)[0]), 4)
+                entries[-1].data = last
+        entries[-1].timing["source_clock"]["clock_id"] = str(uuid4())
+        cross_reload = SummaryManager._calculations(entries)[0]
+        self.assertEqual(len(cross_reload), 5)
+        self.assertIsNone(cross_reload[-1]["elapsed_minutes"])
+        self.assertNotIn("rate_per_minute", cross_reload[-1])
+        self.assertIn("receipt order", cross_reload[-1]["assumptions"])
+        self.assertEqual(json.dumps([entry.data for entry in entries], sort_keys=True), before)
+
+    def test_reload_and_missing_timing_retain_plain_differences_not_rates(self):
+        first, other = str(uuid4()), str(uuid4())
+        entries = [
+            SimpleNamespace(kind="volume", entry_id=str(i), sequence=i,
+                timing={"source_clock": {"clock_id": clock, "monotonic_ms": ms}} if clock else None,
+                data={"vessel": "Boil Kettle", "vessel_id": "bk", "unit": "l", "value": amount})
+            for i, (clock, ms, amount) in enumerate([
+                (first, 100000, 26), (other, 1000, 23), (first, 200000, 21), (None, 0, 20),
+            ])
+        ]
+        before = json.dumps([vars(entry) for entry in entries], sort_keys=True)
+        comparisons, warnings = SummaryManager._calculations(entries)
+        self.assertEqual([c["entry_ids"] for c in comparisons], [["0", "1"], ["1", "2"], ["2", "3"]])
+        self.assertEqual([c["volume_change"] for c in comparisons], [-3, -2, -1])
+        self.assertTrue(all(c["kind"] == "volume_change" and c["elapsed_minutes"] is None
+                            and "rate_per_minute" not in c for c in comparisons))
+        self.assertTrue(any("receipt order" in warning for warning in warnings))
+        self.assertEqual(json.dumps([vars(entry) for entry in entries], sort_keys=True), before)
+
+    def test_late_receipts_keep_capture_order_within_one_browser_block(self):
+        clock = str(uuid4())
+        entries = [
+            SimpleNamespace(kind="volume", entry_id=str(ms), sequence=i,
+                timing={"source_clock": {"clock_id": clock, "monotonic_ms": ms}},
+                data={"vessel": "BK", "value": amount, "unit": "l"})
+            for i, (ms, amount) in enumerate([(120000, 21), (0, 26), (60000, 23)])
+        ]
+        comparisons, warnings = SummaryManager._calculations(entries)
+        self.assertFalse(warnings)
+        self.assertEqual([c["entry_ids"] for c in comparisons], [["0", "60000"], ["60000", "120000"]])
+        self.assertEqual([c["rate_per_minute"] for c in comparisons], [-3, -2])
+
+    def test_no_temperature_copy_exists_until_close(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.assertFalse((self.root / "archives").exists())
+        boundary = self.store.temperature_boundaries(self.day_id)
+        self.assertIsNotNone(boundary["start"])
+        self.assertIsNone(boundary["end"])
+        self.assertEqual(len(self.store.entries(self.day_id)), 1)
+
+    def test_close_copies_only_the_batch_interval_and_preserves_clock_regressions(self):
+        self.append(
+            "2026-10-25 13:01:00.000,150.0\n"
+            "1970-01-01 00:01:00.000,151.0\n"
+            "1970-01-01 00:01:00.000,152.0\n"
+        )
+        closed = self.close()
+        self.assertEqual(closed["summary"]["point_count"], 3)
+        self.assertEqual(closed["summary"]["temperature_status"], "complete")
+        files, _ = self.bundle()
+        rows = list(csv.DictReader(io.StringIO(files["temperatures.csv"].decode())))
+        self.assertEqual([float(row["temperature"]) for row in rows], [150, 151, 152])
+        self.assertEqual([row["source_order"] for row in rows], ["1", "2", "3"])
+        self.assertEqual(rows[1]["raw_timestamp"], rows[2]["raw_timestamp"])
+        self.assertEqual(rows[0]["time_quality"], "source_timestamp_unverified")
+        self.assertIn(b"Temperature timestamps are retained as logged", files["summary.json"])
+
+    def test_normal_log_rotation_does_not_duplicate_old_samples_or_drop_new_ones(self):
+        old_backup = self.logs / "sensor_BK.log.1"
+        old_backup.write_bytes(b"2026-10-24 13:00:00.000,120.0\n")
+        # A boundary captured before that backup existed would treat it as new.
+        # Use a second day to establish a realistic inventory with the backup present.
+        self.close()
+        start = {"day_id": str(uuid4()), "started_at": self.start["started_at"]}
+        _, response = self.service.handle("POST", "/api/days", start)
+        day_id = response["day"]["day_id"]
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        os.replace(old_backup, self.logs / "sensor_BK.log.2")
+        os.replace(self.active, old_backup)
+        self.active.write_bytes(
+            b"1970-01-01 00:01:00.000,151.0\n1970-01-01 00:02:00.000,152.0\n"
+        )
+        _, closed = self.service.handle("POST", f"/api/days/{day_id}/finish", {})
+        self.assertEqual(closed["summary"]["point_count"], 3)
+        _, download = self.service.handle("GET", f"/api/days/{day_id}/summary/download")
+        with zipfile.ZipFile(download.path) as bundle:
+            rows = list(csv.DictReader(io.StringIO(bundle.read("temperatures.csv").decode())))
+        self.assertEqual([float(row["temperature"]) for row in rows], [150, 151, 152])
+
+    def test_post_close_points_are_not_copied_on_retry_or_redownload(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        first = self.close()["summary"]
+        self.append("2026-10-25 14:01:00.000,170.0\n")
+        second = self.close()["summary"]
+        self.assertEqual(first["sha256"], second["sha256"])
+        self.assertEqual(second["point_count"], 1)
+        self.active.unlink()
+        with patch.object(TemperatureLogs, "copy_interval", side_effect=AssertionError("Must not recopy")):
+            files, _ = self.bundle()
+        rows = list(csv.DictReader(io.StringIO(files["temperatures.csv"].decode())))
+        self.assertEqual([float(row["temperature"]) for row in rows], [150])
+
+    def test_late_browser_entries_update_the_summary_without_recopying_temperatures(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.close()
+        before, _ = self.bundle()
+        entry = {
+            "entry_id": str(uuid4()), "kind": "note", "occurred_at": "2026-10-25T19:05:00Z",
+            "source_id": "phone", "data": {"text": "Saved offline, uploaded after close"},
+        }
+        self.service.handle("POST", self.path + "/entries", {"entries": [entry]})
+        after, _ = self.bundle()
+        self.assertEqual(before["temperatures.csv"], after["temperatures.csv"])
+        self.assertNotEqual(before["summary.json"], after["summary.json"])
+        self.assertIn(entry["data"]["text"].encode(), after["summary.json"])
+
+    def test_rotated_away_start_segment_is_reported_as_partial(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        rotated = self.logs / "sensor_BK.log.1"
+        os.replace(self.active, rotated)
+        self.active.write_bytes(b"1970-01-01 00:01:00.000,151.0\n")
+        rotated.unlink()
+        result = self.close()["summary"]
+        self.assertEqual(result["temperature_status"], "partial")
+        self.assertTrue(any("no longer retained" in warning for warning in result["warnings"]))
+        self.assertEqual(result["point_count"], 1)
+
+    def test_same_size_rewrite_is_detected_instead_of_returning_an_empty_archive(self):
+        original_size = self.active.stat().st_size
+        self.active.write_bytes(b"2026-10-25 13:00:00.000,150.0\n")
+        self.assertEqual(self.active.stat().st_size, original_size)
+        result = self.close()["summary"]
+        self.assertEqual(result["temperature_status"], "partial")
+        self.assertEqual(result["point_count"], 1)
+        self.assertTrue(any("rewritten" in warning for warning in result["warnings"]))
+
+    def test_partial_or_malformed_rows_remain_visible_but_are_not_trusted_numeric_points(self):
+        self.append("not-a-temperature-row\n1970-01-01 00:01:00.000,NaN\n1970-01-01 00:02:00.000,15")
+        result = self.close()["summary"]
+        self.assertEqual(result["row_count"], 3)
+        self.assertEqual(result["point_count"], 0)
+        self.assertEqual(result["temperature_status"], "partial")
+        files, _ = self.bundle()
+        self.assertIn(b"not-a-temperature-row", files["temperatures.csv"])
+        self.assertTrue(any("partial record" in warning for warning in result["warnings"]))
+
+    def test_download_is_a_self_contained_bundle_and_does_not_include_local_paths(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.close()
+        with patch("zipfile.time.localtime", return_value=(1970, 1, 1, 0, 0, 0, 0, 1, 0)):
+            files, dates = self.bundle()
+        self.assertEqual(set(files), {
+            "summary.html", "summary.json", "events.csv", "temperatures.csv",
+            "clock-observations.json",
+        })
+        self.assertTrue(all(date[0] == 1980 for date in dates))
+        for data in files.values():
+            self.assertNotIn(str(self.root).encode(), data)
+        self.assertIn(b"1970-01-01", files["summary.json"])
+        self.assertIn(b"Record limits and warnings", files["summary.html"])
+
+    def test_missing_source_configuration_is_explicit_not_a_fake_complete_temperature_archive(self):
+        self.close()
+        service = BrewDayService(self.store)
+        start = {"day_id": str(uuid4()), "started_at": self.start["started_at"]}
+        _, response = service.handle("POST", "/api/days", start)
+        day_id = response["day"]["day_id"]
+        _, closed = service.handle("POST", f"/api/days/{day_id}/finish", {})
+        self.assertEqual(closed["summary"]["temperature_status"], "not_configured")
+        self.assertTrue(closed["summary"]["warnings"])
+        _, download = service.handle("GET", f"/api/days/{day_id}/summary/download")
+        self.assertTrue(download.path.is_file())
+
+    def test_open_day_cannot_be_downloaded_as_a_final_summary(self):
+        with self.assertRaises(APIError) as caught:
+            self.service.handle("GET", self.path + "/summary/download")
+        self.assertEqual(caught.exception.status, 409)
+
+    def test_archived_data_corruption_is_reported_and_not_overwritten(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.close()
+        archived = self.root / "archives" / self.day_id / "temperatures.csv"
+        archived.write_bytes(b"corrupted")
+        with self.assertRaises(SummaryError):
+            self.summaries.prepare(self.day_id)
+        self.assertEqual(archived.read_bytes(), b"corrupted")
+
+    def test_completed_csv_is_recovered_if_power_fails_before_the_manifest_commit(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        with patch("cbpi4_BrewScribe.summary._atomic_json", side_effect=OSError("interrupted")), \
+             self.assertLogs("cbpi4_BrewScribe.service", level="ERROR"):
+            with self.assertRaises(APIError) as caught:
+                self.close()
+        self.assertEqual(caught.exception.status, 503)
+        self.assertEqual(self.store.get_day(self.day_id).status, "finished")
+        self.active.unlink()
+        result = self.summaries.prepare(self.day_id)
+        self.assertEqual(result["temperature_status"], "recovered_unverified")
+        self.assertEqual(result["point_count"], 1)
+        self.assertTrue(any("interrupted close" in warning for warning in result["warnings"]))
+
+    def test_interrupted_copy_retries_after_restart_without_including_post_close_points(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        with patch.object(TemperatureLogs, "copy_interval", side_effect=OSError("disk full")), \
+             self.assertLogs("cbpi4_BrewScribe.service", level="ERROR"):
+            with self.assertRaises(APIError) as caught:
+                self.close()
+        self.assertEqual(caught.exception.status, 503)
+        closing_boundary = self.store.temperature_boundaries(self.day_id)["end"]
+        self.assertIsNotNone(closing_boundary)
+        self.assertFalse((self.root / "archives" / self.day_id / "temperatures.csv").exists())
+        self.append("2026-10-25 14:01:00.000,170.0\n")
+        restarted = BrewDayStore(self.store.path)
+        manager = SummaryManager(restarted, self.root / "archives")
+        download = manager.download(self.day_id)
+        with zipfile.ZipFile(download.path) as bundle:
+            rows = list(csv.DictReader(io.StringIO(bundle.read("temperatures.csv").decode())))
+        self.assertEqual([float(row["temperature"]) for row in rows], [150])
+        self.assertEqual(restarted.temperature_boundaries(self.day_id)["end"], closing_boundary)
+
+    def test_start_and_its_file_boundary_commit_in_the_same_transaction(self):
+        self.close()
+        with self.store._connection(write=True) as db:
+            db.execute(
+                """CREATE TRIGGER reject_boundary BEFORE INSERT ON temperature_boundaries
+                   BEGIN SELECT RAISE(ABORT, 'interrupted boundary write'); END"""
+            )
+        new_start = {"day_id": str(uuid4()), "started_at": self.start["started_at"]}
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.summaries.start_day(**new_start)
+        self.assertIsNone(self.store.open_day())
+        with self.store._connection() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM entries WHERE day_id=?", (new_start["day_id"],)
+            ).fetchone()[0], 0)
+        with self.store._connection(write=True) as db:
+            db.execute("DROP TRIGGER reject_boundary")
+        day = self.summaries.start_day(**new_start)
+        self.assertIsNotNone(self.store.temperature_boundaries(day.day_id)["start"])
+
+    def test_finish_and_its_file_boundary_commit_in_the_same_transaction(self):
+        with self.store._connection(write=True) as db:
+            db.execute(
+                """CREATE TRIGGER reject_boundary BEFORE UPDATE ON temperature_boundaries
+                   BEGIN SELECT RAISE(ABORT, 'interrupted boundary write'); END"""
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.summaries.finish_day(self.day_id, "manual")
+        self.assertEqual(self.store.get_day(self.day_id).status, "active")
+        self.assertEqual(len(self.store.entries(self.day_id)), 1)
+        self.assertIsNone(self.store.temperature_boundaries(self.day_id)["end"])
+        with self.store._connection(write=True) as db:
+            db.execute("DROP TRIGGER reject_boundary")
+        self.close()
+        self.assertIsNotNone(self.store.temperature_boundaries(self.day_id)["end"])
+
+    def test_legacy_close_without_a_saved_boundary_does_not_guess_a_later_cutoff(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.store.finish_day(self.day_id)
+        self.append("2026-10-25 14:01:00.000,170.0\n")
+        result = self.summaries.prepare(self.day_id)
+        self.assertEqual(result["temperature_status"], "unavailable")
+        self.assertEqual(result["point_count"], 0)
+        self.assertTrue(any("closing boundary" in warning for warning in result["warnings"]))
+
+    def test_source_rewritten_after_close_is_reported_instead_of_archiving_replacement_values(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.summaries.finish_day(self.day_id, "manual")
+        self.active.write_bytes(
+            b"2026-10-25 12:00:00.000,140.0\n2026-10-25 13:01:00.000,999.0\n"
+        )
+        result = self.summaries.prepare(self.day_id)
+        self.assertEqual(result["temperature_status"], "unavailable")
+        self.assertEqual(result["point_count"], 0)
+        self.assertTrue(any("could not be archived" in warning for warning in result["warnings"]))
+
+    def test_invalid_cached_manifest_is_an_explicit_error(self):
+        self.close()
+        path = self.root / "archives" / self.day_id / "temperatures.json"
+        original = path.read_text()
+        for value in ([], {}, {"warnings": []}, {**json.loads(original), "point_count": -1}):
+            with self.subTest(value=value):
+                path.write_text(json.dumps(value), encoding="utf-8")
+                with self.assertRaises(SummaryError):
+                    self.summaries.prepare(self.day_id)
+        path.write_text(original, encoding="utf-8")
+        self.summaries.prepare(self.day_id)
+
+    def test_csv_formula_text_is_escaped_without_changing_the_numeric_temperature(self):
+        self.append("=untrusted(),-12.5\n")
+        self.close()
+        files, _ = self.bundle()
+        row = list(csv.DictReader(io.StringIO(files["temperatures.csv"].decode())))[0]
+        self.assertEqual(row["raw_timestamp"], "'=untrusted()")
+        self.assertEqual(row["raw_value"], "'-12.5")
+        self.assertEqual(float(row["temperature"]), -12.5)
+
+    def test_archive_contains_all_relevant_clock_observations_not_just_the_latest_200(self):
+        self.close()
+        with self.store._connection(write=True) as db:
+            clock_id = db.execute("SELECT clock_id FROM clock_observations").fetchone()[0]
+            for index in range(250):
+                db.execute(
+                    """INSERT INTO clock_observations
+                       (clock_id, monotonic_ms, wall_time, sync_state, reason)
+                       VALUES (?, ?, ?, 'synchronized', 'synchronized_anchor')""",
+                    (clock_id, index * 60_000, "2026-10-25T18:00:00Z"),
+                )
+            db.execute(
+                """INSERT INTO clock_observations
+                   (clock_id, monotonic_ms, wall_time, sync_state, reason)
+                   VALUES (?, 0, '2026-10-25T18:00:00Z', 'unknown', 'first_observation')""",
+                (str(uuid4()),),
+            )
+        files, _ = self.bundle()
+        observations = json.loads(files["clock-observations.json"])
+        self.assertEqual(len(observations), 251)
+        self.assertEqual({item["clock_id"] for item in observations}, {clock_id})
+        self.assertEqual(observations[0]["reason"], "first_observation")
+
+    def test_new_event_summary_does_not_overwrite_an_existing_open_download_on_windows(self):
+        self.close()
+        first = self.summaries.download(self.day_id)
+        with first.path.open("rb") as open_download:
+            original = open_download.read()
+            entry = {
+                "entry_id": str(uuid4()), "kind": "note", "occurred_at": "2026-10-25T19:05:00Z",
+                "source_id": "phone", "data": {"text": "Late note"},
+            }
+            self.service.handle("POST", self.path + "/entries", {"entries": [entry]})
+            later = self.summaries.download(self.day_id)
+            self.assertNotEqual(first.path, later.path)
+            self.assertEqual(first.path.read_bytes(), original)
+            self.assertEqual(self.summaries.download(self.day_id).path, later.path)
+
+    def test_invalid_sensor_ids_cannot_select_arbitrary_files(self):
+        for sensor_id in ("../other", "BK.log/other", "", "a\\b"):
+            with self.subTest(sensor_id=sensor_id), self.assertRaises(ValueError):
+                TemperatureLogs(self.logs, [{"sensor_id": sensor_id}])
+
+    def test_summary_html_escapes_notes_and_preserves_original_json(self):
+        entry = {
+            "entry_id": str(uuid4()), "kind": "note", "occurred_at": "2026-10-25T19:05:00Z",
+            "source_id": "phone", "data": {"text": "<script>unsafe()</script>"},
+        }
+        self.service.handle("POST", self.path + "/entries", {"entries": [entry]})
+        self.close()
+        files, _ = self.bundle()
+        self.assertNotIn(b"<script>unsafe()", files["summary.html"])
+        self.assertIn(b"&lt;script&gt;unsafe()", files["summary.html"])
+        self.assertIn(b"<script>unsafe()", files["summary.json"])
+
+    def test_timezone_variants_have_safe_separate_immutable_cache_paths(self):
+        self.append("1970-01-01 00:01:00.000,151.123456789\n")
+        self.close()
+        utc = self.summaries.download(self.day_id)
+        snapshot = self.store.snapshot(self.day_id)
+        self.assertEqual(utc.path.name, (
+            f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}.zip"
+        ))
+        original = utc.path.read_bytes()
+        local = self.summaries.download(self.day_id, "America/Los_Angeles")
+        other = self.summaries.download(self.day_id, "Europe/London")
+        self.assertEqual(len({utc.path, local.path, other.path}), 3)
+        self.assertEqual(local.path.parent, utc.path.parent)
+        self.assertNotIn("America", local.path.name)
+        self.assertRegex(local.path.name, r"-tz-[a-f0-9]{64}\.zip$")
+        self.assertEqual(utc.path.read_bytes(), original)
+        for zone, download in (("UTC", utc), ("America/Los_Angeles", local), ("Europe/London", other)):
+            self.assertEqual(self.summaries.download(self.day_id, zone).path, download.path)
+            with zipfile.ZipFile(download.path) as bundle:
+                self.assertEqual(json.loads(bundle.read("summary.json"))["display_time_zone"], zone)
+                self.assertIn(zone.encode(), bundle.read("summary.html"))
+        with zipfile.ZipFile(utc.path) as first, zipfile.ZipFile(local.path) as second:
+            for name in ("temperatures.csv", "events.csv", "clock-observations.json"):
+                self.assertEqual(first.read(name), second.read(name))
+            self.assertIn(b"1970-01-01 00:01:00.000", second.read("temperatures.csv"))
+            self.assertIn(b"151.123456789", second.read("temperatures.csv"))
+
+    def test_invalid_timezone_is_rejected_before_archiving(self):
+        for zone in (None, 42, "", "../UTC", "/UTC", "UTC\\other", "America//Los_Angeles",
+                     " UTC", "UTC ", "America/../UTC", "UTC\n", "a" * 129, "Not/AZone",
+                     "localtime", "posixrules", "posix/America/Los_Angeles", "right/UTC"):
+            with self.subTest(zone=zone), self.assertRaises(ValueError):
+                self.summaries.download(self.day_id, zone)
+        self.assertFalse((self.root / "archives").exists())
+
+    def test_missing_timezone_data_is_an_explicit_summary_runtime_failure(self):
+        with patch("cbpi4_BrewScribe.summary.display_zone", side_effect=RuntimeError("Time zone data unavailable; install tzdata")):
+            with self.assertRaisesRegex(SummaryError, "install tzdata"):
+                self.summaries.download(self.day_id, "America/Los_Angeles")
+        self.assertFalse((self.root / "archives").exists())
+
+    def test_local_late_upload_never_changes_an_earlier_zip_or_temperature_cutoff(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.close()
+        early = self.summaries.download(self.day_id, "America/Los_Angeles")
+        original = early.path.read_bytes()
+        self.append("2026-10-25 14:01:00.000,999.0\n")
+        self.service.handle("POST", self.path + "/entries", {"entries": [{
+            "entry_id": str(uuid4()), "kind": "note", "occurred_at": "2026-10-25T18:05:00Z",
+            "source_id": "phone", "data": {"text": "Uploaded later"},
+        }]})
+        with patch.object(TemperatureLogs, "copy_interval", side_effect=AssertionError("Must not recopy")):
+            later = self.summaries.download(self.day_id, "America/Los_Angeles")
+        self.assertNotEqual(early.path, later.path)
+        self.assertEqual(early.path.read_bytes(), original)
+        with zipfile.ZipFile(early.path) as first, zipfile.ZipFile(later.path) as second:
+            self.assertEqual(first.read("temperatures.csv"), second.read("temperatures.csv"))
+            summary = json.loads(second.read("summary.json"))
+            self.assertIn(f"receipt sequence #{summary['last_sequence']}", summary["scope"])
+            self.assertNotIn("last_sequence", summary["scope"])
+            self.assertIn("Disconnected clients", summary["scope"])
+
+    def test_existing_default_archive_is_returned_without_rewriting_old_contents(self):
+        self.close()
+        cached = self.summaries.download(self.day_id)
+        cached.path.write_bytes(b"An already-issued legacy ZIP is never rewritten")
+        with patch("cbpi4_BrewScribe.summary.render_report", side_effect=AssertionError("Must not render")):
+            same = self.summaries.download(self.day_id)
+        self.assertEqual(cached.path, same.path)
+        self.assertEqual(same.path.read_bytes(), b"An already-issued legacy ZIP is never rewritten")
+
+
+if __name__ == "__main__":
+    unittest.main()

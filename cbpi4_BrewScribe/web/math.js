@@ -1,0 +1,288 @@
+export const waterAdditions = [
+  {name: "Calcium chloride", unit: "g"},
+  {name: "Gypsum", unit: "g"},
+  {name: "Epsom salt", unit: "g"},
+  {name: "Water", unit: "us_gal"},
+  {name: "Baking soda", unit: "g"},
+  {name: "Non-iodized salt", unit: "g"},
+  {name: "Chalk", unit: "g"},
+  {name: "Pickling lime", unit: "g"},
+  {name: "Lactic acid", unit: "mL"},
+  {name: "Phosphoric acid", unit: "mL"},
+  {name: "Campden tablet", unit: "tablet"},
+];
+
+export class QuantityError extends Error {}
+
+export function parseQuantity(input, defaultUnit, {allowCustomUnit = false, example = "3 g or 2.5 mL", weightOnly = false} = {}) {
+  const invalid = `Enter a positive quantity, for example ${example}.`;
+  if (typeof input !== "string" || input.length > 128) throw new QuantityError(invalid);
+  if (/^\s*\d+,\d/.test(input)) {
+    throw new QuantityError("Use a decimal point, not a comma, and no thousands separator; for example 1.5 g or 1000 g. No quantity was changed.");
+  }
+  const match = input.match(/^\s*((?:\d+\s+)?\d+\s*\/\s*\d+|(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([\p{L}][\p{L} _./-]*|0[zZ])?\s*$/u);
+  if (!match) throw new QuantityError(invalid);
+  let amount;
+  if (match[1].includes("/")) {
+    const [top, bottom] = match[1].split("/");
+    const parts = top.trim().split(/\s+/).map(Number);
+    const numerator = parts.pop();
+    amount = (parts[0] || 0) + numerator / Number(bottom);
+  } else amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > Number.MAX_SAFE_INTEGER) throw new QuantityError(invalid);
+  const enteredUnit = (match[2] || defaultUnit || "").trim();
+  if (!enteredUnit || /^e$/i.test(enteredUnit)) throw new QuantityError(
+    weightOnly ? "Include a weight unit: oz, g, lb or kg." : "Include a unit, for example g, mL, oz or US gal.");
+  const aliases = {
+    gram: "g", grams: "g", g: "g", kilogram: "kg", kilograms: "kg", kg: "kg",
+    milligram: "mg", milligrams: "mg", mg: "mg", ounce: "oz", ounces: "oz", oz: "oz",
+    pound: "lb", pounds: "lb", lbs: "lb", lb: "lb",
+    ml: "mL", milliliter: "mL", milliliters: "mL", millilitre: "mL", millilitres: "mL",
+    l: "l", liter: "l", liters: "l", litre: "l", litres: "l",
+    "us gal": "us_gal", "us gallon": "us_gal", "us gallons": "us_gal", us_gal: "us_gal",
+    teaspoon: "tsp", teaspoons: "tsp", tsp: "tsp",
+    tablespoon: "tbsp", tablespoons: "tbsp", tbsp: "tbsp",
+    tablets: "tablet", tablet: "tablet",
+    "fl oz": "fl oz", "fluid ounce": "fl oz", "fluid ounces": "fl oz",
+    cup: "cup", cups: "cup", "us qt": "us_qt", us_qt: "us_qt",
+    packet: "packet", packets: "packet", drop: "drop", drops: "drop",
+  };
+  const key = enteredUnit.toLowerCase().replace(/\s+/g, " ");
+  if (key === "0z") {
+    throw new QuantityError(`“${enteredUnit}” looks like a unit typo. Use oz for ounces if that is what you measured. No quantity was changed.`);
+  }
+  const suggestions = {gm: "g", gms: "g", grm: "g", grms: "g", mls: "mL", "tsp.": "tsp"};
+  if (!weightOnly && Object.hasOwn(suggestions, key)) {
+    throw new QuantityError(`“${enteredUnit}” looks like a unit typo. Did you mean ${suggestions[key]}? Enter the measured unit explicitly. No quantity was changed.`);
+  }
+  if (["gg", "mml", "gm", "gms", "mls", "ll", "ozz", "grm", "grms", "gr", "ozs", "mlz", "tsp."].includes(key)) {
+    throw new QuantityError(`“${enteredUnit}” looks like a unit typo. ${weightOnly ? "Use a weight unit: oz, g, lb or kg." : "Use g, mL, L or oz as appropriate."}`);
+  }
+  if (["gal", "gallon", "gallons"].includes(key)) {
+    throw new QuantityError(`“${enteredUnit}” could mean US or Imperial gallons. Enter US gal for US gallons, or spell out a different measured unit and confirm it as custom. No unit was assumed.`);
+  }
+  if (weightOnly && !["oz", "g", "lb", "kg"].includes(aliases[key])) {
+    throw new QuantityError("Hops need a weight unit: oz, g, lb or kg. Volume units such as mL, L and fluid ounces are not weights.");
+  }
+  if (!Object.hasOwn(aliases, key) && !allowCustomUnit) {
+    const error = new QuantityError(`“${enteredUnit}” is not a recognized unit. Correct it or explicitly confirm this custom unit.`);
+    error.customUnit = enteredUnit;
+    throw error;
+  }
+  return {amount, unit: Object.hasOwn(aliases, key) ? aliases[key] : enteredUnit};
+}
+
+export function recipeQuantityText(recipe, key) {
+  const fact = recipe?.reference_values?.[key];
+  if (!fact || typeof fact.value !== "number" || !Number.isFinite(fact.value) || fact.value < 0 ||
+      fact.unit !== (key === "grist" ? "kg" : "l")) return "";
+  const label = unit => ({l: "L", ml: "mL", us_gal: "US gal", us_qt: "US qt"}[unit] || unit);
+  const fallback = `${fact.value.toLocaleString(undefined, {maximumFractionDigits: 3})} ${label(fact.unit)}`;
+  const source = recipe.reference_input;
+  const raw = source?.[key] ?? (key === "grist" && !Object.hasOwn(source || {}, "grist") ? source?.grain_weight : null);
+  if (!raw || typeof raw.unit !== "string" || !["number", "string"].includes(typeof raw.value) ||
+      !String(raw.value).trim()) return fallback;
+  const amount = Number(raw.value), inputUnit = raw.unit.trim().toLowerCase();
+  const groups = fact.unit === "l" ? [
+    ["l", 1, ["l", "liter", "liters", "litre", "litres"]], ["ml", .001, ["ml"]],
+    ["us_gal", 3.785411784, ["us_gal", "us gal", "us gallon", "us gallons"]],
+    ["us_qt", .946352946, ["us_qt", "us qt"]],
+  ] : [
+    ["kg", 1, ["kg", "kilogram", "kilograms"]], ["g", .001, ["g", "gram", "grams"]],
+    ["lb", .45359237, ["lb", "lbs", "pound", "pounds"]], ["oz", .028349523125, ["oz", "ounce", "ounces"]],
+  ];
+  const match = groups.find(([, , aliases]) => aliases.includes(inputUnit));
+  if (!match || !Number.isFinite(amount) || amount < 0 ||
+      Math.abs(amount * match[1] - fact.value) > Math.max(1e-12, Math.abs(fact.value) * 1e-12)) return fallback;
+  const stated = `${String(raw.value).trim()} ${label(match[0])}`;
+  return match[0] === fact.unit ? stated
+    : `${stated} (about ${fact.value.toLocaleString(undefined, {maximumSignificantDigits: 3})} ${label(fact.unit)})`;
+}
+
+export function quantityHasUnit(input) {
+  return /[\p{L}]/u.test(input.replace(/[eE][+-]?\d+/g, ""));
+}
+
+function finite(value, label, minimum = 0) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < minimum) {
+    throw new Error(`${label} must be a finite number of at least ${minimum}.`);
+  }
+  return value;
+}
+
+export function refractometerEstimate(data) {
+  const brix = finite(data.value, "Brix");
+  if (brix > 40) throw new Error("This SG estimate supports 0 to 40 Brix; keep higher readings as raw data.");
+  const factor = data.wort_correction_factor ?? null;
+  if (factor !== null && finite(factor, "Wort correction factor") === 0) {
+    throw new Error("Wort correction factor must be greater than zero.");
+  }
+  const corrected = factor === null ? brix : brix / factor;
+  finite(corrected, "Wort-corrected Brix");
+  if (corrected > 40) throw new Error("Wort-corrected Brix must be between 0 and 40.");
+  const compensation = data.temperature_compensation ?? "unknown";
+  const confirmed = data.atc_range_confirmed ?? false;
+  if (!["unknown", "yes", "no"].includes(compensation) || typeof confirmed !== "boolean") {
+    throw new Error("Confirm the refractometer temperature-compensation setting.");
+  }
+  const celsius = value => {
+    if (!["c", "f"].includes(data.temperature_unit)) throw new Error("Temperatures need Celsius or Fahrenheit.");
+    finite(value, "Temperature", data.temperature_unit === "c" ? -273.15 : -459.67);
+    return data.temperature_unit === "c" ? value : (value - 32) * 5 / 9;
+  };
+  const sample = data.temperature === undefined ? null : celsius(data.temperature);
+  const calibration = data.calibration_temperature === undefined ? null : celsius(data.calibration_temperature);
+  const warnings = [];
+  if (factor === null) warnings.push("No measured wort correction factor supplied: this is an uncorrected sugar-solution SG estimate.");
+  let status;
+  if (compensation === "yes" && confirmed) status = "atc_confirmed";
+  else if (sample !== null && calibration !== null && Math.abs(sample - calibration) <= 0.1) status = "at_calibration_temperature";
+  else if (sample !== null && calibration !== null) {
+    status = "needs_instrument_correction";
+    warnings.push("Sample/prism temperature differs from calibration temperature. Cool to calibration temperature or use the meter's correction guidance; no generic adjustment was applied.");
+  } else {
+    status = "needs_temperature";
+    warnings.push("Confirm automatic temperature compensation and its rated conditions, or enter equalized sample/prism and calibration temperatures.");
+  }
+  return {
+    method: "unfermented_brix_to_sg_v1",
+    estimated_sg: 1 + corrected / (258.6 - (corrected / 258.2) * 227.1),
+    corrected_brix: corrected, wort_correction_factor: factor,
+    temperature_status: status,
+    suitable_for_advice: factor !== null && ["atc_confirmed", "at_calibration_temperature"].includes(status),
+    warnings,
+  };
+}
+
+export function sameVessel(previous, current) {
+  if (previous.vessel_id || current.vessel_id) {
+    return Boolean(previous.vessel_id && current.vessel_id && previous.vessel_id === current.vessel_id);
+  }
+  return previous.vessel === current.vessel;
+}
+
+export function flowEstimate(previous, current) {
+  if (!previous.source_clock || !current.source_clock ||
+      previous.source_clock.clock_id !== current.source_clock.clock_id) {
+    throw new Error("Flow needs two readings from the same running browser session.");
+  }
+  if (![previous.source_clock.monotonic_ms, current.source_clock.monotonic_ms]
+    .every(value => Number.isSafeInteger(value) && value >= 0)) {
+    throw new Error("Capture times must be nonnegative safe integer milliseconds.");
+  }
+  if (!["us_gal", "l"].includes(current.data.unit)) throw new Error("Use US gallons or liters.");
+  if (!sameVessel(previous.data, current.data) || previous.data.unit !== current.data.unit ||
+      (previous.data.basis || "observed") !== (current.data.basis || "observed")) {
+    throw new Error("Flow needs the same vessel, unit, and temperature basis.");
+  }
+  const elapsed = current.source_clock.monotonic_ms - previous.source_clock.monotonic_ms;
+  if (!Number.isSafeInteger(elapsed) || elapsed <= 0) throw new Error("The elapsed interval must be positive.");
+  const delta = finite(current.data.value, "Volume") - finite(previous.data.value, "Volume");
+  return finite(delta / (elapsed / 60000), "Flow", -Infinity);
+}
+
+export function flowTrend(entries, vessel, unit, basis = "observed") {
+  if (!["us_gal", "l"].includes(unit)) throw new Error("Use US gallons or liters.");
+  const readings = entries.filter(entry => entry.kind === "volume" && entry.data &&
+    sameVessel(entry.data, vessel) && entry.data.unit === unit &&
+    (entry.data.basis || "observed") === basis);
+  const blocks = [], warnings = new Set();
+  let block;
+  for (const entry of readings) {
+    const clock = entry.source_clock || entry.timing?.source_clock;
+    if (!clock || typeof clock.clock_id !== "string" || !clock.clock_id ||
+        !Number.isSafeInteger(clock.monotonic_ms) || clock.monotonic_ms < 0) {
+      warnings.add("Some volume readings lack usable elapsed-time information; the line does not cross those gaps.");
+      blocks.push({readings: [{...entry, source_clock: undefined}]});
+      block = undefined;
+      continue;
+    }
+    if (!block || block.clockId !== clock.clock_id) {
+      block = {clockId: clock.clock_id, readings: []};
+      blocks.push(block);
+    }
+    block.readings.push({...entry, source_clock: clock});
+  }
+  const segments = [], intervals = [];
+  const ordered = blocks.flatMap(part => part.clockId
+    ? part.readings.slice().sort((a, b) => a.source_clock.monotonic_ms - b.source_clock.monotonic_ms)
+    : part.readings);
+  let segment = [];
+  for (let position = 1; position < ordered.length; position++) {
+    const previous = ordered[position - 1], current = ordered[position];
+    try {
+      const point = {
+        index: position - 1, minutes: null,
+        from_volume: previous.data.value, to_volume: current.data.value,
+        change: finite(current.data.value, "Volume") - finite(previous.data.value, "Volume"),
+        entry_ids: [previous.entry_id, current.entry_id],
+      };
+      let rate;
+      try {
+        rate = flowEstimate(previous, current);
+        point.minutes = (current.source_clock.monotonic_ms - previous.source_clock.monotonic_ms) / 60000;
+      } catch (error) {
+        point.no_rate_reason = !previous.source_clock || !current.source_clock ||
+          previous.source_clock.clock_id !== current.source_clock.clock_id
+          ? "Elapsed time unknown across browser reloads or devices, or without capture times. Compared in receipt order; no per-minute rate is shown."
+          : `Elapsed time unknown: ${error.message} No per-minute rate is shown.`;
+      }
+      point.no_rate_reason ||= previous.data.measurement_stage !== current.data.measurement_stage
+        ? "Different brew-day stages; these spot checks do not establish a runoff or pump rate."
+        : point.minutes < 1 ? "Less than one minute between spot checks; no per-minute rate is shown for this interval."
+          : "";
+      if (point.no_rate_reason) {
+        if (segment.length) segments.push(segment);
+        segment = [];
+        warnings.add(`Interval ${point.index + 1} (${point.from_volume} to ${point.to_volume} ${unit === "l" ? "L" : "US gal"}): ${point.no_rate_reason}`);
+      } else {
+        point.rate = rate;
+        segment.push(point);
+      }
+      intervals.push(point);
+    } catch (error) {
+      warnings.add(`A volume interval was not plotted: ${error.message}`);
+      if (segment.length) segments.push(segment);
+      segment = [];
+    }
+  }
+  if (segment.length) segments.push(segment);
+  return {segments, intervals, warnings: [...warnings], reading_count: readings.length};
+}
+
+export function sampleTemperatureWarning(temperature, unit) {
+  if (!["f", "c"].includes(unit)) throw new Error("Choose Fahrenheit or Celsius.");
+  finite(temperature, "Sample temperature", unit === "c" ? -273.15 : -459.67);
+  const celsius = unit === "c" ? temperature : (temperature - 32) * 5 / 9;
+  return celsius < 10 || celsius > 35
+    ? `${temperature} ${unit.toUpperCase()} is outside the usual cooled-sample range (50-95 F / 10-35 C). Check the unit and your instrument's instructions. Confirm the actual temperature or correct it; no conversion is made.`
+    : "";
+}
+
+export function gravityScaleWarning(raw, scale) {
+  const value = Number(raw);
+  return scale === "brix" && /^1\.\d{3,}$/.test(raw) && value >= 1.001 && value <= 1.15
+    ? `${raw} looks like a Specific Gravity reading, but Brix is selected. Choose the measured scale, or confirm this exact value as Brix. No conversion is made.`
+    : "";
+}
+
+export function formatDuration(minutes) {
+  if (!Number.isFinite(minutes) || minutes < 0) return "an unknown interval";
+  if (minutes > 0 && minutes * 60 < 1) return "less than 1 second";
+  const seconds = Math.min(minutes < 1 ? 59 : Infinity, Math.round(minutes * 60));
+  const hours = Math.floor(seconds / 3600), mins = Math.floor(seconds % 3600 / 60), secs = seconds % 60;
+  const text = hours ? `${hours} hr ${mins} min ${secs} sec`
+    : mins ? `${mins} min ${secs} sec` : `${secs} sec`;
+  return Number.isInteger(minutes * 60) ? text : `about ${text}`;
+}
+
+export function dilutionWater(volume, sg, target, unit) {
+  if (!["us_gal", "l"].includes(unit)) throw new Error("Use US gallons or liters.");
+  finite(volume, "Volume");
+  if (volume === 0 || sg <= 1 || sg > 1.5 || target <= 1 || target > sg) {
+    throw new Error("Use a positive volume and SG values above 1.000, with the target no higher than the reading.");
+  }
+  finite(sg, "SG", 1);
+  finite(target, "Target SG", 1);
+  return finite(volume * (sg - target) / (target - 1), "Calculated water");
+}

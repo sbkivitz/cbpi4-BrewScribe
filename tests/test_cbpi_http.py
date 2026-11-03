@@ -1,0 +1,168 @@
+"""Run with the host's existing Python environment; no controller is started."""
+
+import io
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+try:
+    from aiohttp import web, CookieJar
+    from aiohttp.test_utils import TestClient, TestServer
+    from aiohttp_auth import auth
+    from aiohttp_session import session_middleware
+    from aiohttp_session.cookie_storage import EncryptedCookieStorage
+    from cbpi4_BrewScribe.cbpi_extension import BrewScribeExtension
+    HOST_AVAILABLE = True
+except ModuleNotFoundError as error:
+    if error.name not in {"aiohttp", "aiohttp_auth", "aiohttp_session", "cbpi"}:
+        raise
+    HOST_AVAILABLE = False
+
+
+@unittest.skipUnless(HOST_AVAILABLE, "Use the existing CraftBeerPi interpreter for host integration tests")
+class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.log = root / "sensor_BK.log"
+        self.log.write_bytes(b"2026-10-27 12:00:00.000,140.0\n")
+        (root / "brewscribe.json").write_text(json.dumps({
+            "sensors": [{"sensor_id": "BK", "unit": "f"}],
+        }), encoding="utf-8")
+        policy = auth.SessionTktAuthentication(os.urandom(32), 60, include_ip=True)
+        app = web.Application(middlewares=[
+            session_middleware(EncryptedCookieStorage(os.urandom(32))),
+            auth.auth_middleware(policy),
+        ])
+
+        async def login(request):
+            await auth.remember(request, "local-test-client")
+            return web.Response(text="OK")
+
+        app.router.add_post("/test-login", login)
+
+        def register(instance, url_prefix):
+            subapp = web.Application()
+            for name in dir(instance):
+                method = getattr(instance, name)
+                if callable(method) and getattr(method, "route", False):
+                    subapp.router.add_route(method.method, method.path, method)
+            app.add_subapp(url_prefix, subapp)
+
+        async def flush(sensor_id):
+            pass
+
+        cbpi = SimpleNamespace(
+            app=app,
+            config_folder=SimpleNamespace(configFolderPath=str(root)),
+            config={"TEMP_UNIT": "F"},
+            kettle=SimpleNamespace(data=[SimpleNamespace(id="boil-id", name="Boil Kettle")]),
+            step=SimpleNamespace(basic_data={"name": "Test recipe"}, profile=[]),
+            log=SimpleNamespace(logsFolderPath=str(root), _flush_datalogger=flush),
+            register=register,
+        )
+        self.extension = BrewScribeExtension(cbpi)
+        self.client = TestClient(TestServer(app), cookie_jar=CookieJar(unsafe=True))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    async def login(self):
+        response = await self.client.post("/test-login")
+        self.assertEqual(response.status, 200)
+
+    async def test_dashboard_assets_are_public_but_records_and_downloads_require_host_authentication(self):
+        response = await self.client.get("/brewscribe/")
+        self.assertEqual(response.status, 200)
+        self.assertIn("Finish brew day", await response.text())
+        response = await self.client.get("/brewscribe/api/days")
+        self.assertEqual(response.status, 403)
+        response = await self.client.get("/brewscribe/api/vessels")
+        self.assertEqual(response.status, 403)
+        response = await self.client.get("/brewscribe/api/recipe")
+        self.assertEqual(response.status, 403)
+        response = await self.client.post("/brewscribe/api/days", json={})
+        self.assertEqual(response.status, 403)
+        response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/download")
+        self.assertEqual(response.status, 403)
+
+    async def test_authenticated_vessels_use_the_actual_kettle_controller(self):
+        await self.login()
+        response = await self.client.get("/brewscribe/api/vessels")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.json(), {"vessels": [{"id": "boil-id", "name": "Boil Kettle"}]})
+
+    async def test_host_records_recipe_activity_with_no_browser_requests_and_exposes_shared_ph_checkpoints(self):
+        from cbpi.api.dataclasses import Step, Props
+        from cbpi.api.step import StepState
+
+        day = self.extension.bridge.service.store.start_day()
+        step = Step("boil-step", "Boil", type="BoilStep", status=StepState.ACTIVE,
+                    props=Props({"Kettle": "boil-id"}))
+        self.extension.cbpi.step.profile = [step]
+        deadline = asyncio.get_running_loop().time() + 4
+        while not self.extension.bridge.service.store.recipe_prompts(day.day_id) and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
+        prompts = self.extension.bridge.service.store.recipe_prompts(day.day_id)
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("ph", prompts[0]["actions"])
+        self.assertEqual(prompts[0]["vessel_id"], "boil-id")
+        self.assertEqual(step.status, StepState.ACTIVE)
+        await self.login()
+        path = f"/brewscribe/api/days/{day.day_id}"
+        response = await self.client.get(path)
+        self.assertEqual((await response.json())["recipe_prompts"], prompts)
+        response = await self.client.post(path + "/prompts", json={"prompt_id": prompts[0]["prompt_id"]})
+        self.assertEqual(response.status, 200)
+        self.assertEqual((await response.json())["prompt"]["status"], "dismissed")
+
+    async def test_authenticated_start_close_and_real_zip_download_through_subapp(self):
+        await self.login()
+        day_id = str(uuid4())
+        response = await self.client.post("/brewscribe/api/days", json={
+            "day_id": day_id, "started_at": "2026-10-27T23:00:00Z",
+        })
+        self.assertEqual(response.status, 200, await response.text())
+        with self.log.open("ab") as output:
+            output.write(b"1970-01-01 00:01:00.000,150.0\n")
+        response = await self.client.post(f"/brewscribe/api/days/{day_id}/finish", json={})
+        self.assertEqual(response.status, 200, await response.text())
+        value = await response.json()
+        response = await self.client.get(value["summary"]["download_url"])
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Content-Type"], "application/zip")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        with zipfile.ZipFile(io.BytesIO(await response.read())) as bundle:
+            self.assertIn(b"150.0", bundle.read("temperatures.csv"))
+            self.assertNotIn(b"140.0", bundle.read("temperatures.csv"))
+
+    async def test_authenticated_browser_cannot_make_cross_origin_changes(self):
+        await self.login()
+        response = await self.client.post("/brewscribe/api/days", json={
+            "day_id": str(uuid4()), "started_at": "2026-10-27T23:00:00Z",
+        }, headers={"Origin": "https://unrelated.invalid"})
+        self.assertEqual(response.status, 403)
+        self.assertIsNone(self.extension.bridge.service.store.open_day())
+
+    async def test_duplicate_json_keys_and_oversized_uploads_are_rejected(self):
+        await self.login()
+        response = await self.client.post(
+            "/brewscribe/api/days", data='{"day_id":"a","day_id":"b"}',
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(response.status, 400)
+        response = await self.client.post(
+            "/brewscribe/api/days", data=b"x" * (1024 * 1024 + 1),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(response.status, 413)
+
+
+if __name__ == "__main__":
+    unittest.main()

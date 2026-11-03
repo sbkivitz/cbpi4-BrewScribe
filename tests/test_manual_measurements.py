@@ -1,0 +1,253 @@
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from uuid import uuid4
+
+from cbpi4_BrewScribe.calculations import refractometer_estimate
+from cbpi4_BrewScribe.service import APIError, BrewDayService
+from cbpi4_BrewScribe.store import BrewDayStore
+from cbpi4_BrewScribe.summary import SummaryManager
+
+
+class ManualMeasurementTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = BrewDayStore(Path(self.temp.name) / "brewday.sqlite3")
+        self.service = BrewDayService(self.store)
+        self.day = self.store.start_day()
+        self.target = f"/api/days/{self.day.day_id}/entries"
+
+    def entry(self, kind, **data):
+        return {
+            "entry_id": str(uuid4()), "kind": kind, "occurred_at": "2026-10-29T21:00:00Z",
+            "source_id": "manual-browser", "data": {"vessel": "Mash Tun", "vessel_id": "mash-id", **data},
+        }
+
+    def test_ph_and_stage_work_without_any_recipe_connection(self):
+        entry = self.entry("ph", value=5.3, temperature=20, temperature_unit="c", measurement_stage="mash")
+        _, response = self.service.handle("POST", self.target, {"entries": [entry]})
+        self.assertEqual(response["entries"][0]["data"], entry["data"])
+        self.assertEqual(self.store.get_day(self.day.day_id).recipe, {})
+        self.assertEqual(self.service.handle("POST", self.target, {"entries": [entry]})[1], response)
+
+    def test_strike_water_and_water_additions_keep_original_quantity_and_units(self):
+        readings = [
+            self.entry("volume", value=8, unit="us_gal", measurement_stage="strike_water"),
+            self.entry("addition", name="Calcium chloride", amount=3.25, unit="g",
+                       addition_type="water", quantity_input="3.25g", measurement_stage="strike_water"),
+            self.entry("addition", name="Lactic acid (88%)", amount=2.5, unit="mL",
+                       addition_type="water", quantity_input="2.5 mL", measurement_stage="mash_start"),
+        ]
+        _, response = self.service.handle("POST", self.target, {"entries": readings})
+        self.assertEqual([entry["data"] for entry in response["entries"]], [entry["data"] for entry in readings])
+        self.assertEqual(self.service.handle("POST", self.target, {"entries": readings})[1], response)
+        self.assertEqual(len([entry for entry in self.store.entries(self.day.day_id) if entry.kind == "addition"]), 2)
+
+    def test_water_additions_cannot_carry_hop_metadata_or_invalid_raw_quantity(self):
+        for data in (
+            {"addition_type": "water", "alpha_acid_percent": 10},
+            {"addition_type": "invented"}, {"addition_type": "water", "quantity_input": ""},
+            {"addition_type": "water", "quantity_input": 3},
+            {"addition_type": "water", "quantity_input": "x" * 129},
+        ):
+            with self.subTest(data=data), self.assertRaises(APIError):
+                self.service.handle("POST", self.target, {"entries": [
+                    self.entry("addition", name="Gypsum", amount=3, unit="g", **data),
+                ]})
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 1)
+
+    def test_mixed_worksheet_readings_save_together_without_sharing_sample_metadata(self):
+        readings = [
+            self.entry("volume", value=20, unit="us_gal", basis="observed", measurement_stage="mash_start"),
+            self.entry("gravity", value=12, scale="brix", instrument="refractometer",
+                       temperature=72, temperature_unit="f", wort_correction_factor=1.04,
+                       temperature_compensation="yes", atc_range_confirmed=True,
+                       measurement_stage="mash_start"),
+            self.entry("ph", value=5.35, temperature=20, temperature_unit="c", measurement_stage="mash_start"),
+        ]
+        clock = str(uuid4())
+        for reading in readings:
+            reading["source_clock"] = {"clock_id": clock, "monotonic_ms": 1000}
+        _, response = self.service.handle("POST", self.target, {"entries": readings})
+        self.assertEqual([entry["kind"] for entry in response["entries"]], ["volume", "gravity", "ph"])
+        self.assertEqual([entry["data"] for entry in response["entries"]], [entry["data"] for entry in readings])
+        self.service.handle("POST", self.target, {"entries": readings})
+        actual = [entry for entry in self.store.entries(self.day.day_id) if entry.kind in {"volume", "gravity", "ph"}]
+        self.assertEqual(len(actual), 3)
+        self.assertEqual([entry.entry_id for entry in actual], [entry["entry_id"] for entry in readings])
+        self.assertNotIn("temperature", actual[0].data)
+        self.assertEqual((actual[1].data["temperature"], actual[1].data["temperature_unit"]), (72, "f"))
+        self.assertEqual((actual[2].data["temperature"], actual[2].data["temperature_unit"]), (20, "c"))
+
+    def test_invalid_filled_worksheet_reading_prevents_partial_bundle_save(self):
+        readings = [
+            self.entry("volume", value=20, unit="us_gal"),
+            self.entry("gravity", value=12, scale="sg", instrument="hydrometer"),
+            self.entry("ph", value=5.35, temperature=20, temperature_unit="c"),
+        ]
+        with self.assertRaises(APIError):
+            self.service.handle("POST", self.target, {"entries": readings})
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 1)
+
+    def test_invalid_ph_and_temperature_do_not_partially_save_a_batch(self):
+        good = self.entry("ph", value=5.3)
+        for data in (
+            {"value": -0.1}, {"value": 14.1}, {"value": True}, {"value": float("nan")},
+            {"value": 5.3, "temperature": 20}, {"value": 5.3, "temperature": -274, "temperature_unit": "c"},
+            {"value": 5.3, "measurement_stage": "invented"},
+        ):
+            with self.subTest(data=data), self.assertRaises(APIError):
+                self.service.handle("POST", self.target, {"entries": [good, self.entry("ph", **data)]})
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 1)
+
+    def test_early_and_end_mash_readings_remain_distinct_in_the_download(self):
+        entries = [
+            self.entry("ph", value=value, temperature=20, temperature_unit="c", measurement_stage=stage)
+            for stage, value in (("mash_start", 5.3), ("mash_end", 5.4))
+        ]
+        _, response = self.service.handle("POST", self.target, {"entries": entries})
+        self.assertEqual([entry["data"] for entry in response["entries"]], [entry["data"] for entry in entries])
+        self.service.summaries.finish_day(self.day.day_id, "manual")
+        with zipfile.ZipFile(self.service.summaries.download(self.day.day_id).path) as archive:
+            summary = json.loads(archive.read("summary.json"))
+        readings = [entry["data"] for entry in summary["entries"] if entry["kind"] == "ph"]
+        self.assertEqual(readings, [entry["data"] for entry in entries])
+
+    def test_refractometer_metadata_and_raw_brix_survive_export(self):
+        entry = self.entry(
+            "gravity", instrument="refractometer", scale="brix", value=12,
+            wort_correction_factor=1.04, temperature_compensation="yes", atc_range_confirmed=True,
+        )
+        self.service.handle("POST", self.target, {"entries": [entry]})
+        saved = self.store.entries(self.day.day_id)[-1]
+        self.assertEqual(saved.data, entry["data"])
+        calculations, warnings = SummaryManager._calculations([saved])
+        self.assertEqual(calculations[0]["kind"], "refractometer_sg_estimate")
+        self.assertAlmostEqual(calculations[0]["estimated_sg"], 1.046441535179445)
+        self.assertTrue(calculations[0]["suitable_for_advice"])
+        self.assertEqual(warnings, [])
+
+    def test_runnings_are_distinct_from_each_other_and_mixed_kettle_ph_without_a_recipe(self):
+        entries = [
+            self.entry(
+                "ph", vessel="Boil Kettle", vessel_id="boil-id", value=value,
+                temperature=68, temperature_unit="f", measurement_stage=stage,
+            )
+            for stage, value in (("first_runnings", 5.4), ("last_runnings", 5.9), ("pre_boil", 5.5))
+        ]
+        _, response = self.service.handle("POST", self.target, {"entries": entries})
+        self.assertEqual([entry["data"] for entry in response["entries"]], [entry["data"] for entry in entries])
+        self.service.summaries.finish_day(self.day.day_id, "manual")
+        with zipfile.ZipFile(self.service.summaries.download(self.day.day_id).path) as archive:
+            summary = json.loads(archive.read("summary.json"))
+        readings = [entry["data"] for entry in summary["entries"] if entry["kind"] == "ph"]
+        self.assertEqual(readings, [entry["data"] for entry in entries])
+
+    def test_acid_addition_and_before_after_ph_keep_actual_data_and_receipt_order(self):
+        readings = [
+            self.entry("ph", value=5.7, temperature=20, temperature_unit="c", measurement_stage="mash_start"),
+            self.entry(
+                "addition", name="Lactic acid (88% w/w)", amount=1.5, unit="mL",
+                measurement_stage="mash_start",
+            ),
+            self.entry("ph", value=5.4, temperature=20, temperature_unit="c", measurement_stage="mash_start"),
+        ]
+        _, response = self.service.handle("POST", self.target, {"entries": readings})
+        _, replay = self.service.handle("POST", self.target, {"entries": readings})
+        self.assertEqual(replay, response)
+        actual = [entry for entry in self.store.entries(self.day.day_id) if entry.kind in {"ph", "addition"}]
+        self.assertEqual([entry.kind for entry in actual], ["ph", "addition", "ph"])
+        self.assertEqual([entry.data for entry in actual], [entry["data"] for entry in readings])
+        self.assertEqual([entry.sequence for entry in actual], sorted(entry.sequence for entry in actual))
+
+    def test_hops_preserve_weight_alpha_acid_and_unknown_percent_in_export(self):
+        entries = [
+            self.entry("addition", name="Citra", amount=2.125, unit="oz",
+                       addition_type="hops", alpha_acid_percent=12.5679),
+            self.entry("addition", name="Old hops", amount=10, unit="g",
+                       addition_type="hops", alpha_acid_percent=0),
+            self.entry("addition", name="Unknown alpha", amount=1, unit="oz", addition_type="hops"),
+        ]
+        _, response = self.service.handle("POST", self.target, {"entries": entries})
+        self.assertEqual([entry["data"] for entry in response["entries"]], [entry["data"] for entry in entries])
+        self.assertEqual(self.service.handle("POST", self.target, {"entries": entries})[1], response)
+        self.service.summaries.finish_day(self.day.day_id, "manual")
+        with zipfile.ZipFile(self.service.summaries.download(self.day.day_id).path) as archive:
+            summary = json.loads(archive.read("summary.json"))
+        additions = [entry["data"] for entry in summary["entries"] if entry["kind"] == "addition"]
+        self.assertEqual(additions, [entry["data"] for entry in entries])
+
+    def test_invalid_hop_metadata_rejects_the_whole_batch(self):
+        good = self.entry("addition", name="Citra", amount=1, unit="oz", addition_type="hops")
+        for invalid in (
+            {"alpha_acid_percent": -0.1}, {"alpha_acid_percent": 100.1},
+            {"alpha_acid_percent": True}, {"alpha_acid_percent": float("nan")},
+            {"alpha_acid_percent": "12.5"}, {"unit": "mL"},
+            {"addition_type": "unknown"}, {"addition_type": None},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(APIError):
+                bad = self.entry("addition", **{**good["data"], **invalid})
+                self.service.handle("POST", self.target, {"entries": [good, bad]})
+        with self.assertRaises(APIError):
+            self.service.handle("POST", self.target, {"entries": [
+                self.entry("addition", name="Water", amount=1, unit="l", alpha_acid_percent=5),
+            ]})
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 1)
+
+    def test_changed_hop_alpha_cannot_overwrite_an_original_entry(self):
+        entry = self.entry("addition", name="Citra", amount=1, unit="oz",
+                           addition_type="hops", alpha_acid_percent=12.5)
+        self.service.handle("POST", self.target, {"entries": [entry]})
+        entry["data"]["alpha_acid_percent"] = 13
+        with self.assertRaises(APIError) as caught:
+            self.service.handle("POST", self.target, {"entries": [entry]})
+        self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(self.store.entries(self.day.day_id)[-1].data["alpha_acid_percent"], 12.5)
+
+    def test_temperature_and_wort_factor_are_not_guessed(self):
+        result = refractometer_estimate(12)
+        self.assertAlmostEqual(result["estimated_sg"], 1.0483782421572725)
+        self.assertIsNone(result["wort_correction_factor"])
+        self.assertFalse(result["suitable_for_advice"])
+        self.assertEqual(result["temperature_status"], "needs_temperature")
+        self.assertEqual(len(result["warnings"]), 2)
+
+    def test_atc_requires_confirmed_conditions_and_is_not_applied_twice(self):
+        pending = refractometer_estimate(12, 1.04, temperature_compensation="yes")
+        confirmed = refractometer_estimate(12, 1.04, temperature_compensation="yes", atc_range_confirmed=True)
+        self.assertFalse(pending["suitable_for_advice"])
+        self.assertTrue(confirmed["suitable_for_advice"])
+        self.assertEqual(pending["estimated_sg"], confirmed["estimated_sg"])
+
+    def test_sample_at_calibration_temperature_is_usable_but_hot_sample_is_not_fake_corrected(self):
+        cold = refractometer_estimate(12, 1.04, 68, "f", 68, "no")
+        hot = refractometer_estimate(12, 1.04, 140, "f", 68, "no")
+        self.assertTrue(cold["suitable_for_advice"])
+        self.assertFalse(hot["suitable_for_advice"])
+        self.assertEqual(hot["temperature_status"], "needs_instrument_correction")
+        self.assertEqual(cold["estimated_sg"], hot["estimated_sg"])
+        self.assertAlmostEqual(
+            cold["estimated_sg"], refractometer_estimate(12, 1.04, 20, "c", 20, "no")["estimated_sg"]
+        )
+
+    def test_brix_formula_reference_values_and_input_bounds(self):
+        self.assertEqual(refractometer_estimate(0)["estimated_sg"], 1)
+        self.assertAlmostEqual(refractometer_estimate(10)["estimated_sg"], 1.040, places=3)
+        self.assertAlmostEqual(refractometer_estimate(20)["estimated_sg"], 1.083, places=3)
+        for args in ((True,), (-1,), (41,), (float("nan"),), (12, 0), (12, -1), (12, 0.1), (12, 1e-320)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                refractometer_estimate(*args)
+
+    def test_raw_out_of_conversion_range_reading_is_retained_with_an_explicit_report_warning(self):
+        entry = self.entry("gravity", instrument="refractometer", scale="brix", value=45)
+        self.service.handle("POST", self.target, {"entries": [entry]})
+        calculations, warnings = SummaryManager._calculations([self.store.entries(self.day.day_id)[-1]])
+        self.assertEqual(calculations, [])
+        self.assertIn("0 to 40", warnings[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,75 @@
+// Layout-only frames share the private origin, not user browser profiles or records.
+const check = (condition, message) => { if (!condition) throw new Error(message); };
+const frame = document.createElement("iframe");
+frame.title = "Private responsive fixture";
+frame.style.cssText = "border:0;box-sizing:content-box;max-width:none";
+frame.src = "/__tests__/layout"; frame.height = "1000";
+document.body.append(frame);
+const results = [];
+try {
+  const until = performance.now() + 20000;
+  while (!frame.contentDocument?.getElementById("status")?.textContent.startsWith("Connected.")) {
+    if (performance.now() > until) throw new Error("Responsive fixture did not load");
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  const page = frame.contentDocument, view = frame.contentWindow, $ = id => page.getElementById(id);
+  const settle = () => new Promise(resolve => view.requestAnimationFrame(() => view.requestAnimationFrame(resolve)));
+  const visible = node => !!node.getClientRects().length && !node.closest("[hidden]") &&
+    ![...page.querySelectorAll("details:not([open])")].some(d => d.contains(node) && !d.querySelector("summary").contains(node));
+  for (const width of [320, 390, 768, 1280]) {
+    frame.width = width; frame.style.width = `${width}px`;
+    for (const id of ["hops-area", "additions-area", "notes-area"]) $(id).open = true;
+    await settle();
+    check(page.documentElement.scrollWidth <= width + 1, `Horizontal overflow at ${width}`);
+    for (const control of page.querySelectorAll("button,select,input:not([type=checkbox]),textarea,summary,a.secondary-link")) {
+      if (!visible(control)) continue;
+      const box = control.getBoundingClientRect();
+      check(box.width >= 43.5 && box.height >= 43.5, `${control.id || control.textContent} is below a 44px target at ${width}`);
+      check(parseFloat(view.getComputedStyle(control).fontSize) >= 16, `${control.id} text is below 16px at ${width}`);
+    }
+    check(["volume", "gravity", "ph"].every(id => visible($(id))), "A fixed-purpose reading field was hidden");
+    const groups = ["volume", "gravity", "ph"].map(id => $(`${id}-group`).getBoundingClientRect());
+    check(width === 1280 ? groups.every(r => Math.abs(r.top - groups[0].top) < 2)
+      : groups[0].top < groups[1].top && groups[1].top < groups[2].top, "Reading order/alignment changed");
+    if (width > 540 && width <= 1000) {
+      for (const [number, unit] of [["volume", "volume-unit"], ["gravity-temperature", "gravity-temperature-unit"], ["ph-temperature", "ph-temperature-unit"]]) {
+        check(Math.abs($(number).getBoundingClientRect().top - $(unit).getBoundingClientRect().top) < 2,
+          `${unit} is separated from its number by the adjustment controls at ${width}`);
+      }
+    }
+    const placements = [];
+    for (const height of width < 400 ? [1000, 480] : [1000]) {
+      frame.height = height; await settle();
+      for (const [fieldId, buttonId] of [
+        ["volume", "save"], ["gravity", "save"], ["gravity-temperature", "save"], ["ph", "save"], ["ph-temperature", "save"],
+        ["addition-name", "save-addition"], ["amount", "save-addition"],
+        ["hop-name", "save-hops"], ["hop-amount", "save-hops"], ["alpha-acid", "save-hops"], ["note", "save-note"],
+      ]) {
+        const field = $(fieldId), button = $(buttonId);
+        field.focus({preventScroll: true}); field.scrollIntoView({block: "start", behavior: "instant"}); await settle();
+        const b = button.getBoundingClientRect(), f = field.getBoundingClientRect();
+        check(b.top >= 0 && b.bottom <= height && b.left >= 0 && b.right <= width, `${buttonId} unreachable during ${fieldId} at ${width}x${height}`);
+        check(f.top >= b.bottom + 3 && f.bottom <= height, `${buttonId} covers ${fieldId} at ${width}x${height}`);
+        check(page.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === button &&
+          page.elementFromPoint(f.x + f.width / 2, f.y + f.height / 2) === field, `Wrong hit target while editing ${fieldId} at ${width}x${height}`);
+        if (buttonId !== "save") check($("save").getBoundingClientRect().bottom <= 0, `Wrong Save readings appears during ${fieldId}`);
+        for (const otherId of ["save-addition", "save-hops", "save-note"]) {
+          if (otherId === buttonId) continue;
+          check(view.getComputedStyle($(otherId).parentElement).position === "static",
+            `${otherId} stays pinned while editing ${fieldId} at ${width}x${height}`);
+        }
+        placements.push({height, field: fieldId, saveTop: Math.round(b.top), saveBottom: Math.round(b.bottom)});
+      }
+    }
+    frame.height = 1000;
+    $("instrument-dialog").showModal(); await settle();
+    const dialog = $("instrument-dialog"), b = dialog.getBoundingClientRect();
+    check(dialog.scrollWidth <= dialog.clientWidth + 1 && b.left >= 0 && b.right <= width + 1 && b.bottom <= 1000,
+      `Setup dialog overflows ${width}`);
+    dialog.close();
+    results.push({width, passed: true, placements});
+  }
+  window.brewscribeLayoutResult = {passed: true, viewports: results};
+} catch (error) {
+  window.brewscribeLayoutResult = {passed: false, error: error.message, viewports: results}; throw error;
+} finally { frame.remove(); }

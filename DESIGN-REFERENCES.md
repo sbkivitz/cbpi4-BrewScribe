@@ -1,0 +1,208 @@
+# Human-centered design references and BrewScribe decisions
+
+Reviewed 2026-10-30. These references inform design judgment; they do not
+prove that a particular arrangement is best without observing its use.
+
+The user explicitly made this a standing preference **across all projects**:
+begin design work by reading relevant available material from these
+references, before selecting controls or layout. This preference was saved
+in user-scoped memory. Do not substitute listing citations afterward for
+reviewing their applicable guidance, or claim to have read unavailable books.
+
+## Graduate teaching
+
+### MIT 6.831 / 6.813: User Interface Design and Implementation
+
+- [Course](https://ocw.mit.edu/courses/6-831-user-interface-design-and-implementation-spring-2011/)
+- [Public lecture notes](https://ocw.mit.edu/courses/6-831-user-interface-design-and-implementation-spring-2011/pages/lecture-notes/)
+- The course explicitly distinguishes its graduate version with additional
+  literature and assignments. This is the Spring 2011 edition, not a claim
+  about current frontend technology.
+- Relevant lectures: usability, learnability, visibility, errors and user
+  control, task analysis, layout, user testing, and heuristic evaluation.
+- Use it to start from the brewer's actual tasks and evaluate the resulting
+  workflow, instead of beginning with a preferred widget or form abstraction.
+- Reviewed the public course overview and lecture index; the linked PDFs
+  have not all been read.
+
+### Georgia Tech CS 6750: Human-Computer Interaction
+
+- [Official graduate-program course page](https://omscs.gatech.edu/cs-6750-human-computer-interaction)
+- Covers interaction principles, understanding user needs, prototyping,
+  evaluation, and iteration from user feedback.
+- It is an introductory HCI course within a graduate program, not an
+  assumption that the reader already knows psychology or interaction design.
+- The overview is openly readable. Its public course-content route requires
+  an Ed Lessons account; do not describe all course content as anonymous access.
+
+## Textbooks and professional guidance
+
+### Rogers, Sharp and Preece: Interaction Design, sixth edition
+
+- [Official companion resources](https://www.id-book.com/)
+- The companion site identifies the sixth edition and provides chapter
+  slides, activity commentary, interviews, and supplementary resources.
+- Useful for requirements, cognition, prototyping, and evaluation as a
+  complete design process rather than a collection of visual rules.
+- The resources are public; the full textbook is not being reproduced here.
+
+### Don Norman: The Design of Everyday Things, revised edition (2013)
+
+- [Author's overview and contents](https://jnd.org/books/the-design-of-everyday-things-revised-and-expanded-edition/)
+- Relevant concepts include understandable controls, the relationship
+  between a control and its effect, feedback, conceptual models, and errors
+  caused by operating in the wrong mode.
+- A persistent "pH" field has a stable meaning. Requiring a person to choose
+  what a general form currently means introduces a state they must track.
+  That is especially questionable when several readings belong to one stage.
+- Reviewed the public overview/contents, not a claim to have acquired or read
+  the entire copyrighted book during this task.
+
+### Nielsen Norman Group: usability heuristics and recognition
+
+- [Ten usability heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/)
+- [Recognition rather than recall](https://www.nngroup.com/articles/recognition-and-recall/)
+- [Progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/)
+- Apply familiar task language, visible state, consistency, error prevention,
+  recovery, and relevant information.
+- Recognition guidance is not a blanket prohibition on menus; the article
+  itself describes menus as recognition-based. The reason to remove the
+  entry-type selector is this brewer's repeated multi-reading workflow and
+  observed confusion, not a universal rule that dropdowns are bad.
+- Keep rare configuration out of daily recording without hiding frequently
+  needed measurement fields.
+
+### W3C WAI: grouping form controls
+
+- [Grouping controls](https://www.w3.org/WAI/tutorials/forms/grouping/)
+- Group related fields visually and programmatically, give each field a
+  self-explanatory label, and use short group headings.
+- Provides concrete implementation guidance for accessible fieldsets,
+  legends, labels, and related controls. It does not prescribe a visual theme.
+
+### W3C WAI: readable narrow-screen reports
+
+- [Understanding Reflow, WCAG 2.2](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html)
+- Read during offline-chart acceptance. Surrounding text should reflow
+  at narrow widths. Diagrams that require a two-dimensional layout can
+  have their own scroller; this is not permission for page-wide overflow.
+- BrewScribe retains readable axis labels in a locally scrollable graph
+  rather than shrinking the entire chart until labels are tiny. Its
+  browser checks measure the rendered text and report width. The chosen
+  minimum text size is a project acceptance check, not a W3C-prescribed
+  minimum font size or a claim of complete WCAG conformance.
+
+## Decisions for the next BrewScribe worksheet
+
+These are project-specific recommendations, not quotations or guarantees
+from the references.
+
+1. Use a stage worksheet with separate Volume, Gravity, and pH fields.
+   Do not replace the entry-type dropdown with radio buttons, tabs, or another
+   mode selector. The field labels and meanings stay stable.
+2. One "Save readings" action records whichever actual readings were entered.
+   A person may save one reading immediately or several together. Missing
+   readings are not fabricated; an invalid entered reading must not produce
+   a partially saved bundle.
+3. Keep pH and gravity sample temperatures separate. They may be different
+   samples or require different conditions.
+4. Give hops, other additions, and notes their own clearly named areas.
+   Their fields have fixed purposes; secondary areas may be disclosed without
+   repurposing the measurement form.
+5. Reuse known stage/vessel context and saved instrument setup, not the
+   meaning of a numeric field. Preserve explicit overrides and unfinished work.
+6. Put flow history in the Volume area. Put Brix interpretation in Gravity
+   and cooled-sample/runnings guidance in pH.
+7. Preserve precise entry, slider fine adjustment, offline queues,
+   immutable historical data, and the separation between suggestions and
+   actual additions.
+
+## New user-directed kettle defaults (2026-11-02, dev23)
+
+The brewer's new request supersedes the earlier recipe-free empty-vessel
+recommendation. Reread MIT's selection-preservation prose, Georgia Tech's
+task/directness questions, Norman's public overview, the Interaction Design
+requirements introduction, NN/g's visible-state/control guidance and WAI form
+instructions before this change. Public resource access does not imply the
+full books or authenticated course lessons were read.
+
+Keep the everyday Vessel selector visible with its reason. Reuse an explicit
+choice or unfinished worksheet first, then an applicable recipe target, an
+optional saved browser role, and one unique conventional configured-name
+match. Put unfamiliar-name role setup in Browser setup, not a mandatory
+wizard. A suggestion must never move entered readings on a poll. Runnings
+identify the receiving kettle; final transfer distinguishes a suggested source
+from the actually measured receiver. Test real brewing sequences and data
+protection; automated browser evidence is not a claim of human usability.
+
+## Follow-up from the brewer's actual use
+
+The user could not find Finish inside Logs & exports and challenged a
+routine Sync now button despite automatic upload. Reread NN/g's
+progressive-disclosure guidance before changing these controls: primary
+frequent actions belong up front; disclosure is for secondary functions.
+Dev10 therefore keeps log choice, Start, Finish and finished-log summary
+visible. Upload remains automatic with a failure-only Retry connection.
+
+The user also requested Strike water, common water-addition shortcuts and
+a single quantity/unit field. Keep a dedicated Water additions form and
+stable-purpose fields, not another entry-mode selector. Show defaults and
+the parsed quantity, retain original input, and prevent an ingredient
+change from silently turning grams into milliliters. Presets provide
+names/units only; they do not choose chemical doses or concentrations.
+The user was unavailable to answer the unit-default question, so the
+displayed-default/live-preview choice remains open to later human feedback.
+
+## How to judge the result
+
+Use real brewing tasks: record a 20-gallon HLT volume, record mash gravity
+and pH, add hops with ounce weight and packet alpha acid, and review flow
+changes during collection.
+
+Observe whether the person can do this without instruction, choosing an
+entry mode, reentering known setup, losing drafts, or recording a value
+under the wrong field/vessel. Evaluate task completion, avoidable actions,
+errors, recovery, and the person's confidence.
+
+Automated tests establish data integrity and interaction behavior. They do
+not, by themselves, establish that a design is intuitive to a human.
+
+## Study 11 review (2026-11-02)
+
+Reread the MIT lecture index and readable speaker-note excerpts from
+[Errors and user control](https://ocw.mit.edu/courses/6-831-user-interface-design-and-implementation-spring-2011/resources/mit6_831s11_lec05/),
+the Georgia Tech overview, Norman overview/contents and Interaction Design
+companion overview above. Also read
+[NN/g's error-message guidelines](https://www.nngroup.com/articles/error-message-guidelines/)
+and [W3C WAI's form notifications](https://www.w3.org/WAI/tutorials/forms/notifications/).
+Relevant lessons: make meaning/state visible, protect entered work, and
+give concise, local, actionable feedback. A computer retaining a selection
+does not establish the brewer's sample facts.
+
+Applied these to truthful volume comparisons with unknown timing,
+browser-local gravity choices and current, nonduplicated quantity guidance.
+No layout redesign was justified by the ordinary preferences reported.
+The MIT PDF's custom-encoded slide text was not fully readable with the
+available extraction; the speaker notes were. Georgia Tech lessons require
+an account, and the books were not read in full. An older MIT route and an
+Interaction Design chapter route returned 404; only accessible material is
+counted here.
+
+## Study 12 review (2026-11-02)
+
+Reread the public overviews/index, NN/g error-message guidance and WAI form
+notifications above, plus MIT's readable
+[Errors and user control activity](https://ocw.mit.edu/courses/6-831-user-interface-design-and-implementation-spring-2011/pages/in-class-activities/errors-and-user-control/)
+(recovered previous state and visible feedback), and
+[Understanding Target Size (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html).
+The latter includes equivalent-target and spacing exceptions; a checkbox's
+glyph alone is not its associated clickable label. No full WCAG audit is
+claimed. This turn's MIT resource extraction exposed navigation/footer, not
+readable PDF slides; Georgia Tech lessons and the full books were not read.
+
+Applied this to original-unit recovery, keyboard focus after Save, truthful
+status wording and local error counts. Kept first-invalid-field focus,
+atomic recording, deliberate vessel/recipe choices and the existing
+contextual Save rows. Independent reproduction did not substantiate the
+reported reload or phone Save regressions; ordinary worksheet-density and
+vessel-selection preferences did not justify redesign.

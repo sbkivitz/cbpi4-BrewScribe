@@ -1,0 +1,425 @@
+"""Freeze temperature history at close and build downloadable batch summaries."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import math
+import os
+import tempfile
+import threading
+import zipfile
+from collections import defaultdict
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Optional
+from uuid import UUID
+
+from . import __version__
+from .calculations import refractometer_from_entry
+from .calculations import flow_from_timed_readings
+from .report import display_zone, render_report
+from .store import BrewDayStore, ConflictError
+from .temperature_graphs import render_temperature_graphs
+from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
+
+
+class SummaryError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Download:
+    path: Path
+    content_type: str
+    filename: str
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _sync_directory(path):
+    if os.name == "posix":
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def _atomic_json(path: Path, value: dict):
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as output:
+            name = Path(output.name)
+            json.dump(value, output, allow_nan=False, sort_keys=True, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(name, path)
+        _sync_directory(path.parent)
+    finally:
+        if name is not None:
+            name.unlink(missing_ok=True)
+
+
+class SummaryManager:
+    def __init__(
+        self, store: BrewDayStore, directory: Path,
+        temperatures: Optional[TemperatureLogs] = None,
+    ):
+        self.store = store
+        self.directory = Path(directory)
+        self.temperatures = temperatures
+        self._lock = threading.RLock()
+
+    def start_day(self, **parameters):
+        boundary = (
+            {"configured": False, "series": [], "warnings": []}
+            if self.temperatures is None else self.temperatures.capture_boundary()
+        )
+        return self.store.start_day(**parameters, temperature_boundary=boundary)
+
+    def finish_day(self, day_id: str, reason: str):
+        boundaries = self.store.temperature_boundaries(day_id)
+        boundary = None
+        if boundaries is not None and boundaries["end"] is None:
+            start = boundaries["start"]
+            if start["configured"]:
+                selections = [
+                    {key: series[key] for key in ("sensor_id", "label", "unit")}
+                    for series in start["series"]
+                ]
+                boundary = TemperatureLogs(
+                    Path(start["source_directory"]), selections
+                ).capture_boundary()
+            else:
+                boundary = {"configured": False, "series": [], "warnings": []}
+        return self.store.finish_day(day_id, reason, temperature_boundary=boundary)
+
+    def _folder(self, day_id: str) -> Path:
+        return self.directory / str(UUID(day_id))
+
+    def prepare(self, day_id: str) -> dict:
+        with self._lock:
+            if self.store.get_day(day_id).status != "finished":
+                raise ConflictError("Close the brew log before preparing its final summary")
+            folder = self._folder(day_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            _sync_directory(folder.parent)
+            csv_path, manifest_path = folder / "temperatures.csv", folder / "temperatures.json"
+            if manifest_path.exists():
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (ValueError, UnicodeDecodeError) as error:
+                    raise SummaryError("The archived temperature manifest is unreadable") from error
+                if (
+                    not isinstance(manifest, dict)
+                    or not {"warnings", "temperature_status", "row_count", "point_count", "series", "sha256"}.issubset(manifest)
+                    or not isinstance(manifest["warnings"], list)
+                    or not all(isinstance(item, str) for item in manifest["warnings"])
+                    or not isinstance(manifest["temperature_status"], str)
+                    or manifest["temperature_status"] not in {
+                        "complete", "partial", "unavailable", "not_configured", "recovered_unverified",
+                    }
+                    or any(
+                        type(manifest[key]) is not int or manifest[key] < 0
+                        for key in ("row_count", "point_count")
+                    )
+                    or manifest["point_count"] > manifest["row_count"]
+                    or not isinstance(manifest["series"], list)
+                    or not isinstance(manifest["sha256"], str)
+                ):
+                    raise SummaryError("The archived temperature manifest is invalid")
+                if not csv_path.is_file() or _sha256(csv_path) != manifest.get("sha256"):
+                    raise SummaryError("The archived temperature snapshot failed its integrity check")
+                return self._status(day_id, manifest)
+            boundaries = self.store.temperature_boundaries(day_id)
+            if csv_path.exists():
+                rows = points = 0
+                try:
+                    with csv_path.open(encoding="utf-8", newline="") as source:
+                        reader = csv.DictReader(source)
+                        if reader.fieldnames != list(TEMPERATURE_COLUMNS):
+                            raise SummaryError("The recovered temperature snapshot has an invalid header")
+                        for row in reader:
+                            if None in row or any(value is None for value in row.values()):
+                                raise SummaryError("The recovered temperature snapshot has an incomplete row")
+                            rows += 1
+                            if row["temperature"]:
+                                if not math.isfinite(float(row["temperature"])):
+                                    raise SummaryError("The recovered temperature snapshot has an invalid value")
+                                points += 1
+                except (csv.Error, UnicodeDecodeError, ValueError) as error:
+                    raise SummaryError("The recovered temperature snapshot could not be decoded") from error
+                manifest = {
+                    "temperature_status": "recovered_unverified",
+                    "row_count": rows,
+                    "point_count": points,
+                    "series": [],
+                    "warnings": [
+                        "A completed temperature snapshot was recovered after an interrupted close. Its original completeness warnings are unavailable."
+                    ],
+                    "sha256": _sha256(csv_path),
+                }
+                _atomic_json(manifest_path, manifest)
+                return self._status(day_id, manifest)
+            descriptor, temporary_name = tempfile.mkstemp(dir=folder, suffix=".csv")
+            os.close(descriptor)
+            temporary = Path(temporary_name)
+            try:
+                if (
+                    boundaries is None or boundaries["end"] is None
+                    or not boundaries["start"]["configured"]
+                ):
+                    with temporary.open("w", newline="", encoding="utf-8") as output:
+                        csv.writer(output).writerow(TEMPERATURE_COLUMNS)
+                    manifest = {
+                        "temperature_status": (
+                            "not_configured" if boundaries is not None
+                            and not boundaries["start"]["configured"] else "unavailable"
+                        ),
+                        "row_count": 0, "point_count": 0, "series": [],
+                        "warnings": [
+                            "No start boundaries exist; a batch interval cannot safely be inferred from timestamps."
+                            if boundaries is None else (
+                                "No CraftBeerPi temperature logs were configured for this brew day."
+                                if not boundaries["start"]["configured"] else
+                                "No durable closing boundary exists; later temperature points will not be guessed into this batch."
+                            )
+                        ],
+                    }
+                else:
+                    start = boundaries["start"]
+                    selections = [
+                        {key: series[key] for key in ("sensor_id", "label", "unit")}
+                        for series in start["series"]
+                    ]
+                    reader = TemperatureLogs(Path(start["source_directory"]), selections)
+                    manifest = reader.copy_interval(start, boundaries["end"], temporary)
+                manifest["sha256"] = _sha256(temporary)
+                with temporary.open("r+b") as output:
+                    os.fsync(output.fileno())
+                os.replace(temporary, csv_path)
+                _sync_directory(folder)
+                _atomic_json(manifest_path, manifest)
+                return self._status(day_id, manifest)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _status(day_id: str, manifest: dict) -> dict:
+        return {
+            "status": "ready_with_warnings" if manifest["warnings"] else "ready",
+            **manifest,
+            "download_url": f"/api/days/{day_id}/summary/download",
+        }
+
+    @staticmethod
+    def _calculations(entries) -> tuple[list[dict], list[str]]:
+        groups = defaultdict(list)
+        warnings = []
+        calculations = []
+        for entry in entries:
+            if entry.kind in {"ph", "gravity"} and isinstance(entry.data.get("temperature"), (int, float)):
+                temperature = entry.data["temperature"]
+                unit = entry.data.get("temperature_unit")
+                celsius = temperature if unit == "c" else (temperature - 32) * 5 / 9 if unit == "f" else None
+                if celsius is not None and not 10 <= celsius <= 35:
+                    warnings.append(
+                        f"Sample temperature {temperature} {unit.upper()} in receipt #{entry.sequence} is outside "
+                        "the usual cooled-sample range (50-95 F / 10-35 C). The actual entry is retained; "
+                        "no temperature or pH correction is inferred."
+                    )
+            if entry.kind == "gravity" and entry.data.get("instrument") == "refractometer" and entry.data.get("scale") == "brix":
+                try:
+                    estimate = refractometer_from_entry(entry.data)
+                except ValueError as error:
+                    warnings.append(f"SG estimate unavailable for Brix reading received as #{entry.sequence}: {error}")
+                else:
+                    calculations.append({"kind": "refractometer_sg_estimate", "entry_ids": [entry.entry_id], **estimate})
+                    warnings.extend(estimate["warnings"])
+            if entry.kind != "volume":
+                continue
+            data = entry.data
+            source_clock = None if entry.timing is None else entry.timing["source_clock"]
+            if source_clock is None:
+                warnings.append("Some volume readings lack elapsed-time provenance; no rate is inferred from their wall timestamps.")
+            if not {"vessel", "unit", "value"}.issubset(data):
+                warnings.append("An incomplete volume entry was retained but not used in calculations.")
+                continue
+            identity = ("id", data["vessel_id"]) if data.get("vessel_id") else ("name", data["vessel"])
+            key = (identity, data["unit"], data.get("basis", "observed"))
+            groups[key].append((source_clock, entry))
+        for (_, unit, basis), readings in groups.items():
+            blocks = []
+            for pair in readings:
+                clock = pair[0]
+                if not blocks or not clock or not blocks[-1][-1][0] or clock["clock_id"] != blocks[-1][-1][0]["clock_id"]:
+                    blocks.append([])
+                blocks[-1].append(pair)
+            readings = [
+                pair for block in blocks
+                for pair in (sorted(block, key=lambda pair: pair[0]["monotonic_ms"]) if block[0][0] else block)
+            ]
+            if len(readings) < 2:
+                continue
+            for previous, current in zip(readings, readings[1:]):
+                vessel = current[1].data["vessel"]
+                if unit not in {"l", "us_gal"} or any(
+                    isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0
+                    for value in (previous[1].data["value"], current[1].data["value"])
+                ):
+                    warnings.append(f"A volume comparison for {vessel} has unsupported values or units.")
+                    continue
+                elapsed_minutes, timing_limit = None, ""
+                try:
+                    if previous[0] is None or current[0] is None:
+                        raise ValueError("Capture times are unavailable.")
+                    result = flow_from_timed_readings(
+                        previous[1].data["value"], current[1].data["value"],
+                        previous[0], current[0], unit,
+                    )
+                    elapsed_minutes = (current[0]["monotonic_ms"] - previous[0]["monotonic_ms"]) / 60000
+                except ValueError as error:
+                    timing_limit = (
+                        "Elapsed time unknown across browser reloads or devices, or without capture times. "
+                        "Compared in receipt order; no per-minute rate is shown."
+                        if previous[0] is None or current[0] is None or previous[0]["clock_id"] != current[0]["clock_id"]
+                        else f"Elapsed time unknown: {error} No per-minute rate is shown."
+                    )
+                    warnings.append(f"Volume comparison for {vessel}: {timing_limit}")
+                same_stage = previous[1].data.get("measurement_stage") == current[1].data.get("measurement_stage")
+                rate_supported = same_stage and elapsed_minutes is not None and elapsed_minutes >= 1
+                calculations.append({
+                    "kind": "average_volume_flow" if rate_supported else "volume_change", "vessel": vessel,
+                    **({"vessel_id": current[1].data["vessel_id"]} if current[1].data.get("vessel_id") else {}),
+                    "volume_basis": basis,
+                    **(asdict(result) if rate_supported else {"volume_unit": unit}),
+                    "from_volume": previous[1].data["value"], "to_volume": current[1].data["value"],
+                    "volume_change": current[1].data["value"] - previous[1].data["value"],
+                    "elapsed_minutes": elapsed_minutes,
+                    "entry_ids": [previous[1].entry_id, current[1].entry_id],
+                    "assumptions": timing_limit or (
+                        "Same vessel, unit, stage, and temperature basis; average net volume change, not an instantaneous runoff or pump rate."
+                        if rate_supported else
+                        "Different brew-day stages; these spot checks do not establish a runoff or pump rate."
+                        if not same_stage else "Less than one minute between spot checks; no per-minute rate is shown."
+                    ),
+                })
+        return calculations, list(dict.fromkeys(warnings))
+
+    def download(self, day_id: str, time_zone: str = "UTC") -> Download:
+        try:
+            zone = display_zone(time_zone)
+        except RuntimeError as error:
+            raise SummaryError(str(error)) from error
+        with self._lock:
+            temperature_manifest = self.prepare(day_id)
+            snapshot = self.store.snapshot(day_id, include_clock_observations=True)
+            calculations, warnings = self._calculations(snapshot["entries"])
+            pending = sum(
+                prompt["kind"] == "step" and prompt["status"] == "pending"
+                and not prompt.get("superseded_by") and not prompt.get("recorded_entries")
+                for prompt in snapshot["recipe_prompts"]
+            )
+            if pending:
+                checkpoints = "recipe checkpoint remains" if pending == 1 else "recipe checkpoints remain"
+                warnings.append(f"{pending} {checkpoints} unconfirmed. No missing manual readings have been invented.")
+            if any(
+                entry.timing is None
+                or entry.timing["occurred_time_quality"] != "synchronized"
+                for entry in snapshot["entries"]
+            ):
+                warnings.append("Some event times are client-reported, uncertain, or estimated; original timestamps are preserved.")
+            summary = {
+                "format_version": 1, "brewscribe_version": __version__,
+                "display_time_zone": time_zone,
+                "day": asdict(snapshot["day"]),
+                "last_sequence": snapshot["last_sequence"],
+                "clock_revision": snapshot["clock_revision"],
+                "entries": [asdict(entry) for entry in snapshot["entries"]],
+                "recipe_prompts": snapshot["recipe_prompts"],
+                "temperatures": temperature_manifest,
+                "calculations": calculations,
+                "warnings": list(dict.fromkeys(temperature_manifest["warnings"] + warnings)),
+                "scope": (
+                    f"Includes {len(snapshot['entries'])} entries received through receipt sequence "
+                    f"#{snapshot['last_sequence']}. Disconnected clients may still hold pending entries; "
+                    "download again after synchronization."
+                ),
+            }
+            folder = self._folder(day_id)
+            zone_suffix = "" if time_zone == "UTC" else (
+                "-tz-" + hashlib.sha256(time_zone.encode("utf-8")).hexdigest()
+            )
+            final = folder / (
+                f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}{zone_suffix}.zip"
+            )
+            filename = f"brewscribe-{day_id}.zip"
+            if final.is_file():
+                return Download(final, "application/zip", filename)
+            try:
+                temperature_graphs = render_temperature_graphs(folder / "temperatures.csv", temperature_manifest)
+            except (csv.Error, UnicodeDecodeError, ValueError) as error:
+                raise SummaryError("The archived temperature snapshot could not be graphed") from error
+            descriptor, name = tempfile.mkstemp(dir=folder, suffix=".zip")
+            os.close(descriptor)
+            temporary = Path(name)
+            try:
+                with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                    self._zip_text(bundle, "summary.json", json.dumps(summary, allow_nan=False, indent=2))
+                    self._zip_text(bundle, "summary.html", self._html(summary, temperature_graphs, zone))
+                    self._zip_text(bundle, "events.csv", self._events_csv(snapshot["entries"]))
+                    self._zip_text(
+                        bundle, "clock-observations.json",
+                        json.dumps(snapshot["clock_observations"], allow_nan=False, indent=2),
+                    )
+                    # The Pi may believe it is 1970. ZIP dates must not use that clock.
+                    info = zipfile.ZipInfo("temperatures.csv")
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    with bundle.open(info, "w") as target, (folder / "temperatures.csv").open("rb") as source:
+                        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                            target.write(chunk)
+                os.replace(temporary, final)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return Download(final, "application/zip", filename)
+
+    @staticmethod
+    def _zip_text(bundle, name: str, text: str):
+        info = zipfile.ZipInfo(name)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        bundle.writestr(info, text.encode("utf-8"))
+
+    @staticmethod
+    def _events_csv(entries) -> str:
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow((
+            "sequence", "entry_id", "kind", "raw_occurred_at", "raw_received_at",
+            "source_id", "data_json", "estimated_occurred_at", "time_quality",
+        ))
+        for entry in entries:
+            timing = entry.timing or {}
+            writer.writerow((
+                entry.sequence, entry.entry_id, entry.kind, entry.occurred_at,
+                entry.received_at, csv_text(entry.source_id),
+                csv_text(json.dumps(entry.data, allow_nan=False, sort_keys=True)),
+                timing.get("estimated_occurred_at") or "",
+                timing.get("occurred_time_quality", "unknown"),
+            ))
+        return output.getvalue()
+
+    @staticmethod
+    def _html(summary: dict, temperature_graphs: str, zone=None) -> str:
+        return render_report(summary, temperature_graphs, zone)

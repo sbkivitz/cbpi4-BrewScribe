@@ -1,0 +1,106 @@
+"""Observed recipe state, never recipe control or inferred measurements."""
+
+import json
+
+from .recipe_reference import recipe_reference
+
+
+STEP_STATES = {"I": "not started", "A": "active", "S": "stopped", "D": "done", "E": "error"}
+
+
+def recipe_state(value):
+    if not isinstance(value, dict) or not isinstance(value.get("basic"), dict) or not isinstance(value.get("steps"), list):
+        raise ValueError("CraftBeerPi did not return a brewing recipe")
+    name = value["basic"].get("name") or ""
+    if not isinstance(name, str) or len(name) > 256:
+        raise ValueError("The CraftBeerPi recipe name is invalid")
+    steps, seen = [], set()
+    for source in value["steps"]:
+        if not isinstance(source, dict):
+            raise ValueError("The CraftBeerPi recipe contains an invalid step")
+        for field in ("id", "name"):
+            item = source.get(field)
+            if not isinstance(item, str) or not item.strip() or len(item) > 128:
+                raise ValueError(f"The recipe step {field} is invalid")
+        status = source.get("status")
+        if not isinstance(status, str) or status not in STEP_STATES or source["id"] in seen:
+            raise ValueError("Recipe step IDs must be unique and states must be recognized")
+        seen.add(source["id"])
+        kind, props = source.get("type"), source.get("props", {})
+        if kind is not None and (not isinstance(kind, str) or len(kind) > 128):
+            raise ValueError("The recipe step type is invalid")
+        if not isinstance(props, dict) or any(not isinstance(key, str) for key in props):
+            raise ValueError("The recipe step properties are invalid")
+        kettle = props.get("Kettle")
+        if kettle not in (None, "") and (not isinstance(kettle, str) or len(kettle) > 128):
+            raise ValueError("The recipe step kettle ID is invalid")
+        steps.append({
+            "id": source["id"], "name": source["name"], "type": kind, "status": status,
+            "props": {key: item for key, item in props.items() if not key.startswith("_")},
+        })
+    result = {"name": name, "steps": steps}
+    reference, supplied = recipe_reference(value)
+    if reference:
+        result["reference_values"] = reference
+    if supplied:
+        result["reference_input"] = supplied
+    # Detach host-owned properties and reject unsupported or nonfinite values.
+    return json.loads(json.dumps(result, allow_nan=False))
+
+
+def recipe_definition(recipe):
+    result = {
+        "name": recipe["name"],
+        "steps": [{key: value for key, value in step.items() if key != "status"} for step in recipe["steps"]],
+    }
+    for key in ("reference_values", "reference_input"):
+        if key in recipe:
+            result[key] = recipe[key]
+    return result
+
+
+def checkpoint(entry_id, recipe_name, step=None, *, recipe_steps=(), previous_status=None):
+    if step is None:
+        return {
+            "prompt_id": entry_id, "recipe_name": recipe_name, "kind": "recipe_complete",
+            "message": "CraftBeerPi marks the recipe done. Record any final readings, then close the brew log when you are ready.",
+            "actions": ["close"],
+        }
+    prompt = {
+        "prompt_id": entry_id, "recipe_name": recipe_name, "kind": "step",
+        "step_id": step["id"], "step_name": step["name"], "phase": step["status"],
+        "vessel_id": step["props"].get("Kettle") or None,
+        "message": f"{step['name']} is marked {STEP_STATES[step['status']]}. Record the measurements, additions, or notes you want at this checkpoint.",
+        "actions": ["volume", "gravity", "ph", "addition", "note"],
+    }
+    mash = [item for item in recipe_steps if item["type"] == "MashStep"]
+    if mash and step["id"] == mash[0]["id"] and step["status"] == "A" and previous_status in (None, "I"):
+        prompt["measurement_stage"] = "mash_start"
+        prompt["message"] += (
+            " Early mash pH: take a reading about 15 minutes after the grain and water were mixed,"
+            " not immediately at dough-in. This reminder is not a timed alarm;"
+            " the observed step start does not establish when you mixed the grain."
+        )
+    elif mash and step["id"] == mash[-1]["id"] and all(item["status"] == "D" for item in mash):
+        prompt["measurement_stage"] = "mash_end"
+        prompt["followup_stages"] = ["first_runnings", "last_runnings"]
+        prompt["message"] += (
+            " End-of-mash pH: take a second reading before mash-out or transfer, if you have not advanced yet."
+            " If you are entering an earlier sample, add its sampling time in Notes;"
+            " the reading's timestamp remains the time you press Save."
+            " During collection into the boil kettle, check first runnings and last runnings separately."
+            " Sample the incoming wort stream, not the mixed kettle; check the last runnings while collection is still in progress."
+        )
+    elif step["type"] == "BoilStep":
+        prompt["measurement_stage"] = "post_boil" if step["status"] == "D" else "boil"
+        prompt["message"] += (
+            " Record actual hop additions during the boil step. Use Before boil for pre-boil samples"
+            " and Boil for additions made during this step; an active step alone does not prove a rolling boil."
+        )
+    elif step["type"] == "HeatStep":
+        first_mash = next((index for index, item in enumerate(recipe_steps) if item["type"] == "MashStep"), None)
+        if first_mash is not None and any(item["id"] == step["id"] for item in recipe_steps[:first_mash]):
+            prompt["measurement_stage"] = "strike_water"
+    if prompt.get("measurement_stage") in {"mash_start", "mash_end"}:
+        prompt["message"] += " Cool the sample to 68-77 F (20-25 C), record its temperature, and wait for a stable meter reading."
+    return prompt

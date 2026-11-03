@@ -1,0 +1,1917 @@
+import {
+  openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay,
+  acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
+  rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, savePreferredTemperatureUnit, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
+} from "./storage.js";
+import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
+import {flowTrend, dilutionWater, refractometerEstimate, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
+
+const $ = id => document.getElementById(id);
+const base = new URL("./", import.meta.url);
+const clockId = uuid();
+let db, device, selected, syncPromise, logChoice;
+const offlineMessage = "Offline or connection interrupted. Sending will retry automatically.";
+let connectionUnavailable = navigator.onLine === false, waterUnitDefault = "g";
+let connection = connectionUnavailable ? offlineMessage : "Not connected yet.";
+let quantityGuard = "", presetOnlyName = "", restoredDay, contextWarning = "", preferredTemperatureUnit = "f";
+let quantityOriginUnit = "";
+let quantityExplicitUnits = {};
+let preferredVolumeUnit = "us_gal";
+let preferredGravity = {instrument: "refractometer", scale: "brix"};
+let vessels = [], vesselsRefreshed = false, vesselError = "";
+let recipeRefreshed = false, recipeError = "", recordingPrompt, manualStage;
+let gravityPreview, instrumentSetup, canRecord = false, saving = false;
+let volumeReadings = [];
+let lastDayView, errorSource, savingSetup = false;
+let contextChoices = new Map();
+let recipePrompts = [];
+let mashVessel, additionTargetSignature;
+let equipmentSetupDirty = false;
+const renderKeys = new Map();
+const readingControls = new Map();
+const saveReceipts = new Map();
+const drafts = new Map();
+const stageContexts = new Map();
+const readingFields = ["volume", "gravity", "ph", "gravity-temperature", "ph-temperature"];
+const draftFields = [...readingFields, "note", "amount", "addition-name", "hop-name", "hop-amount", "alpha-acid"];
+const draftPreferences = ["instrument", "scale", "volume-unit", "gravity-temperature-unit", "ph-temperature-unit"];
+const kindNames = {ph: "pH", volume: "volume", gravity: "gravity", addition: "addition", note: "note"};
+const activityNames = {lifecycle: "Brew log", step: "Recipe", equipment: "Equipment",
+  volume: "Volume", gravity: "Gravity", ph: "pH", addition: "Addition", note: "Note"};
+const lifecycleLabels = {
+  started: "Brew log started", finished: "Brew log closed", resumed: "Brew log resumed",
+  interruption_detected: "Brew log interrupted", interrupted: "Brew log interrupted",
+};
+const stepStates = {I: "not started", A: "active", S: "stopped", D: "done", E: "error"};
+const manualCheckpoints = [
+  {id: "strike_water", name: "Strike water", guidance: "Prepare and record your strike water before dough-in. Choose the actual water vessel; record water treatment here, not as a hop addition."},
+  {id: "mash_start", name: "Early mash", guidance: "Check mash pH about 15 minutes after mixing grain and water, not immediately at dough-in."},
+  {id: "mash_end", name: "End of mash", guidance: "Check mash pH again before mash-out or transfer."},
+  {id: "first_runnings", name: "First runnings",
+    guidance: "Once wort is flowing into the boil kettle, take a separate sample of the incoming stream before it mixes with collected wort."},
+  {id: "last_runnings", name: "Last runnings",
+    guidance: "Check the incoming stream before finishing collection, while you can still decide whether to continue. Do not substitute mixed-kettle pH."},
+  {id: "pre_boil", name: "Before boil"},
+  {id: "boil", name: "Boil"},
+  {id: "post_boil", name: "After boil"},
+  {id: "transfer", name: "Final volume / transfer"},
+];
+
+function contextId() {
+  return recordingPrompt
+    ? `recipe:${recordingPrompt.prompt_id}:${recordingPrompt.measurement_stage || ""}`
+    : manualStage ? `manual:${manualStage.id}` : "general";
+}
+function setText(id, content) {
+  if ($(id).textContent !== content) $(id).textContent = content;
+}
+function paint(id, signature, build) {
+  const key = JSON.stringify(signature);
+  if (renderKeys.get(id) === key) return;
+  renderKeys.set(id, key);
+  $(id).replaceChildren();
+  build($(id));
+}
+function stageName(id) {
+  return id === "mash" ? "During mash (earlier entry)"
+    : manualCheckpoints.find(stage => stage.id === id)?.name || id;
+}
+function isRunnings() {
+  return ["first_runnings", "last_runnings"].includes(recordingPrompt?.measurement_stage || manualStage?.id);
+}
+function isMash() {
+  return ["mash_start", "mash_end", "mash"].includes(recordingPrompt?.measurement_stage || manualStage?.id);
+}
+function contextLabel() {
+  const stage = recordingPrompt?.measurement_stage || manualStage?.id;
+  return recordingPrompt ? `${recordingPrompt.step_name}${stage && recordingPrompt.step_name !== stageName(stage) ? ` / ${stageName(stage)}` : ""}`
+    : manualStage?.name || "General entry";
+}
+function draftHasValues(draft) {
+  return draftFields.some(id => draft.values[id]?.trim() &&
+    !(id === "addition-name" && draft.values[id] === draft.presetOnlyName && !draft.values.amount?.trim())) || draft.atcRange || draft.badInput;
+}
+function draftHasVesselValues(draft) {
+  return draftHasValues({...draft, values: {...draft.values, note: ""}});
+}
+function stashDraft(validate = true) {
+  if (!selected) return;
+  const invalid = [...$("recording-fields").querySelectorAll('input[type="number"]')].find(input => input.validity.badInput);
+  if (validate && invalid) {
+    $("context").value = manualStage || recordingPrompt?.measurement_stage
+      ? `manual:${recordingPrompt?.measurement_stage || manualStage.id}` : "general";
+    throw new Error("Finish or clear the number you are typing before changing context. Other drafts are kept in this tab.");
+  }
+  const key = vesselChoiceKey(selected, contextId()), previous = drafts.get(key);
+  const draft = {
+    dayId: selected, label: contextLabel(), promptId: recordingPrompt?.prompt_id,
+    badInput: !!invalid,
+    values: Object.fromEntries([...draftFields, ...draftPreferences].map(id => [id, $(id).value])),
+    atcRange: $("atc-range").checked, setup: JSON.stringify(instrumentSetup),
+    waterUnit: waterUnitDefault, quantityGuard, quantityOriginUnit, quantityExplicitUnits: {...quantityExplicitUnits}, presetOnlyName, customUnit: $("custom-unit").checked,
+    unitWarnings: Object.fromEntries([...readingControls].map(([id, control]) => [id, !!control.unitChanged])),
+    readingOrigins: Object.fromEntries([...readingControls].map(([id, control]) => [id, control.originUnit])),
+    sampleConfirmations: Object.fromEntries([...readingControls].map(([id, control]) => [id, control.sampleConfirmed])),
+    disclosures: Object.fromEntries(["additions-area", "hops-area", "notes-area"].map(id => [id, $(id).open])),
+  };
+  // A poll may rename a vessel, but must never move an unfinished reading to another one.
+  if (draftHasVesselValues(draft)) draft.vesselId = previous?.vesselId ?? $("vessel").value;
+  drafts.set(key, draft);
+}
+function restoreDraft() {
+  const draft = drafts.get(vesselChoiceKey(selected, contextId()));
+  for (const id of draftFields) $(id).value = draft?.values[id] || "";
+  if (draft) {
+    for (const id of draftPreferences) $(id).value = draft.values[id];
+  } else {
+    $("volume-unit").value = preferredVolumeUnit;
+    $("instrument").value = preferredGravity.instrument;
+    $("scale").value = preferredGravity.scale;
+  }
+  for (const id of ["gravity-temperature", "ph-temperature"]) {
+    if (!$(id).value) $(`${id}-unit`).value = preferredTemperatureUnit;
+  }
+  waterUnitDefault = draft?.waterUnit || "g";
+  quantityGuard = draft?.quantityGuard || "";
+  quantityOriginUnit = draft?.quantityOriginUnit || "";
+  quantityExplicitUnits = {...draft?.quantityExplicitUnits};
+  presetOnlyName = draft?.presetOnlyName || "";
+  $("custom-unit").checked = !!draft?.customUnit;
+  for (const [id, open] of Object.entries({
+    "additions-area": isMash() || (recordingPrompt?.measurement_stage || manualStage?.id) === "strike_water" || !!($("addition-name").value || $("amount").value),
+    "hops-area": (recordingPrompt?.measurement_stage || manualStage?.id) === "boil" || !!($("hop-name").value || $("hop-amount").value || $("alpha-acid").value),
+    "notes-area": !!$("note").value,
+  })) $(id).open = draft?.disclosures?.[id] ?? open;
+  $("confirm-mash-target").checked = false;
+  $("atc-range").checked = !!draft?.atcRange && draft.setup === JSON.stringify(instrumentSetup);
+  for (const [id, control] of readingControls) {
+    control.unit = readingRange(id).label;
+    control.originUnit = draft?.readingOrigins?.[id];
+    control.unitChanged = !!draft?.unitWarnings?.[id];
+    control.sampleConfirmed = draft?.sampleConfirmations?.[id];
+  }
+  syncReadingControls();
+  return !!draft && draftHasValues(draft);
+}
+function updateDraftNotice() {
+  const key = vesselChoiceKey(selected, contextId());
+  const other = [...drafts.entries()].filter(([id, draft]) => id !== key && draft.dayId === selected && draftHasValues(draft));
+  const current = currentHasDraft();
+  const message = !canRecord && (current || other.length)
+    ? "Unrecorded fields from this tab remain in this finished log. They were not saved and cannot be added now. Copy anything you need before reloading or closing this page."
+    : [
+    current ? `Unsaved draft for ${contextLabel()}.` : "",
+    other.length ? `${other.length} other context${other.length === 1 ? " has an" : "s have"} unsaved draft${other.length === 1 ? "" : "s"}; return there to continue.` : "",
+    current || other.length ? "Unsaved fields are kept only while this page stays open. Reloading or closing it loses them. They are not recorded entries." : "",
+  ].filter(Boolean).join(" ");
+  $("draft-state").hidden = !message;
+  setText("draft-state", message);
+}
+function updateStageNavigation(entries) {
+  const id = recordingPrompt?.measurement_stage || manualStage?.id;
+  const index = manualCheckpoints.findIndex(stage => stage.id === id);
+  setText("stage-position", index < 0 ? "NO BREW-DAY STAGE SELECTED" : `STAGE ${index + 1} OF ${manualCheckpoints.length}`);
+  setText("stage-title", index < 0 ? (recordingPrompt ? "Recipe checkpoint" : "General entry") : manualCheckpoints[index].name);
+  $("previous-stage").disabled = !canRecord || index <= 0;
+  $("next-stage").disabled = !canRecord || index === manualCheckpoints.length - 1;
+  const recorded = entries.filter(entry => id ? entry.data.measurement_stage === id
+    : recordingPrompt ? entry.data.recipe_prompt_id === recordingPrompt.prompt_id : !entry.data.measurement_stage && !entry.data.recipe_prompt_id);
+  const measurements = recorded.filter(entry => Object.hasOwn(kindNames, entry.kind));
+  const summary = Object.entries(kindNames).map(([kind, name]) => {
+    const count = measurements.filter(entry => entry.kind === kind).length;
+    return count ? `${name} (${count})` : "";
+  }).filter(Boolean).join(", ");
+  const pending = measurements.filter(entry => entry.pending).length;
+  setText("stage-records", summary
+    ? `Recorded here: ${summary}.${pending ? ` ${pending} waiting to send.` : ""}`
+    : "No entries recorded here.");
+}
+async function navigateStage(direction) {
+  const current = recordingPrompt?.measurement_stage || manualStage?.id;
+  const index = manualCheckpoints.findIndex(stage => stage.id === current);
+  const target = index < 0 ? (direction > 0 ? 0 : -1) : index + direction;
+  if (!canRecord || target < 0 || target >= manualCheckpoints.length) return;
+  const stage = manualCheckpoints[target];
+  const parent = recordingPrompt && recipePrompts.find(prompt => prompt.prompt_id === recordingPrompt.prompt_id);
+  const linked = parent && (parent.measurement_stage === stage.id || parent.followup_stages?.includes(stage.id));
+  const preferred = stageContexts.get(vesselChoiceKey(selected, stage.id));
+  const remembered = preferred?.promptId && recipePrompts.find(prompt => prompt.prompt_id === preferred.promptId);
+  await chooseContext(linked ? parent : remembered || undefined, stage);
+  $("stage-title").focus({preventScroll: true});
+}
+function focusComposer() {
+  $("composer").scrollIntoView({block: "start"});
+  $("composer").focus({preventScroll: true});
+}
+async function chooseContext(prompt, stage, bringIntoView = false) {
+  const previous = contextLabel();
+  stashDraft();
+  const keptDraft = drafts.get(vesselChoiceKey(selected, contextId()));
+  recordingPrompt = prompt ? {...prompt, ...(stage ? {measurement_stage: stage.id} : {}), dayId: selected} : undefined;
+  manualStage = !prompt && stage ? {...stage, dayId: selected} : undefined;
+  contextWarning = "";
+  const stageId = recordingPrompt?.measurement_stage || manualStage?.id;
+  if (stageId) stageContexts.set(vesselChoiceKey(selected, stageId), {promptId: recordingPrompt?.prompt_id});
+  const restored = restoreDraft();
+  await rememberContext(db, selected, {stage_id: stageId || "", prompt_id: recordingPrompt?.prompt_id || ""});
+  clearAllFormFeedback();
+  await render();
+  setText("context-status", `${restored ? "Your draft is restored." : ""}${keptDraft && draftHasValues(keptDraft) ? ` Your draft for ${previous} is kept separately.` : ""}`.trim());
+  if (bringIntoView) focusComposer();
+}
+
+function resolveMashVessel(state) {
+  return recipeVessel({vessels, recipe: state.recipe,
+    stage: recordingPrompt?.measurement_stage || manualStage?.id, prompt: recordingPrompt});
+}
+
+function resolveVessel(state) {
+  const key = vesselChoiceKey(selected, contextId());
+  const draft = drafts.get(key);
+  if (draft && draftHasVesselValues(draft) && draft.vesselId !== undefined) {
+    return vessels.some(vessel => vessel.id === draft.vesselId)
+      ? {id: draft.vesselId, reason: "Kept with your unfinished worksheet. Choose explicitly to change its vessel."}
+      : {id: "", reason: draft.vesselId ? "Your draft's vessel is no longer configured. Choose the actual vessel."
+        : "Your draft has no vessel yet. Choose the actual vessel."};
+  }
+  const stage = recordingPrompt?.measurement_stage || manualStage?.id;
+  const stageKey = vesselChoiceKey(selected, `stage:${stage}`);
+  const explicitKey = stage && Object.hasOwn(state.vesselChoices, stageKey) ? stageKey : key;
+  if (Object.hasOwn(state.vesselChoices, explicitKey)) {
+    const id = state.vesselChoices[explicitKey];
+    return vessels.some(vessel => vessel.id === id)
+      ? {id, reason: "Your explicit choice, remembered for this log and stage."}
+      : {id: "", reason: id ? "Your previously chosen vessel is no longer configured. Choose the actual vessel."
+        : "Choose the actual vessel for this checkpoint."};
+  }
+  const resolved = defaultVessel({vessels, recipe: state.recipe, stage, prompt: recordingPrompt, roles: state.equipmentRoles});
+  if (resolved.source === "recipe" && !recipeRefreshed) resolved.reason += " Last saved recipe; not verified live.";
+  return resolved;
+}
+
+function renderEquipmentRoles(state) {
+  for (const role of equipmentRoles) {
+    const id = `equipment-${role.id}`;
+    const selectedId = equipmentSetupDirty ? $(id).value : state.equipmentRoles?.[role.id] || "";
+    paint(id, [vessels, state.equipmentRoles], select => {
+      select.add(new Option("No saved role — use recipe or unique conventional name", ""));
+      for (const vessel of vessels) select.add(new Option(vesselOptionLabel(vessel, vessels), vessel.id));
+      if (selectedId && !vessels.some(vessel => vessel.id === selectedId)) {
+        select.add(new Option(`Unavailable vessel (${selectedId}) — choose replacement or clear`, selectedId));
+      }
+      select.value = selectedId;
+    });
+  }
+}
+
+function fieldError(id, message) {
+  const error = new Error(message);
+  error.field = id;
+  return error;
+}
+const formStatus = {"entry-form": "save-status", "addition-form": "addition-save-status",
+  "hops-form": "hops-save-status", "note-form": "note-save-status"};
+function clearFormFeedback(form) {
+  if (!form) return;
+  if (form.id === "entry-form") { $("reading-errors").hidden = true; $("reading-errors").replaceChildren(); }
+  for (const field of form.querySelectorAll('[aria-invalid="true"]')) field.removeAttribute("aria-invalid");
+  for (const message of form.querySelectorAll(".field-error")) message.hidden = true;
+  for (const message of document.querySelectorAll(".field-error")) if (message.dataset.form === form.id) {
+    message.hidden = true;
+    $(message.dataset.field)?.removeAttribute("aria-invalid");
+  }
+  const status = formStatus[form.id];
+  if (status) { saveReceipts.delete(status); setText(status, ""); }
+}
+function clearAllFormFeedback() {
+  for (const id of Object.keys(formStatus)) clearFormFeedback($(id));
+}
+function currentHasDraft() {
+  return draftHasValues({values: Object.fromEntries(draftFields.map(id => [id, $(id).value])),
+    atcRange: $("atc-range").checked, presetOnlyName,
+    badInput: [...$("recording-fields").querySelectorAll('input[type="number"]')].some(input => input.validity.badInput)});
+}
+function showError(error, source = "action", form) {
+  if (error.name === "QuotaExceededError") {
+    error = new Error("Browser storage is full. This entry was not saved; your fields are kept. Download a local backup, free other storage without clearing BrewScribe's site data, then try Save again.");
+  }
+  if (form) {
+    clearFormFeedback(form);
+    setText("context-status", "");
+    const errors = error.errors || [error];
+    for (const [index, error] of errors.entries()) {
+    const target = $(error.field) || form;
+    const id = `${target.id || form.id}-error`;
+    let message = $(id);
+    if (!message) {
+      message = document.createElement("p");
+      message.id = id;
+      message.className = "field-error";
+      message.setAttribute("role", "alert");
+      if (target === form) { form.prepend(message); form.tabIndex = -1; }
+      else target.after(message);
+    }
+    const position = form.id === "entry-form" && errors.length > 1
+      ? `Reading ${index + 1} of ${errors.length} to correct. ` : "";
+    message.textContent = `${form.id === "dilution-form" ? "Not calculated" : "Not saved"}: ${position}${error.message || String(error)}`;
+    message.dataset.form = form.id;
+    message.dataset.field = target.id;
+    message.hidden = false;
+    if (target !== form) target.setAttribute("aria-invalid", "true");
+    const control = readingControls.get(target.id);
+    if (control?.sampleConfirm && !control.sampleConfirm.hidden) {
+      control.help.textContent = target.id === "gravity"
+        ? "Confirm below only if this exact reading and scale were measured."
+        : "Confirm below only if this exact temperature and unit were measured.";
+    }
+    if (control?.unitChanged) control.help.hidden = true;
+    const described = new Set((target.getAttribute("aria-describedby") || "").split(" ").filter(Boolean));
+    described.add(id);
+    target.setAttribute("aria-describedby", [...described].join(" "));
+    }
+    if (form.id === "entry-form" && errors.length > 1) {
+      const summary = $("reading-errors"), heading = document.createElement("p"), list = document.createElement("ul");
+      heading.textContent = `${errors.length} readings need correction. Nothing was saved.`;
+      summary.append(heading, list);
+      for (const error of errors) {
+        const target = $(error.field), item = document.createElement("li"), link = document.createElement("a");
+        link.href = `#${target.id}`;
+        link.textContent = `${target.labels?.[0]?.textContent.trim() || target.id}: ${error.message}`;
+        link.addEventListener("click", event => { event.preventDefault(); focusReading(target); });
+        item.append(link); list.append(item);
+      }
+      summary.hidden = false;
+    }
+    const target = $(errors[0].field) || form;
+    target.focus({preventScroll: true});
+    target.scrollIntoView({block: "center", behavior: "instant"});
+    if (["addition-form", "hops-form"].includes(form.id)) updateQuantityPreviews();
+    return;
+  }
+  setText("error", error.message || String(error));
+  $("error").hidden = false;
+  errorSource = source;
+}
+
+function focusReading(input) {
+  input.focus({preventScroll: true});
+  input.scrollIntoView({block: "center", behavior: "instant"});
+}
+
+async function run(action, form) {
+  $("error").hidden = true;
+  if (form) clearFormFeedback(form);
+  try { await action(); } catch (error) { showError(error, "action", form); }
+}
+
+async function api(path, payload) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    let response;
+    try { response = await fetch(new URL(path, base), {
+      method: payload === undefined ? "GET" : "POST", credentials: "same-origin",
+      cache: "no-store", signal: controller.signal,
+      headers: payload === undefined ? {} : {"Content-Type": "application/json"},
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    }); } catch (error) {
+      if (error instanceof TypeError || error.name === "AbortError") {
+        const offline = new Error("Cannot reach BrewScribe. Saved locally; sending will retry automatically.");
+        offline.transport = true;
+        throw offline;
+      }
+      throw error;
+    }
+    if (response.status === 401 || response.status === 403) {
+      const error = new Error("Sign in to CraftBeerPi, then return to BrewScribe. Saved changes will retry automatically.");
+      error.status = response.status;
+      throw error;
+    }
+    if (!response.headers.get("Content-Type")?.startsWith("application/json")) {
+      throw new Error("The server did not return JSON. Check your CraftBeerPi sign-in; local entries are retained.");
+    }
+    let value;
+    try { value = await response.json(); }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new Error("BrewScribe returned invalid JSON. Local records and queued changes are retained. Check the server and retry connection; download a local backup before changing data.");
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("BrewScribe returned an invalid response. Local records are retained. Check the server and retry connection.");
+    }
+    if (!response.ok) {
+      const error = new Error(value.error || `Server returned HTTP ${response.status}.`);
+      error.status = response.status;
+      throw error;
+    }
+    return value;
+  } finally { clearTimeout(timeout); }
+}
+
+function unit(value, amount) {
+  return value === "us_gal" ? "US gal" : value === "l" ? "L"
+    : value === "tablet" ? (amount === 1 ? "tablet" : "tablets") : value;
+}
+
+function quantityDefault(kind) {
+  return kind === "hops" ? "oz" : waterUnitDefault;
+}
+
+function updateQuantityPreviews() {
+  setText("addition-unit-hint", `(${unit(waterUnitDefault)} by default)`);
+  $("amount").placeholder = `e.g. ${waterUnitDefault === "mL" ? "2.5" : "3"} ${unit(waterUnitDefault)}`;
+  $("custom-unit-label").hidden = true;
+  for (const [kind, field, output] of [
+    ["addition", "amount", "addition-quantity-preview"],
+    ["hops", "hop-amount", "hop-quantity-preview"],
+  ]) {
+    const entered = $(field).value.trim();
+    $(output).hidden = !entered || ($(field).getAttribute("aria-invalid") === "true" && !$(`${field}-error`)?.hidden);
+    if (!entered) { setText(output, ""); continue; }
+    try {
+      const quantity = parseAdditionQuantity(kind);
+      setText(output, `Will record: ${quantity.amount} ${unit(quantity.unit, quantity.amount)}.`);
+      if (kind === "addition" && $("custom-unit").checked) {
+        try { parseQuantity(entered, quantityDefault(kind)); }
+        catch (error) {
+          if (error.customUnit) {
+            $("custom-unit-label").hidden = false;
+            setText("custom-unit-text", `I checked “${error.customUnit}”: save it as my custom unit, with no conversion.`);
+          }
+        }
+      }
+    } catch (error) {
+      setText(output, kind === "addition" && quantityGuard && quantityGuard !== error.message
+        ? `${quantityGuard} ${error.message}` : error.message);
+      if (kind === "addition" && error.customUnit) {
+        $("custom-unit-label").hidden = false;
+        setText("custom-unit-text", `I checked “${error.customUnit}”: save it as my custom unit, with no conversion.`);
+      }
+    }
+  }
+}
+
+function parseAdditionQuantity(kind) {
+  const field = kind === "hops" ? "hop-amount" : "amount", entered = $(field).value;
+  const quantity = parseQuantity(entered, quantityDefault(kind),
+    {allowCustomUnit: kind !== "hops" && $("custom-unit").checked,
+      example: kind === "hops" ? "1 oz or 28 g" : undefined, weightOnly: kind === "hops"});
+  if (quantityExplicitUnits[field] && !quantityHasUnit(entered)) {
+    throw new Error(`The explicit ${unit(quantityExplicitUnits[field])} unit was removed. Include the measured unit, or clear the quantity before using the displayed default. No unit was changed.`);
+  }
+  if (kind !== "hops" && quantityGuard && !quantityHasUnit(entered)) {
+    throw new Error(quantityGuard);
+  }
+  return quantity;
+}
+function setWaterIngredient(name) {
+  const matchedName = name.trim().toLowerCase();
+  const preset = waterAdditions.find(item => matchedName === item.name.toLowerCase() ||
+    (matchedName.startsWith(item.name.toLowerCase()) && /[\s(,:;-]/.test(matchedName[item.name.length] || "")));
+  const next = preset?.unit === "us_gal" ? $("volume-unit").value : preset?.unit || "g";
+  const raw = $("amount").value;
+  updateQuantityGuard(raw, next);
+  waterUnitDefault = next;
+  $("addition-name").value = name;
+  updateQuantityPreviews();
+  stashDraft(false);
+}
+function updateQuantityGuard(raw, next = waterUnitDefault) {
+  if (raw.trim()) {
+    quantityOriginUnit ||= waterUnitDefault;
+    try {
+      parseQuantity(raw, quantityOriginUnit);
+      quantityGuard = quantityHasUnit(raw) || next === quantityOriginUnit ? ""
+        : `Ingredient changed; “${raw}” is kept unchanged. Include an explicit unit (for example ${raw} ${unit(quantityOriginUnit)}) or clear the quantity. The new ingredient's default will not reinterpret it.`;
+    } catch (error) {
+      if (!(error instanceof QuantityError)) throw error;
+      quantityGuard = next === quantityOriginUnit ? ""
+        : `Ingredient changed; unfinished quantity “${raw}” is kept. Finish it with an explicit valid unit, or clear it before using the new default.`;
+    }
+  }
+}
+function counted(number, singular, plural = `${singular}s`) {
+  return `${number} ${number === 1 ? singular : plural}`;
+}
+
+function waitingStatus(commands, entries) {
+  if (!commands.length) return "No saved changes waiting to send.";
+  const pending = entries.filter(entry => entry.pending).length;
+  return `${counted(commands.length, "saved change")}${pending ? ` (${counted(pending, "entry", "entries")})` : ""} waiting to send.`;
+}
+
+function readingRange(id) {
+  if (id === "ph") return {label: "pH", min: 4, max: 7, step: .01, nudge: .01, anchor: 5.4, low: 0, high: 14};
+  if (id === "alpha-acid") return {label: "alpha acid percent", min: 0, max: 25, step: .1, nudge: .01, anchor: 10, low: 0, high: 100};
+  if (id === "gravity") return $("scale").value === "brix"
+    ? {label: "Brix", min: 0, max: 25, step: .1, nudge: .1, anchor: 12, low: 0, high: 100}
+    : {label: "SG", min: 1, max: 1.12, step: .001, nudge: .0001, anchor: 1.05, low: .9, high: 1.5};
+  if (id === "volume") return $("volume-unit").value === "l"
+    ? {label: "liters", min: 0, max: 80, step: .5, nudge: .1, anchor: 20, low: 0}
+    : {label: "US gallons", min: 0, max: 20, step: .1, nudge: .01, anchor: 5, low: 0};
+  const sample = id === "ph-temperature" ? "pH" : "gravity";
+  return $(`${id}-unit`).value === "c"
+    ? {label: `${sample} sample temperature, Celsius`, min: 10, max: 35, step: .5, nudge: .1, anchor: 20, low: -273.15}
+    : {label: `${sample} sample temperature, Fahrenheit`, min: 50, max: 90, step: 1, nudge: .1, anchor: 68, low: -459.67};
+}
+
+function decimalPlaces(value) {
+  const [whole, exponent = "0"] = String(value).toLowerCase().split("e");
+  return Math.max(0, (whole.split(".")[1]?.length || 0) - Number(exponent));
+}
+
+function readingWarning(id) {
+  return id === "gravity" ? gravityScaleWarning($(id).value, $("scale").value)
+    : id.endsWith("-temperature") ? sampleTemperatureWarning(Number($(id).value), $(`${id}-unit`).value) : "";
+}
+
+function syncReadingControls() {
+  for (const [id, control] of readingControls) {
+    const config = readingRange(id), input = $(id);
+    if (id === "gravity") input.placeholder = config.label === "SG" ? "e.g. 1.050 SG" : "e.g. 12 Brix";
+    const entered = input.value !== "" || input.validity.badInput, number = Number(input.value);
+    if (control.unit && control.unit !== config.label) {
+      input.removeAttribute("aria-invalid");
+      const error = $(`${id}-error`);
+      if (error) error.hidden = true;
+      $("reading-errors").hidden = true;
+      $("reading-errors").replaceChildren();
+    }
+    if (!entered) control.originUnit = undefined;
+    else control.originUnit ||= control.unit || config.label;
+    control.unitChanged = entered && control.originUnit !== config.label;
+    control.unit = config.label;
+    input.min = String(config.low);
+    if (config.high !== undefined) input.max = String(config.high);
+    else input.removeAttribute("max");
+    const valid = entered && !input.validity.badInput && Number.isFinite(number) && number >= config.low &&
+      (config.high === undefined || number <= config.high);
+    const sampleWarning = valid ? readingWarning(id) : "";
+    const sampleConfirmed = control.sampleConfirmed === `${input.value}:${config.label}`;
+    const min = valid ? Math.min(config.min, number) : config.min;
+    const max = valid ? Math.max(config.max, number) : config.max;
+    const step = valid ? Math.min(config.step, 10 ** -Math.min(15, decimalPlaces(input.value))) : config.step;
+    control.range.min = String(min);
+    control.range.max = String(max);
+    control.range.step = String(step);
+    control.range.value = valid ? input.value : String(config.anchor);
+    control.range.setAttribute("aria-label", `${config.label} quick adjustment`);
+    control.range.disabled = control.minus.disabled = control.plus.disabled = !valid;
+    control.range.setAttribute("aria-valuetext", !entered ? "No reading entered. Type a measured value before adjusting."
+      : input.validity.badInput ? "Incomplete number. Finish typing or clear the reading."
+      : valid ? `${input.value} ${config.label}` : `Typed value ${input.value} is outside the supported range`);
+    control.wrapper.classList.toggle("unentered", !entered);
+    control.minus.setAttribute("aria-label", `Decrease ${config.label} by ${config.nudge}`);
+    control.plus.setAttribute("aria-label", `Increase ${config.label} by ${config.nudge}`);
+    control.help.hidden = !!control.unitChanged && !!$(`${id}-error`) && !$(`${id}-error`).hidden;
+    control.help.textContent = !entered ? "Type a measured value first; then use fine adjustment."
+      : input.validity.badInput ? "Finish or clear the number you are typing."
+      : !valid ? `Typed value kept. Supported range: ${config.low}${config.high === undefined ? " or higher" : ` to ${config.high}`}.`
+      : control.unitChanged ? "Not ready to save: the scale or unit changed. No conversion was made. Confirm the new meaning below, or re-enter the actual number."
+      : sampleWarning ? sampleConfirmed ? `Confirmed actual reading: ${input.value} ${config.label}. No conversion was made.`
+        : sampleWarning
+      : `Fine adjustment: ${config.nudge}. Exact typed values are retained.`;
+    control.confirm.hidden = !valid || !control.unitChanged;
+    control.confirm.textContent = `Keep ${input.value} as ${config.label}`;
+    control.help.classList.toggle("unit-warning", !!control.unitChanged);
+    control.sampleConfirm.hidden = !sampleWarning || sampleConfirmed || !!control.unitChanged;
+    control.sampleConfirm.textContent = `I checked: keep ${input.value} as ${config.label}`;
+  }
+}
+
+function setupReadingControls() {
+  for (const id of ["ph", "gravity", "volume", "gravity-temperature", "ph-temperature", "alpha-acid"]) {
+    const wrapper = document.createElement("div"), minus = document.createElement("button"),
+      plus = document.createElement("button"), range = document.createElement("input"), help = document.createElement("span"),
+      confirm = document.createElement("button"), sampleConfirm = document.createElement("button");
+    wrapper.className = "reading-adjustment";
+    minus.type = plus.type = "button";
+    minus.className = plus.className = "secondary nudge";
+    minus.textContent = "\u2212";
+    plus.textContent = "+";
+    range.type = "range";
+    range.id = `${id}-range`;
+    help.id = `${id}-adjustment-help`;
+    help.className = "adjustment-help";
+    range.setAttribute("aria-describedby", help.id);
+    wrapper.append(minus, range, plus);
+    confirm.type = "button";
+    confirm.id = `${id}-confirm-unit`;
+    confirm.className = "secondary unit-confirmation";
+    confirm.hidden = true;
+    sampleConfirm.type = "button";
+    sampleConfirm.id = `${id}-confirm-sample`;
+    sampleConfirm.className = "secondary unit-confirmation";
+    sampleConfirm.hidden = true;
+    $(id).after(wrapper, help, confirm, sampleConfirm);
+    const control = {wrapper, minus, plus, range, help, confirm, sampleConfirm};
+    readingControls.set(id, control);
+    const entered = () => {
+      const originUnit = control.originUnit;
+      $(id).dispatchEvent(new Event("input", {bubbles: true}));
+      control.originUnit = originUnit;
+      syncReadingControls();
+      stashDraft(false);
+    };
+    confirm.addEventListener("click", () => {
+      control.originUnit = readingRange(id).label;
+      syncReadingControls();
+      updateGravityPreview();
+      clearFormFeedback($("entry-form"));
+      stashDraft(false);
+      $(id).focus({preventScroll: true});
+    });
+    sampleConfirm.addEventListener("click", () => {
+      control.sampleConfirmed = `${$(id).value}:${readingRange(id).label}`;
+      syncReadingControls();
+      updateGravityPreview();
+      clearFormFeedback($("entry-form"));
+      stashDraft(false);
+      $(id).focus({preventScroll: true});
+    });
+    let touchDraft;
+    range.addEventListener("pointerdown", event => {
+      if (event.pointerType === "touch" && !range.disabled) {
+        touchDraft = {value: $(id).value, unitChanged: control.unitChanged, sampleConfirmed: control.sampleConfirmed};
+      }
+    });
+    range.addEventListener("pointerup", () => { touchDraft = undefined; });
+    range.addEventListener("pointercancel", () => {
+      if (!touchDraft) return;
+      $(id).value = touchDraft.value;
+      control.unitChanged = touchDraft.unitChanged;
+      control.sampleConfirmed = touchDraft.sampleConfirmed;
+      touchDraft = undefined;
+      syncReadingControls();
+      updateGravityPreview();
+      stashDraft(false);
+      updateDraftNotice();
+    });
+    range.addEventListener("input", () => {
+      if (range.disabled) return;
+      $(id).value = range.value; entered();
+    });
+    for (const [button, direction] of [[minus, -1], [plus, 1]]) {
+      button.addEventListener("click", () => {
+        const config = readingRange(id), raw = $(id).value;
+        if (button.disabled || raw === "" || $(id).validity.badInput) return;
+        const initial = Number(raw);
+        const precision = Math.min(15, Math.max(decimalPlaces(raw), decimalPlaces(config.nudge)));
+        $(id).value = String(Number((initial + direction * config.nudge).toFixed(precision)));
+        entered();
+      });
+    }
+    $(id).addEventListener("input", () => {
+      control.originUnit = readingRange(id).label;
+      control.sampleConfirmed = undefined;
+      clearFormFeedback($(id).form);
+      syncReadingControls();
+    });
+  }
+  syncReadingControls();
+}
+
+document.addEventListener("wheel", event => {
+  if (event.target.matches('input[type="number"]') && document.activeElement === event.target) {
+    event.preventDefault();
+    window.scrollBy({top: event.deltaY, left: event.deltaX, behavior: "instant"});
+  }
+}, {passive: false});
+
+function describe(entry) {
+  const data = entry.data;
+  if (entry.kind === "volume") return `${data.vessel}: ${data.value} ${unit(data.unit)}`;
+  if (entry.kind === "gravity") {
+    const reading = data.scale === "sg" ? Number(data.value).toFixed(3) : data.value;
+    const raw = `${data.vessel}: ${reading} ${data.scale === "sg" ? "SG" : data.scale === "brix" ? "°Bx" : data.scale}, ${data.instrument}${data.temperature !== undefined ? `; sample ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
+    if (data.instrument !== "refractometer" || data.scale !== "brix") return raw;
+    try {
+      const estimate = refractometerEstimate(data);
+      return `${raw}; estimated SG ${estimate.estimated_sg.toFixed(4)}${estimate.suitable_for_advice ? "" : " (uncorrected or temperature not confirmed)"}`;
+    } catch (error) { return `${raw}; SG estimate unavailable: ${error.message}`; }
+  }
+  if (entry.kind === "ph") return `${data.vessel}: pH ${data.value}${data.temperature !== undefined ? ` at ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
+  if (entry.kind === "addition") return `${data.vessel}: added ${data.amount} ${unit(data.unit, data.amount)} ${data.name}${data.alpha_acid_percent !== undefined ? ` (${data.alpha_acid_percent}% alpha acid)` : ""}`;
+  if (entry.kind === "note") return data.text;
+  if (entry.kind === "lifecycle") return lifecycleLabels[data.action] || "Brew log updated";
+  if (entry.kind === "step") {
+    if (data.event === "recipe_observed") return `Recipe snapshot: ${data.recipe.name || "(unnamed recipe)"}`;
+    if (data.event === "step_state_observed") return `${data.step.name}: observed ${stepStates[data.step.status]}`;
+    if (data.event === "recipe_complete_observed") return `Recipe marked done: ${data.recipe_name}`;
+    if (data.event === "checkpoint_dismissal_received") return "Recipe checkpoint reminder dismissed.";
+  }
+  if (entry.kind === "step") return "Recipe update recorded";
+  if (entry.kind === "equipment") return "Equipment update recorded";
+  return "Additional activity recorded";
+}
+
+function updateFields() {
+  $("vessel").disabled = !vessels.length;
+  const transfer = (recordingPrompt?.measurement_stage || manualStage?.id) === "transfer";
+  $("vessel-label").textContent = isRunnings() ? "Receiving vessel" : transfer ? "Measured vessel (source or receiver)" : "Vessel";
+  $("transfer-vessel-help").hidden = !transfer;
+  const vesselDescriptions = new Set(($("vessel").getAttribute("aria-describedby") || "").split(" ").filter(Boolean));
+  if (transfer) vesselDescriptions.add("transfer-vessel-help");
+  else vesselDescriptions.delete("transfer-vessel-help");
+  $("vessel").setAttribute("aria-describedby", [...vesselDescriptions].join(" "));
+  $("runnings-guidance").hidden = !isRunnings();
+  const stage = manualCheckpoints.find(stage => stage.id === (recordingPrompt?.measurement_stage || manualStage?.id));
+  const guidance = stage?.guidance && !isRunnings() ? stage.guidance : "";
+  setText("stage-guidance", guidance);
+  $("stage-guidance").hidden = !guidance;
+  renderFlowTrend();
+  setText("save", saving ? "Saving..." : "Save readings");
+  const vessel = vessels.find(item => item.id === $("vessel").value);
+  const destination = `${contextLabel()} · ${vessel?.name || "choose a vessel"}`;
+  for (const id of ["reading-destination", "addition-destination", "hops-destination"]) {
+    setText(id, `To: ${destination}`);
+  }
+  setText("note-destination", `To: ${contextLabel()} · note (no vessel)`);
+  for (const id of ["save", "save-hops", "save-addition"]) $(id).disabled = !canRecord || saving || !vessels.length;
+  $("save-note").disabled = !canRecord || saving;
+  updateAdditionContext();
+  updateQuantityPreviews();
+  updateGravityPreview();
+}
+
+function updateAdditionContext() {
+  const chosen = vessels.find(vessel => vessel.id === $("vessel").value);
+  const expected = vessels.find(vessel => vessel.id === mashVessel?.id);
+  const verify = isMash() && !!chosen && !!expected && chosen.id !== expected.id;
+  const signature = JSON.stringify([selected, contextId(), chosen?.id, expected?.id]);
+  if (signature !== additionTargetSignature) $("confirm-mash-target").checked = false;
+  additionTargetSignature = signature;
+  setText("addition-target", `Target: ${chosen ? chosen.name : "Choose the actual configured vessel above"}.`);
+  $("addition-target").dataset.vesselId = chosen?.id || "";
+  setText("addition-context", isMash()
+    ? "Record acid, water or salts actually added to this mash. Shortcuts fill names and usual units, never doses."
+    : "Record only what you actually added. Shortcuts fill names and usual units, never doses.");
+  $("addition-name").placeholder = isMash() ? "Lactic acid (88%) or phosphoric acid" : "Water, DME, lactic acid (88%)...";
+  const warning = !isMash() ? "" : !chosen ? "Choose the actual mash vessel above before recording an addition."
+    : expected && chosen.id !== expected.id
+      ? `This worksheet targets ${chosen.name}, but the recipe's mash step uses ${expected.name}. Your selection and drafts have not been changed. Use the mash vessel, or explicitly verify this different target before saving.`
+      : !expected && mashVessel?.reason ? `${mashVessel.reason} Check that ${chosen.name} is the actual mash target before saving.` : "";
+  setText("addition-target-warning", warning);
+  $("addition-target-warning").hidden = !warning;
+  $("confirm-mash-target-label").hidden = !verify;
+  setText("confirm-mash-target-text", `I have checked the actual vessel and intend to record this addition in ${chosen?.name || "the selected vessel"}${expected ? `, not the recipe's ${expected.name}` : ""}.`);
+  $("use-mash-vessel").hidden = !isMash() || !expected || chosen?.id === expected.id;
+  setText("use-mash-vessel", expected ? `Use ${expected.name}` : "Use recipe mash vessel");
+}
+
+function formatFlow(value) {
+  return value !== 0 && Math.abs(value) < 0.001 ? value.toPrecision(3)
+    : value.toLocaleString(undefined, {maximumFractionDigits: 3});
+}
+
+function formatRate(value) {
+  return value.toLocaleString(undefined, {maximumSignificantDigits: 2});
+}
+
+function renderFlowTrend() {
+  const vessel = vessels.find(item => item.id === $("vessel").value);
+  const relevant = !!vessel;
+  $("flow").hidden = true;
+  $("flow-trend").hidden = true;
+  if (!relevant) return;
+  const volumeUnit = $("volume-unit").value;
+  const rateUnit = volumeUnit === "us_gal" ? "US gal/min" : "L/min";
+  const trend = flowTrend(volumeReadings, {vessel_id: vessel.id, vessel: vessel.name}, volumeUnit);
+  const points = trend.segments.flat();
+  const latestInterval = trend.intervals.at(-1);
+  $("flow-trend").hidden = !points.length && !trend.warnings.length;
+  $("flow-plot").hidden = !points.length;
+  $("flow-values-details").hidden = !points.length;
+  $("flow-warning-details").hidden = !trend.warnings.length;
+  setText("flow-heading", points.length ? "Net volume-change rate" : "Volume interval limits");
+  setText("flow-rate-unit", points.length ? rateUnit : "");
+  setText("flow-rate-column", rateUnit);
+  if (latestInterval) {
+    $("flow").hidden = false;
+    setText("flow", `${vessel.name}: ${formatFlow(latestInterval.from_volume)} to ${formatFlow(latestInterval.to_volume)} ${unit(volumeUnit)} (${formatFlow(latestInterval.change)} ${unit(volumeUnit)} change)${latestInterval.minutes === null ? "" : ` over ${formatDuration(latestInterval.minutes)}`}. ${latestInterval.no_rate_reason || `Average net change: about ${formatRate(latestInterval.rate)} ${rateUnit}, not an instantaneous runoff or pump rate.`}`);
+  }
+  if (points.length) {
+    const low = Math.min(0, ...points.map(point => point.rate));
+    const high = Math.max(0, ...points.map(point => point.rate)) || (low === 0 ? 1 : 0);
+    setText("flow-high", formatRate(high));
+    setText("flow-low", formatRate(low));
+    paint("flow-chart", [vessel.id, volumeUnit, trend.segments], chart => {
+      const svg = (tag, attributes, text) => {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+        if (text !== undefined) node.textContent = text;
+        return node;
+      };
+      chart.dataset.points = String(points.length);
+      chart.dataset.segments = String(trend.segments.length);
+      chart.append(svg("title", {id: "flow-chart-title"}, `${vessel.name} flow-rate trend`),
+        svg("desc", {id: "flow-chart-description"},
+          `${points.length} interval averages in ${rateUnit}. Positive rates mean volume increased; negative rates mean it decreased. Gaps are not connected. Displayed rates are approximate, rounded to two significant digits; interval values are in the table below.`));
+      const x = point => points.length === 1 ? 300 : 10 + point.index / points.at(-1).index * 580;
+      const y = point => 170 - (point.rate - low) / (high - low) * 160;
+      for (const height of [10, 90, 170]) chart.append(svg("line", {x1: 0, x2: 600, y1: height, y2: height, class: "flow-grid"}));
+      if (low < 0 && high > 0) chart.append(svg("line", {x1: 0, x2: 600,
+        y1: y({rate: 0}), y2: y({rate: 0}), class: "flow-zero"}));
+      for (const segment of trend.segments) {
+        if (segment.length > 1) chart.append(svg("polyline", {
+          points: segment.map(point => `${x(point)},${y(point)}`).join(" "), class: "flow-line",
+        }));
+        for (const point of segment) {
+          const dot = svg("circle", {cx: x(point), cy: y(point), r: 4, class: "flow-point"});
+          dot.append(svg("title", {}, `Interval ${point.index + 1}: about ${formatRate(point.rate)} ${rateUnit}; ${point.from_volume} to ${point.to_volume} ${unit(volumeUnit)} over ${formatDuration(point.minutes)}.`));
+          chart.append(dot);
+        }
+      }
+    });
+    paint("flow-values", [volumeUnit, trend.segments], body => {
+      for (const point of points) {
+        const row = document.createElement("tr");
+        for (const value of [point.index + 1, `about ${formatRate(point.rate)}`, formatDuration(point.minutes)]) {
+          const cell = document.createElement("td");
+          cell.textContent = String(value);
+          row.append(cell);
+        }
+        body.append(row);
+      }
+    });
+  }
+  paint("flow-warnings", trend.warnings, list => {
+    for (const warning of trend.warnings) {
+      const item = document.createElement("li");
+      item.textContent = warning;
+      list.append(item);
+    }
+  });
+}
+
+function refractometerData() {
+  const data = {
+    value: value("gravity"), temperature_compensation: instrumentSetup?.temperature_compensation || "unknown",
+    atc_range_confirmed: instrumentSetup?.temperature_compensation === "yes" && $("atc-range").checked,
+  };
+  if (instrumentSetup?.wort_correction_factor !== undefined) {
+    data.wort_correction_factor = instrumentSetup.wort_correction_factor;
+  }
+  const temperatureUnit = $("gravity-temperature-unit").value;
+  if ($("gravity-temperature").value.trim() || $("gravity-temperature").validity.badInput) {
+    data.temperature = value("gravity-temperature");
+    data.temperature_unit = temperatureUnit;
+    if (data.temperature < (temperatureUnit === "c" ? -273.15 : -459.67)) {
+      throw fieldError("gravity-temperature", "Temperature cannot be below absolute zero.");
+    }
+  }
+  if (instrumentSetup?.calibration_temperature !== undefined) {
+    const calibration = instrumentSetup.calibration_temperature;
+    data.calibration_temperature = instrumentSetup.calibration_temperature_unit === temperatureUnit
+      ? calibration : temperatureUnit === "f" ? calibration * 9 / 5 + 32 : (calibration - 32) * 5 / 9;
+    data.temperature_unit = temperatureUnit;
+  }
+  return data;
+}
+
+function updateGravityPreview() {
+  const visible = $("instrument").value === "refractometer" && $("scale").value === "brix";
+  const entered = $("gravity").value.trim() || $("gravity").validity.badInput;
+  $("refractometer-fields").hidden = !visible;
+  $("gravity-conversion").hidden = $("use-gravity").hidden = !visible || !entered;
+  $("hydrometer-help").hidden = $("instrument").value !== "hydrometer";
+  $("atc-range").disabled = !visible || instrumentSetup?.temperature_compensation !== "yes";
+  $("atc-confirmation").hidden = instrumentSetup?.temperature_compensation !== "yes";
+  setText("change-instrument", instrumentSetup ? "Change instrument setup" : "Set up refractometer");
+  setText("instrument-summary", instrumentSetup
+    ? `Using your browser's saved setup${instrumentSetup.wort_correction_factor !== undefined ? `; wort factor ${instrumentSetup.wort_correction_factor}` : "; no measured wort factor"}. ${instrumentSetup.temperature_compensation === "yes" ? "Confirm ATC conditions for each reading." : "Sample/prism temperature must match the saved calibration temperature for dilution advice."}`
+    : "No refractometer setup saved on this browser. You can save raw Brix; corrected dilution advice needs your instrument setup.");
+  gravityPreview = undefined;
+  $("use-gravity").disabled = true;
+  if (!visible) return;
+  if (!entered) {
+    setText("gravity-conversion", "");
+    return;
+  }
+  try {
+    gravityPreview = refractometerEstimate(refractometerData());
+    if (readingControls.get("gravity")?.unitChanged || readingControls.get("gravity-temperature")?.unitChanged ||
+        (readingWarning("gravity") && readingControls.get("gravity")?.sampleConfirmed !== `${$("gravity").value}:${readingRange("gravity").label}`)) {
+      setText("gravity-conversion", "Check and confirm the gravity scale or changed sample-temperature unit before using this estimate. No conversion was made.");
+      gravityPreview = undefined;
+      return;
+    }
+    setText("gravity-conversion", `Estimated SG: ${gravityPreview.estimated_sg.toFixed(4)}. ${gravityPreview.warnings.join(" ")}${gravityPreview.suitable_for_advice ? " Wort factor and temperature conditions supplied." : " Raw Brix can be saved; this estimate is not ready for dilution advice."}`);
+    $("use-gravity").disabled = !gravityPreview.suitable_for_advice;
+  } catch (error) { setText("gravity-conversion", `SG estimate unavailable: ${error.message}. The raw reading can still be recorded if valid.`); }
+}
+
+function recipeForLog(state, day) {
+  const observations = state.entries.filter(entry => entry.day_id === selected &&
+    entry.kind === "step").sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+  const observed = observations.filter(entry =>
+    entry.kind === "step" && entry.data.event === "recipe_observed")
+    .at(-1);
+  const recorded = day?.recipe && typeof day.recipe === "object" && !Array.isArray(day.recipe) &&
+    Object.keys(day.recipe).length ? day.recipe : undefined;
+  const recipe = observed?.data.recipe || recorded || (day?.status !== "finished" ? state.recipe : undefined);
+  if (!recipe) return undefined;
+  const steps = new Map((Array.isArray(recipe.steps) ? recipe.steps : []).map(step => [step.id, {...step}]));
+  for (const entry of observations) {
+    if ((entry.sequence || 0) <= (observed?.sequence || 0) ||
+        entry.data.event !== "step_state_observed" || entry.data.recipe_name !== recipe.name) continue;
+    const step = steps.get(entry.data.step?.id);
+    if (step) step.status = entry.data.step.status;
+  }
+  return {...recipe, steps: [...steps.values()]};
+}
+
+function restoreContext(state) {
+  recordingPrompt = manualStage = undefined;
+  const saved = state.selectedContexts[selected];
+  contextWarning = "";
+  if (saved) {
+    const stage = manualCheckpoints.find(item => item.id === saved.stage_id);
+    const prompt = (state.prompts[selected] || []).find(item => item.prompt_id === saved.prompt_id);
+    if (saved.stage_id && !stage) contextWarning = "The remembered stage is no longer available. Choose a stage; no readings were relabelled.";
+    else if (saved.prompt_id && !prompt) {
+      contextWarning = "The remembered recipe reminder is missing. Recipe linkage was not guessed. Choose an available reminder or continue explicitly with a manual stage.";
+      if (stage) manualStage = {...stage, dayId: selected};
+    } else if (prompt) recordingPrompt = {...prompt, ...(stage ? {measurement_stage: stage.id} : {}), dayId: selected};
+    else if (stage) manualStage = {...stage, dayId: selected};
+    for (const [id, promptId] of Object.entries(saved.stage_links || {})) {
+      stageContexts.set(vesselChoiceKey(selected, id), {promptId});
+    }
+  }
+  restoredDay = selected;
+  restoreDraft();
+}
+
+function renderRecipeWork(state, day, recipe) {
+  setText("recipe-status", day?.status === "finished"
+    ? recipe ? `Recorded recipe: ${recipe.name || "(unnamed)"}. Historical snapshot, not today's live recipe.` : "No recorded recipe snapshot for this log. Today's live recipe is not substituted."
+    : recipeError ? `${recipeError} ${recipe ? `Saved recipe: ${recipe.name || "(unnamed)"}.` : "Manual recording is available."}`
+      : recipe?.steps?.length ? `Recipe: ${recipe.name || "(unnamed)"}.${!recipeRefreshed ? " Last saved observation; not verified live." : ""}`
+        : "No brewing recipe connected. Manual recording is available.");
+  paint("recipe-steps", recipe?.steps, list => {
+    for (const step of recipe?.steps || []) {
+      const item = document.createElement("li");
+      item.textContent = `${step.name}: ${stepStates[step.status] || "state unknown"}`;
+      list.append(item);
+    }
+  });
+  const reference = recipe?.reference_values || {};
+  const format = number => number.toLocaleString(undefined, {maximumFractionDigits: 3});
+  const known = number => typeof number === "number" && Number.isFinite(number);
+  const facts = [];
+  for (const [key, label] of [["mash_water", "Planned mash water"], ["sparge_water", "Planned sparge water"], ["grist", "Planned grist"]]) {
+    const text = recipeQuantityText(recipe, key);
+    if (text) facts.push(`${label}: ${text}.`);
+  }
+  const ratio = reference.water_grist_ratio;
+  const compact = [];
+  if (ratio && known(ratio.l_per_kg) && known(ratio.us_qt_per_lb)) {
+    facts.push(`Planned water/grist: ${format(ratio.l_per_kg)} L/kg · ${format(ratio.us_qt_per_lb)} US qt/lb (mash water only).`);
+    compact.push(`Planned mash water/grist: ${format(ratio.l_per_kg)} L/kg (${format(ratio.us_qt_per_lb)} US qt/lb).`);
+  }
+  const ions = Object.entries(reference.ions_ppm || {}).filter(([, value]) => known(value));
+  if (ions.length) facts.push(`Planned ions (ppm): ${ions.map(([name, value]) => `${name} ${format(value)}`).join("; ")}.`);
+  if (known(reference.chloride_sulfate_ratio)) facts.push(`Planned chloride : sulfate = ${format(reference.chloride_sulfate_ratio)} : 1. Compare the absolute ppm above, not the ratio alone.`);
+  if (known(reference.chloride_sulfate_ratio) && known(reference.ions_ppm?.chloride) && known(reference.ions_ppm?.sulfate)) {
+    compact.push(`Planned chloride : sulfate ${format(reference.chloride_sulfate_ratio)} : 1 (${format(reference.ions_ppm.chloride)} / ${format(reference.ions_ppm.sulfate)} ppm).`);
+  }
+  setText("recipe-reference-summary", compact.join(" "));
+  $("recipe-reference-summary").hidden = !compact.length;
+  if (known(reference.mash_ph_target)) facts.push(`Planned mash pH target: ${format(reference.mash_ph_target)}.`);
+  paint("recipe-reference-values", facts, list => {
+    for (const fact of facts) { const item = document.createElement("li"); item.textContent = fact; list.append(item); }
+  });
+  setText("recipe-reference-availability", [
+    !ratio ? "Water/grist ratio unavailable: explicit mash water and grist are not both known." : "",
+    !known(reference.chloride_sulfate_ratio) ? "Chloride:sulfate ratio unavailable; both concentrations and a nonzero sulfate value are needed." : "",
+    !facts.length ? "No explicit planned water facts are available. Batch volume, prose and salt entries are not used to invent them." : "",
+    ...(reference.warnings || []),
+  ].filter(Boolean).join(" "));
+  recipePrompts = state.prompts[selected] || [];
+  const responses = state.entries.filter(entry => entry.day_id === selected && Object.hasOwn(kindNames, entry.kind));
+  const addressed = prompt => !!prompt.recorded_entries?.length ||
+    responses.some(entry => entry.data.recipe_prompt_id === prompt.prompt_id);
+  const pending = recipePrompts.filter(prompt => prompt.status === "pending" && !prompt.superseded_by && !addressed(prompt) &&
+    !(prompt.kind === "recipe_complete" && day?.status === "finished"));
+  const finished = day?.status === "finished";
+  setText("prompt-count", `${pending.filter(prompt => prompt.kind === "step").length} ${finished ? "unaddressed" : "waiting"}`);
+  const stage = recordingPrompt?.measurement_stage || manualStage?.id;
+  const linked = recipePrompts.find(prompt => prompt.prompt_id === recordingPrompt?.prompt_id);
+  const current = [...pending].reverse();
+  if (linked && !current.includes(linked)) current.push(linked);
+  const earlier = recipePrompts.filter(prompt => !current.includes(prompt)).reverse();
+  $("earlier-reminders").hidden = !earlier.length;
+  const buildPrompt = (prompt, container) => {
+    const group = document.createElement("div"), message = document.createElement("p");
+    const resolved = addressed(prompt), dismissed = prompt.status === "dismissed";
+    group.className = `recipe-reminder${resolved ? " addressed" : ""}`;
+    group.dataset.promptId = prompt.prompt_id;
+    group.dataset.addressed = String(resolved);
+    message.textContent = `${resolved ? "Response recorded — " : dismissed ? "Dismissed — " : prompt.superseded_by ? "Replaced by a later reminder — " : ""}${prompt.actions.includes("close") ? finished ? "Recipe completion was observed." : "Recipe finished: review the brew-log Finish action." : `${prompt.step_name || "Recipe"}: ${prompt.measurement_stage ? stageName(prompt.measurement_stage) : "checkpoint"} reminder (observed ${stepStates[prompt.phase] || prompt.phase || "state unknown"}).`}`;
+    group.append(message);
+    const instructions = document.createElement("details"), instructionTitle = document.createElement("summary"), fullMessage = document.createElement("p");
+    instructionTitle.textContent = "Reminder instructions";
+    fullMessage.textContent = prompt.message;
+    instructions.append(instructionTitle, fullMessage); group.append(instructions);
+    if (resolved) {
+      const receipt = document.createElement("p");
+      receipt.className = "muted";
+      receipt.textContent = "An actual entry is linked to this reminder. This does not mark the stage complete.";
+      group.append(receipt);
+    }
+    if (finished) { container.append(group); return; }
+    const actions = document.createElement("div"), use = document.createElement("button");
+    actions.className = "actions";
+    use.type = "button";
+    use.className = "secondary";
+    use.textContent = prompt.actions.includes("close") ? "Review finish action" : recordingPrompt?.prompt_id === prompt.prompt_id ? "Linked to this worksheet" : "Link this reminder";
+    use.disabled = !canRecord || recordingPrompt?.prompt_id === prompt.prompt_id;
+    use.addEventListener("click", () => run(async () => {
+      if (prompt.actions.includes("close")) { $("close").scrollIntoView({block: "center"}); $("close").focus(); return; }
+      await chooseContext(prompt, manualCheckpoints.find(item => item.id === prompt.measurement_stage), true);
+    }));
+    actions.append(use);
+    if (!dismissed && !resolved) {
+      const dismiss = document.createElement("button");
+      dismiss.type = "button"; dismiss.className = "quiet"; dismiss.textContent = "Dismiss reminder"; dismiss.disabled = !canRecord;
+      dismiss.addEventListener("click", () => run(async () => {
+        stashDraft();
+        await dismissPrompt(db, selected, prompt.prompt_id);
+        await render();
+        $("context").focus();
+        await sync();
+      }));
+      actions.append(dismiss);
+    }
+    group.append(actions); container.append(group);
+  };
+  paint("recipe-prompts", [selected, day?.status, current, current.map(addressed), contextId()], container => {
+    if (current.length) for (const prompt of current) buildPrompt(prompt, container);
+    else {
+      const empty = document.createElement("p");
+      empty.className = "muted"; empty.textContent = finished
+        ? "No unaddressed measurement reminders in this historical log."
+        : "No outstanding reminders. Record any actual readings you need.";
+      container.append(empty);
+    }
+  });
+  paint("recipe-earlier", [selected, day?.status, earlier, earlier.map(addressed), contextId()], container => {
+    for (const prompt of earlier) buildPrompt(prompt, container);
+  });
+  contextChoices = new Map([["general", {}], ...manualCheckpoints.map(stage => [`manual:${stage.id}`, {stage}])]);
+  paint("context", manualCheckpoints, select => {
+    select.add(new Option("General entry — no stage", "general"));
+    for (const stage of manualCheckpoints) select.add(new Option(stage.name, `manual:${stage.id}`));
+  });
+  $("context").value = stage ? `manual:${stage}` : "general";
+  $("recording-context").hidden = !recordingPrompt && !manualStage && !contextWarning;
+  $("clear-context").hidden = !recordingPrompt && !manualStage;
+  setText("recording-context", contextWarning || (recordingPrompt
+    ? `Linked recipe reminder: ${recordingPrompt.step_name || "Recipe"}. ${stage ? `Stage: ${stageName(stage)}.` : ""}`
+    : manualStage ? "No recipe reminder linked." : ""));
+  if (!recordingPrompt && !contextWarning) {
+    const waiting = !finished && pending.some(prompt => stage && (prompt.measurement_stage === stage || prompt.followup_stages?.includes(stage)));
+    $("recording-context").hidden = !waiting;
+    if (waiting) setText("recording-context", "No recipe reminder linked. A reminder for this stage is waiting above. Use Link this reminder to record a response; choosing a stage alone does not link it.");
+  }
+  $("clear-context").hidden = !recordingPrompt;
+  setText("clear-context", "Unlink recipe reminder");
+}
+
+async function render() {
+  if (!db) return;
+  const state = await localState(db);
+  if (!selected) selected = state.selected || state.days.find(day => day.status !== "finished")?.day_id || state.days[0]?.day_id;
+  const day = state.days.find(item => item.day_id === selected);
+  preferredTemperatureUnit = state.preferredTemperatureUnit;
+  preferredVolumeUnit = state.preferredVolumeUnit;
+  preferredGravity = state.preferredGravity;
+  if (restoredDay !== selected) restoreContext(state);
+  if (recordingPrompt && recordingPrompt.dayId !== selected) recordingPrompt = undefined;
+  if (manualStage && manualStage.dayId !== selected) manualStage = undefined;
+  const dayCommands = state.commands.filter(command => command.dayId === selected);
+  vessels = state.vessels || [];
+  const recipe = recipeForLog(state, day);
+  const contextState = {...state, recipe: day?.status === "finished" ? recipe : state.recipe || recipe};
+  mashVessel = isMash() ? resolveMashVessel(contextState) : undefined;
+  if (JSON.stringify(instrumentSetup) !== JSON.stringify(state.instrumentSetup)) $("atc-range").checked = false;
+  instrumentSetup = state.instrumentSetup;
+  paint("vessel", vessels, select => {
+    select.add(new Option(vessels.length ? "Choose a vessel" : "No configured vessels available", ""));
+    for (const vessel of vessels) select.add(new Option(vesselOptionLabel(vessel, vessels), vessel.id));
+  });
+  const resolved = resolveVessel(contextState);
+  if ($("vessel").value !== resolved.id) $("vessel").value = resolved.id;
+  const availability = vesselError || (!vessels.length
+    ? "No configured vessels available. Connect to CraftBeerPi or configure its kettles. Notes can still be recorded."
+    : !vesselsRefreshed ? "Using the last saved CraftBeerPi vessel list." : "");
+  setText("vessel-status", [resolved.reason, availability].filter(Boolean).join(" "));
+  renderEquipmentRoles(state);
+  setText("status", connection === offlineMessage && !state.commands.length
+    ? "Offline or connection interrupted. Nothing is waiting to send."
+    : `${connection} ${waitingStatus(state.commands, state.entries)}`);
+  $("sync").disabled = false;
+  $("sync").hidden = !connectionUnavailable;
+  const openDay = state.days.find(item => item.status !== "finished");
+  $("new-log-name").hidden = !!openDay;
+  $("return-open").hidden = !openDay || openDay.day_id === selected;
+  $("return-open").dataset.dayId = openDay?.day_id || "";
+  $("start").disabled = !!openDay;
+  setText("start-help", openDay ? `Finish "${openDay.name}" before starting another brew day.`
+    : "You can brew manually or follow a CraftBeerPi recipe.");
+  paint("days", state.days.map(item => [item.day_id, item.name, item.status]), select => {
+    if (!state.days.length) select.add(new Option("No saved logs yet", ""));
+    for (const item of [...state.days].sort((a, b) => b.started_at.localeCompare(a.started_at))) {
+      select.add(new Option(`${item.name} (${item.status})`, item.day_id));
+    }
+  });
+  if (!state.days.some(item => item.day_id === logChoice)) logChoice = selected || "";
+  if ($("days").value !== logChoice) $("days").value = logChoice;
+  $("days").disabled = !state.days.length;
+  $("open-log").disabled = saving || !logChoice || logChoice === selected;
+  canRecord = !!day && day.status !== "finished";
+  $("recording-fields").disabled = !canRecord || saving;
+  $("recording-availability").hidden = canRecord;
+  setText("recording-availability", day?.status === "finished"
+    ? `This log is finished. Review its entries or download its summary above. ${openDay
+      ? "Use Return to open log to record more." : "Start a new log to record more."}`
+    : "Start a brew log above to record your first entry. No recipe is required.");
+  const dayView = `${selected || "none"}:${day?.status || ""}`;
+  if (lastDayView !== dayView) {
+    lastDayView = dayView;
+    clearAllFormFeedback();
+  }
+  $("close").disabled = !day || day.status === "finished";
+  $("close").hidden = !canRecord;
+  $("finish-help").hidden = !canRecord;
+  $("resume").hidden = day?.status !== "interrupted";
+  $("download").disabled = !day || day.status !== "finished";
+  $("download").hidden = !day || day.status !== "finished";
+  $("backup").disabled = !day;
+  setText("log-title", day?.name || "Ready when you are");
+  setText("log-badge", day ? ({active: "Open", interrupted: "Interrupted", finished: "Closed"}[day.status] || day.status) : "Not started");
+  setText("day-state", day
+    ? `${day.status === "finished" ? "Read-only brew log." : day.status === "interrupted" ? "Recording is available; resume this interrupted log when ready." : "Record what you measure. A recipe is optional."} ${dayCommands.length ? waitingStatus(dayCommands, state.entries.filter(entry => entry.day_id === selected)) : "All saved changes sent."}`
+    : "Start a log to keep measurements, additions, and notes together. No recipe or targets required.");
+  setText("summary-state", day?.status === "finished"
+    ? (dayCommands.length ? "Finished on this device. Waiting to send its saved entries and finish request before downloading." : "Download the server summary, or a local backup of this device's records.")
+    : "");
+  renderRecipeWork(state, day, recipe);
+  const entries = state.entries.filter(entry => entry.day_id === selected).sort((a, b) => {
+    if (a.pending !== b.pending) return a.pending ? -1 : 1;
+    if (!a.pending) return b.sequence - a.sequence;
+    const commands = state.commands;
+    const order = entry => commands.find(command =>
+      command.payload.entries?.some(item => item.entry_id === entry.entry_id))?.seq || 0;
+    return order(b) - order(a);
+  });
+  for (const [status, receipt] of saveReceipts) {
+    if (receipt.dayId !== selected) continue;
+    const saved = receipt.ids.map(id => state.entries.find(entry => entry.entry_id === id));
+    const synced = saved.every(entry => entry && !entry.pending && Number.isSafeInteger(entry.sequence));
+    setText(status, `Saved ${receipt.names} to ${receipt.destination} on this device. ${synced
+      ? `Synced to BrewScribe (server receipts ${saved.map(entry => `#${entry.sequence}`).join(", ")}).`
+      : "Waiting to sync; sending retries automatically when connected."}${saved.length > 1 ? ` All ${saved.length} entries saved together.` : ""}`);
+  }
+  const pendingCount = entries.filter(entry => entry.pending).length;
+  updateStageNavigation(entries);
+  setText("entry-count", entries.length ? `${counted(entries.length, "entry", "entries")}${pendingCount ? ` / ${pendingCount} waiting to sync` : ""}` : "No entries yet");
+  $("history-empty").hidden = !!entries.length;
+  $("history-order").hidden = !entries.length;
+  $("history-toggle").hidden = entries.length <= 4;
+  setText("history-toggle", $("entries").classList.contains("expanded") ? "Show latest 4 entries" : `Show all ${counted(entries.length, "entry", "entries")}`);
+  paint("entries", [selected, entries, state.prompts[selected]], list => {
+    for (const entry of entries) {
+    const row = document.createElement("li");
+    row.dataset.entryId = entry.entry_id;
+    const heading = document.createElement("div"), kind = document.createElement("span"), syncState = document.createElement("span");
+    heading.className = "entry-heading";
+    kind.className = "entry-kind";
+    kind.textContent = activityNames[entry.kind] || "Activity";
+    syncState.className = `entry-sync${entry.pending ? " pending" : ""}`;
+    syncState.textContent = entry.pending ? "Saved locally / waiting to sync" : "Synced";
+    heading.append(kind, syncState);
+    const occurred = new Date(entry.occurred_at);
+    if (Number.isFinite(occurred.getTime())) {
+      const time = document.createElement("time");
+      time.className = "entry-time";
+      time.dateTime = entry.occurred_at;
+      time.textContent = occurred.toLocaleString(undefined, {dateStyle: "short", timeStyle: "short"});
+      time.setAttribute("aria-label", `Reported time: ${time.textContent}`);
+      heading.append(time);
+    }
+    const text = document.createElement("span");
+    text.className = "entry-data";
+    text.textContent = describe(entry);
+    const context = document.createElement("p");
+    context.className = "entry-context";
+    const metadata = document.createElement("details"), summary = document.createElement("summary"),
+      meta = document.createElement("p"), raw = document.createElement("pre");
+    metadata.className = "entry-details";
+    summary.textContent = "Record details";
+    meta.className = "entry-meta";
+    meta.textContent = `${entry.occurred_at} | ${entry.pending ? "Saved on this device; waiting to sync" : `Server receipt ${entry.sequence}`} | ${entry.timing?.occurred_time_quality || "client-reported time"}`;
+    if (entry.timing?.estimated_occurred_at) {
+      meta.textContent += ` | Estimated time: ${entry.timing.estimated_occurred_at} (original unchanged)`;
+    }
+    if (entry.data.recipe_prompt_id) {
+      const prompt = (state.prompts[selected] || []).find(item => item.prompt_id === entry.data.recipe_prompt_id);
+      context.textContent = `Recipe: ${prompt?.step_name || entry.data.recipe_prompt_id}`;
+    }
+    if (entry.data.measurement_stage) {
+      context.textContent += `${context.textContent ? " / " : "Manual stage: "}${stageName(entry.data.measurement_stage)}`;
+    }
+    raw.className = "entry-raw";
+    raw.textContent = JSON.stringify(entry, null, 2);
+    metadata.append(summary, meta, raw);
+    row.append(heading, text);
+    if (context.textContent) row.append(context);
+    row.append(metadata);
+    list.append(row);
+    }
+  });
+  volumeReadings = entries.filter(entry => entry.kind === "volume").reverse();
+  updateFields();
+  updateDraftNotice();
+  $("composer").dataset.context = contextId();
+}
+
+async function performSync() {
+  vesselsRefreshed = false;
+  recipeRefreshed = false;
+  try {
+    let state = await localState(db);
+    const blockedDays = new Set();
+    const errors = [];
+    for (const command of state.commands.sort((a, b) => a.seq - b.seq)) {
+      if (blockedDays.has(command.dayId)) continue;
+      const path = command.kind === "start" ? "api/days"
+        : `api/days/${command.dayId}/${command.kind}`;
+      try {
+        await acknowledge(db, command, await api(path, command.payload));
+      } catch (error) {
+        if (error.status === 400 || error.status === 409) {
+          blockedDays.add(command.dayId);
+          errors.push(`${command.dayId}: ${error.message} Original local records are retained; download a local backup before resolving this conflict.`);
+        } else { throw error; }
+      }
+    }
+    const clock = await api("api/clock");
+    const confidence = {unknown: "not verified", unsynchronized: "not synchronized", synchronized: "synchronized"};
+    setText("clock-status", `Server clock at last sync: ${confidence[clock.clock.sync_state] || "not verified"}. Original timestamps are kept; existing temperature-log times are not corrected.`);
+    $("clock-warning").hidden = clock.clock.sync_state === "synchronized";
+    setText("clock-warning", `Server clock ${confidence[clock.clock.sync_state] || "not verified"}. Recorded times may be unreliable. Original timestamps are retained.`);
+    try {
+      const configured = await api("api/vessels");
+      await cacheVessels(db, configured.vessels);
+      vesselsRefreshed = true;
+      vesselError = "";
+    } catch (error) {
+      const cached = await localState(db);
+      vesselError = `${error.message} ${cached.vessels?.length ? "Using the last saved vessel list." : "Notes can still be recorded."}`;
+    }
+    try {
+      const current = await api("api/recipe");
+      await cacheRecipe(db, current.recipe);
+      recipeRefreshed = true;
+      recipeError = "";
+    } catch (error) {
+      recipeError = error.message;
+    }
+    const listing = await api("api/days");
+    for (const day of listing.days) await mergeSnapshot(db, {day, entries: []});
+    state = await localState(db);
+    if (!selected) selected = state.selected || state.days.find(day => day.status !== "finished")?.day_id || state.days[0]?.day_id;
+    const toRefresh = new Set([selected, ...state.days.filter(day => day.status !== "finished").map(day => day.day_id)]);
+    for (const dayId of toRefresh) {
+      if (dayId && !state.commands.some(command => command.dayId === dayId && command.kind === "start")) {
+        await mergeSnapshot(db, await api(`api/days/${dayId}`));
+      }
+    }
+    connection = "Connected.";
+    connectionUnavailable = false;
+    if (errors.length) showError(new Error(errors.join("\n")), "sync");
+    else if (errorSource === "sync") $("error").hidden = true;
+  } catch (error) {
+    connectionUnavailable = true;
+    connection = error.status === 401 || error.status === 403
+      ? "CraftBeerPi sign-in required. Entries remain saved on this device."
+      : error.transport ? offlineMessage
+        : "Update incomplete. Local records are retained; review the error and retry.";
+    if (error.transport) {
+      if (errorSource === "sync") $("error").hidden = true;
+    } else showError(error, "sync");
+  }
+  await render();
+}
+
+function sync() {
+  if (!syncPromise) syncPromise = performSync().finally(() => { syncPromise = undefined; });
+  return syncPromise;
+}
+
+async function syncCommittedChanges() {
+  const alreadyRunning = !!syncPromise;
+  await sync();
+  // A poll may have read its queue just before this save committed. Flush once more,
+  // but do not spin on an unavailable connection or a rejected protocol response.
+  if (alreadyRunning && !connectionUnavailable) await sync();
+}
+
+function value(id) {
+  const input = $(id);
+  if (input.validity.badInput || !input.value.trim()) throw fieldError(id, `Enter a valid ${input.labels?.[0]?.textContent.trim() || "measurement"} before saving.`);
+  const number = Number(input.value);
+  if (!Number.isFinite(number)) throw fieldError(id, "Measurements must be finite numbers.");
+  return number;
+}
+
+function text(id) {
+  const content = $(id).value.trim();
+  if (!content) throw fieldError(id, "Fill in this field before saving.");
+  return content;
+}
+
+function entryData(kind) {
+  if (kind === "note") return {text: text("note")};
+  const vesselId = $("vessel").value;
+  const configured = vessels.find(vessel => vessel.id === vesselId);
+  if (!configured) throw fieldError("vessel", "Choose the actual configured vessel before saving readings or additions. Notes do not require a vessel.");
+  const vessel = configured.name;
+  if (kind === "volume") {
+    requireReadingMeaning("volume");
+    const volume = value("volume");
+    if (volume < 0) throw fieldError("volume", "Volume must be nonnegative.");
+    return {vessel, vessel_id: vesselId, value: volume, unit: $("volume-unit").value, basis: "observed"};
+  }
+  if (["addition", "hops"].includes(kind)) {
+    const hops = kind === "hops";
+    if (!hops && isMash() && mashVessel?.id && vesselId !== mashVessel.id && !$("confirm-mash-target").checked) {
+      throw fieldError("confirm-mash-target", "Verify the actual mash target before saving this addition. Choose the recipe's mash vessel or explicitly confirm the different target.");
+    }
+    const field = hops ? "hop-amount" : "amount";
+    const quantity_input = text(field);
+    let quantity;
+    try { quantity = parseAdditionQuantity(kind); }
+    catch (error) { error.field = field; throw error; }
+    const data = {vessel, vessel_id: vesselId, ...quantity, quantity_input,
+      name: text(hops ? "hop-name" : "addition-name")};
+    if (hops) {
+      if (!["oz", "g", "lb", "kg"].includes(data.unit.toLowerCase())) {
+        throw fieldError(field, "Hop additions need a weight unit: oz, g, lb, or kg.");
+      }
+      data.addition_type = "hops";
+      if ($("alpha-acid").value.trim() || $("alpha-acid").validity.badInput) {
+        data.alpha_acid_percent = value("alpha-acid");
+        if (data.alpha_acid_percent < 0 || data.alpha_acid_percent > 100) {
+          throw fieldError("alpha-acid", "Alpha acid percentage must be between 0 and 100.");
+        }
+      }
+    }
+    return data;
+  }
+  if (kind === "ph") {
+    const reading = value("ph");
+    if (reading < 0 || reading > 14) throw fieldError("ph", "pH must be between 0 and 14.");
+    const data = {vessel, vessel_id: vesselId, value: reading};
+    if ($("ph-temperature").value.trim() || $("ph-temperature").validity.badInput) {
+      requireSampleTemperature("ph-temperature");
+      data.temperature = value("ph-temperature");
+      data.temperature_unit = $("ph-temperature-unit").value;
+      if (data.temperature < (data.temperature_unit === "c" ? -273.15 : -459.67)) {
+        throw fieldError("ph-temperature", "Temperature cannot be below absolute zero.");
+      }
+    }
+    return data;
+  }
+  const instrument = $("instrument").value, scale = $("scale").value;
+  requireReadingMeaning("gravity");
+  requireSampleConfirmation("gravity");
+  if ($("gravity-temperature").value.trim() || $("gravity-temperature").validity.badInput) requireSampleTemperature("gravity-temperature");
+  const reading = value("gravity");
+  if (instrument === "hydrometer" && scale !== "sg") throw fieldError("scale", "Use SG for a hydrometer.");
+  if (scale === "sg" ? reading < 0.9 || reading > 1.5 : reading < 0 || reading > 100) {
+    throw fieldError("gravity", "Use SG from 0.900 to 1.500, or Brix from 0 to 100.");
+  }
+  const data = {vessel, vessel_id: vesselId, instrument, scale, value: reading};
+  if (instrument === "refractometer" && scale === "brix") {
+    return {...data, ...refractometerData()};
+  }
+  if ($("gravity-temperature").value.trim() || $("gravity-temperature").validity.badInput) {
+    data.temperature = value("gravity-temperature");
+    data.temperature_unit = $("gravity-temperature-unit").value;
+    if (data.temperature < (data.temperature_unit === "c" ? -273.15 : -459.67)) {
+      throw fieldError("gravity-temperature", "Temperature cannot be below absolute zero.");
+    }
+  }
+  return data;
+}
+
+function requireReadingMeaning(id) {
+  if (!readingControls.get(id)?.unitChanged) return;
+  const config = readingRange(id), input = $(id), number = Number(input.value);
+  const outside = input.validity.badInput || !Number.isFinite(number) || number < config.low ||
+    (config.high !== undefined && number > config.high);
+  throw fieldError(id, outside
+    ? `The unit or scale changed while this number was entered. ${input.value || "This number"} is outside the supported ${config.label} range (${config.low}${config.high === undefined ? " or higher" : ` to ${config.high}`}). Switch back to the measured unit or scale, or re-enter the actual number. No conversion was made.`
+    : "The unit or scale changed while this number was entered. Confirm its new meaning below or re-enter the actual number. No conversion was made.");
+}
+function requireSampleTemperature(id) {
+  requireReadingMeaning(id);
+  requireSampleConfirmation(id);
+}
+function requireSampleConfirmation(id) {
+  value(id);
+  const control = readingControls.get(id);
+  let warning;
+  try { warning = readingWarning(id); }
+  catch (error) { throw fieldError(id, error.message); }
+  if (warning && control.sampleConfirmed !== `${$(id).value}:${readingRange(id).label}`) {
+    throw fieldError(id, warning);
+  }
+}
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+$("start-form").addEventListener("submit", event => {
+  event.preventDefault();
+  run(async () => {
+    stashDraft();
+    const payload = {day_id: uuid(), started_at: new Date().toISOString(), name: $("brew-name").value.trim() || "Brew day"};
+    await startDay(db, payload);
+    selected = logChoice = payload.day_id;
+    recordingPrompt = undefined;
+    manualStage = undefined;
+    restoreDraft();
+    $("brew-name").value = "";
+    await render();
+    $("log-title").focus();
+    await syncCommittedChanges();
+  });
+});
+async function saveEntries(kinds) {
+    if (saving) return;
+    if (!canRecord) throw new Error("Select an open brew log before recording.");
+    if (contextWarning) throw fieldError("context", "The remembered stage or recipe link is unavailable. Choose a stage or link an available reminder before recording. Existing readings were not relabelled.");
+    if (!kinds.length) throw fieldError("volume", "Enter a Volume, Gravity or pH reading before saving. Blank fields are not recorded.");
+    const errors = [];
+    const entries = kinds.map(kind => {
+      let data;
+      try { data = entryData(kind); }
+      catch (error) {
+        if (!errors.some(previous => previous.field === error.field && previous.message === error.message)) errors.push(error);
+        return;
+      }
+      if (recordingPrompt) data.recipe_prompt_id = recordingPrompt.prompt_id;
+      if (recordingPrompt?.measurement_stage) data.measurement_stage = recordingPrompt.measurement_stage;
+      if (manualStage) data.measurement_stage = manualStage.id;
+      return {
+        entry_id: uuid(), kind: kind === "hops" ? "addition" : kind, source_id: device,
+        occurred_at: new Date().toISOString(), data,
+        source_clock: {clock_id: clockId, monotonic_ms: Math.floor(performance.now())},
+      };
+    });
+    if (errors.length) {
+      const error = errors[0];
+      error.errors = errors;
+      throw error;
+    }
+    const destination = `${contextLabel()}${entries[0].data.vessel ? ` · ${entries[0].data.vessel}` : " · note (no vessel)"}`;
+    saving = true;
+    const focused = document.activeElement;
+    $("recording-fields").disabled = true;
+    updateFields();
+    try {
+      await addEntries(db, selected, entries);
+      const fields = {
+        volume: ["volume"], gravity: ["gravity", "gravity-temperature"], ph: ["ph", "ph-temperature"],
+        note: ["note"], addition: ["amount", "addition-name"], hops: ["hop-amount", "hop-name", "alpha-acid"],
+      };
+      for (const kind of kinds) for (const id of fields[kind]) $(id).value = "";
+      for (const kind of kinds) {
+        if (kind === "addition") delete quantityExplicitUnits.amount;
+        if (kind === "hops") delete quantityExplicitUnits["hop-amount"];
+      }
+      if (kinds.includes("gravity")) $("atc-range").checked = false;
+      if (kinds.includes("addition")) {
+        $("confirm-mash-target").checked = false;
+        waterUnitDefault = "g"; quantityGuard = ""; quantityOriginUnit = ""; presetOnlyName = ""; $("custom-unit").checked = false;
+      }
+      stashDraft(false);
+      const names = entries.map((entry, index) => {
+        const {data} = entry;
+        const name = kinds[index] === "hops" ? "hops" : kindNames[entry.kind];
+        if (entry.kind === "note") return name;
+        const reading = entry.kind === "addition" ? `${data.amount} ${unit(data.unit, data.amount)} ${data.name}`
+          : `${data.value}${entry.kind === "volume" ? ` ${unit(data.unit)}` : entry.kind === "gravity" ? ` ${data.scale === "sg" ? "SG" : "°Bx"}` : ""}`;
+        return `${name} ${reading}${data.temperature !== undefined ? ` (sample ${data.temperature} ${data.temperature_unit.toUpperCase()})` : ""}`;
+      }).join(", ");
+      const status = kinds[0] === "addition" ? "addition-save-status" : kinds[0] === "hops" ? "hops-save-status"
+        : kinds[0] === "note" ? "note-save-status" : "save-status";
+      saveReceipts.set(status, {dayId: selected, ids: entries.map(entry => entry.entry_id), names, destination});
+      syncReadingControls();
+    } finally {
+      saving = false; await render();
+      if (canRecord && $("recording-fields").contains(focused)) {
+        const reading = [...readingControls].find(([, control]) =>
+          control.wrapper.contains(focused) || control.confirm === focused || control.sampleConfirm === focused);
+        const target = reading && (focused.matches(":disabled") || !focused.checkVisibility())
+          ? $(reading[0]) : focused;
+        target.focus({preventScroll: true});
+      }
+    }
+    await syncCommittedChanges();
+}
+$("entry-form").addEventListener("submit", event => {
+  event.preventDefault();
+  run(() => saveEntries(["volume", "gravity", "ph"].filter(id => $(id).value.trim() || $(id).validity.badInput)), $("entry-form"));
+});
+for (const [form, kind] of [["hops-form", "hops"], ["addition-form", "addition"], ["note-form", "note"]]) {
+  $(form).addEventListener("submit", event => {
+    event.preventDefault();
+    run(() => {
+      if (kind === "addition") setWaterIngredient($("addition-name").value.trim());
+      return saveEntries([kind]);
+    }, $(form));
+  });
+}
+$("clear-readings").addEventListener("click", () => {
+  clearFormFeedback($("entry-form"));
+  for (const id of readingFields) $(id).value = "";
+  $("gravity-temperature-unit").value = $("ph-temperature-unit").value = preferredTemperatureUnit;
+  $("atc-range").checked = false;
+  stashDraft(false);
+  syncReadingControls();
+  updateGravityPreview();
+  updateDraftNotice();
+  setText("save-status", "Unsaved readings cleared for this worksheet. Saved records, additions, notes and instrument setup are unchanged.");
+});
+$("close").addEventListener("click", () => run(async () => {
+  if (saving) throw new Error("Wait for the current save to finish before closing the log.");
+  stashDraft();
+  const unsaved = [...drafts.values()].some(draft => draft.dayId === selected && draftHasValues(draft));
+  if (!confirm(`${unsaved ? "You have unsaved fields in this tab. Finishing does not record them. Cancel to save them first.\n\n" : ""}Finish this brew day? This closes its log. If existing temperature logs are configured, their selected points are copied for your summary. It does not stop CraftBeerPi or your equipment. Other offline devices may still have entries to upload.`)) return;
+  await changeDay(db, selected, "finish");
+  await render();
+  $("log-title").focus();
+  await syncCommittedChanges();
+}));
+$("resume").addEventListener("click", () => run(async () => {
+  await changeDay(db, selected, "resume");
+  await render();
+  await syncCommittedChanges();
+}));
+$("download").addEventListener("click", () => run(async () => {
+  const dayId = selected;
+  await sync();
+  const state = await localState(db);
+  if (state.commands.some(command => command.dayId === dayId)) {
+    throw new Error("Some saved changes have not reached BrewScribe yet. They retry automatically; a local backup is also available.");
+  }
+  const url = new URL(`api/days/${dayId}/summary/download`, base);
+  url.searchParams.set("time_zone", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  let response;
+  try { response = await fetch(url, {credentials: "same-origin", cache: "no-store"}); }
+  catch (error) {
+    if (!(error instanceof TypeError) && error.name !== "AbortError") throw error;
+    throw new Error("The summary cannot be downloaded while disconnected. Your log remains saved; reconnect and try Download summary ZIP again.");
+  }
+  if (!response.ok || response.headers.get("Content-Type") !== "application/zip") {
+    throw new Error("The summary could not be downloaded. Check the connection and CraftBeerPi sign-in, then retry.");
+  }
+  saveBlob(await response.blob(), `brewscribe-${dayId}.zip`);
+}));
+$("backup").addEventListener("click", () => run(async () => {
+  const state = await localState(db);
+  const backup = {
+    format_version: 1, scope: "This device only; may include unsynchronized entries.",
+    day: state.days.find(day => day.day_id === selected),
+    entries: state.entries.filter(entry => entry.day_id === selected),
+    pending_operations: state.commands.filter(command => command.dayId === selected),
+    recipe_checkpoints: state.prompts[selected] || [],
+    last_retrieved_host_recipe: state.recipe,
+  };
+  saveBlob(new Blob([JSON.stringify(backup, null, 2)], {type: "application/json"}), `brewscribe-local-${selected}.json`);
+}));
+async function openLog(dayId) {
+  if (saving) throw new Error("Wait for the current save before changing logs.");
+  stashDraft();
+  selected = logChoice = dayId;
+  await selectDay(db, selected);
+  clearAllFormFeedback();
+  setText("context-status", "");
+  await render();
+  $("log-title").focus();
+  await sync();
+}
+$("days").addEventListener("change", () => {
+  logChoice = $("days").value;
+  $("open-log").disabled = saving || !logChoice || logChoice === selected;
+});
+$("open-log").addEventListener("click", () => run(() => openLog($("days").value)));
+$("context").addEventListener("change", () => run(async () => {
+  const choice = contextChoices.get($("context").value);
+  if (!choice) throw new Error("This checkpoint is no longer available. Choose a current checkpoint.");
+  const stageId = choice.stage?.id;
+  const current = recordingPrompt && recipePrompts.find(prompt => prompt.prompt_id === recordingPrompt.prompt_id);
+  const linked = current && stageId && (current.measurement_stage === stageId || current.followup_stages?.includes(stageId));
+  const remembered = stageId && stageContexts.get(vesselChoiceKey(selected, stageId))?.promptId;
+  await chooseContext(linked ? current : recipePrompts.find(prompt => prompt.prompt_id === remembered), choice.stage);
+}));
+$("return-open").addEventListener("click", () => {
+  run(() => openLog($("return-open").dataset.dayId));
+});
+$("previous-stage").addEventListener("click", () => run(() => navigateStage(-1)));
+$("next-stage").addEventListener("click", () => run(() => navigateStage(1)));
+for (const id of ["volume", "gravity", "ph"]) $(`jump-${id}`).addEventListener("click", event => {
+  event.preventDefault();
+  if (canRecord && !saving) focusReading($(id));
+});
+$("vessel").addEventListener("change", () => run(async () => {
+  const draft = drafts.get(vesselChoiceKey(selected, contextId()));
+  if (draft) draft.vesselId = $("vessel").value;
+  await rememberVessel(db, selected, contextId(), $("vessel").value, recordingPrompt?.measurement_stage || manualStage?.id || "");
+  await render();
+}));
+function resetEquipmentForm() {
+  equipmentSetupDirty = false;
+  for (const role of equipmentRoles) renderKeys.delete(`equipment-${role.id}`);
+}
+$("equipment-role-form").addEventListener("change", () => {
+  equipmentSetupDirty = true;
+  $("equipment-role-error").hidden = true;
+  setText("equipment-role-status", "Equipment-role changes are not saved yet. Save equipment roles to use them on this browser.");
+});
+$("equipment-role-form").addEventListener("submit", event => {
+  event.preventDefault();
+  run(async () => {
+    try {
+      await saveEquipmentRoles(db, Object.fromEntries(equipmentRoles
+        .map(role => [role.id, $(`equipment-${role.id}`).value]).filter(([, id]) => id)));
+      resetEquipmentForm();
+      $("equipment-role-error").hidden = true;
+      setText("equipment-role-status", "Equipment roles saved on this browser. Explicit choices, unfinished readings and recorded entries are unchanged.");
+      await render();
+    } catch (error) {
+      setText("equipment-role-error", error.message);
+      $("equipment-role-error").hidden = false;
+    }
+  });
+});
+$("clear-equipment-roles").addEventListener("click", () => run(async () => {
+  await saveEquipmentRoles(db, {});
+  resetEquipmentForm();
+  $("equipment-role-error").hidden = true;
+  setText("equipment-role-status", "Saved equipment roles cleared. Explicit stage choices and unfinished readings are unchanged.");
+  await render();
+}));
+$("use-mash-vessel").addEventListener("click", () => {
+  if (!mashVessel?.id) return;
+  $("vessel").value = mashVessel.id;
+  $("vessel").dispatchEvent(new Event("change", {bubbles: true}));
+});
+$("instrument").addEventListener("change", () => {
+  $("scale").value = $("instrument").value === "refractometer" ? "brix" : "sg";
+  syncReadingControls();
+  updateGravityPreview();
+});
+$("scale").addEventListener("change", syncReadingControls);
+for (const id of ["instrument", "scale"]) $(id).addEventListener("change", () => run(async () => {
+  const choice = {instrument: $("instrument").value, scale: $("scale").value};
+  if (choice.instrument === "hydrometer" && choice.scale !== "sg") return;
+  await savePreferredGravity(db, choice);
+  preferredGravity = choice;
+}));
+$("volume-unit").addEventListener("change", () => {
+  syncReadingControls(); updateFields();
+  run(async () => {
+    await savePreferredVolumeUnit(db, $("volume-unit").value);
+    preferredVolumeUnit = $("volume-unit").value;
+  });
+});
+for (const id of ["ph-temperature-unit", "gravity-temperature-unit"]) $(id).addEventListener("change", syncReadingControls);
+for (const event of ["input", "change"]) {
+  $("recording-fields").addEventListener(event, event => {
+    if (!draftFields.includes(event.target.id) && !draftPreferences.includes(event.target.id) && event.target.id !== "atc-range") return;
+    stashDraft(false);
+    updateGravityPreview();
+    updateDraftNotice();
+  });
+}
+$("use-gravity").addEventListener("click", () => run(async () => {
+  updateGravityPreview();
+  if (!gravityPreview?.suitable_for_advice) throw new Error("Confirm the wort factor and temperature conditions first.");
+  $("dilution-sg").value = gravityPreview.estimated_sg.toFixed(4);
+  $("dilution-sg").dataset.originalValue = String(gravityPreview.estimated_sg);
+  $("dilution-sg").dataset.displayValue = $("dilution-sg").value;
+  $("dilution-form").closest("details").open = true;
+  clearFormFeedback($("dilution-form"));
+  $("dilution-result").textContent = "SG filled from the refractometer estimate. Enter a compatible current volume and target SG; no addition has been recorded.";
+  $("dilution-form").scrollIntoView({block: "start"});
+}));
+$("clear-context").addEventListener("click", () => run(async () => {
+  await chooseContext(undefined, manualCheckpoints.find(stage => stage.id === recordingPrompt?.measurement_stage));
+  $("context").focus();
+}));
+$("history-toggle").addEventListener("click", () => {
+  const expanded = $("entries").classList.toggle("expanded");
+  $("history-toggle").setAttribute("aria-expanded", String(expanded));
+  run(render);
+});
+
+function openInstrumentSetup() {
+  $("wort-factor").value = instrumentSetup?.wort_correction_factor ?? "";
+  $("refractometer-atc").value = instrumentSetup?.temperature_compensation || "unknown";
+  $("calibration-temperature").value = instrumentSetup?.calibration_temperature ?? "";
+  $("calibration-unit").value = instrumentSetup?.calibration_temperature_unit || "f";
+  $("preferred-temperature-unit").value = preferredTemperatureUnit;
+  $("instrument-error").hidden = true;
+  $("instrument-dialog").showModal();
+}
+function setSetupBusy(busy) {
+  savingSetup = busy;
+  for (const id of ["save-instrument", "cancel-instrument", "clear-instrument"]) $(id).disabled = busy;
+  $("instrument-dialog").setAttribute("aria-busy", String(busy));
+}
+$("instrument-dialog").addEventListener("cancel", event => { if (savingSetup) event.preventDefault(); });
+$("change-instrument").addEventListener("click", openInstrumentSetup);
+$("open-instrument-settings").addEventListener("click", openInstrumentSetup);
+$("cancel-instrument").addEventListener("click", () => $("instrument-dialog").close());
+$("instrument-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (savingSetup) return;
+  $("instrument-error").hidden = true;
+  setSetupBusy(true);
+  try {
+    const setup = {
+      temperature_compensation: $("refractometer-atc").value,
+      calibration_temperature_unit: $("calibration-unit").value,
+    };
+    if ($("wort-factor").value.trim()) setup.wort_correction_factor = value("wort-factor");
+    if ($("calibration-temperature").value.trim()) setup.calibration_temperature = value("calibration-temperature");
+    await saveInstrumentSetup(db, setup);
+    await savePreferredTemperatureUnit(db, $("preferred-temperature-unit").value);
+    preferredTemperatureUnit = $("preferred-temperature-unit").value;
+    for (const id of ["gravity-temperature", "ph-temperature"]) {
+      if (!$(id).value && !$(id).validity.badInput) $(`${id}-unit`).value = preferredTemperatureUnit;
+    }
+    syncReadingControls();
+    stashDraft(false);
+    instrumentSetup = setup;
+    $("atc-range").checked = false;
+    $("instrument-dialog").close();
+    updateGravityPreview();
+    setText("save-status", "Instrument setup saved on this browser. Your entry draft is unchanged.");
+  } catch (error) {
+    setText("instrument-error", error.message || String(error));
+    $("instrument-error").hidden = false;
+  } finally { setSetupBusy(false); }
+});
+$("clear-instrument").addEventListener("click", async () => {
+  if (savingSetup) return;
+  setSetupBusy(true);
+  $("instrument-error").hidden = true;
+  try {
+    await saveInstrumentSetup(db, null);
+    instrumentSetup = null;
+    $("atc-range").checked = false;
+    $("instrument-dialog").close();
+    updateGravityPreview();
+    setText("save-status", "Instrument setup cleared on this browser. Your entry draft is unchanged.");
+  } catch (error) {
+    setText("instrument-error", error.message || String(error));
+    $("instrument-error").hidden = false;
+  } finally { setSetupBusy(false); }
+});
+$("sync").addEventListener("click", () => run(sync));
+$("dilution-form").addEventListener("submit", event => {
+  event.preventDefault();
+  setText("dilution-result", "");
+  run(async () => {
+    const volume = value("dilution-volume");
+    if (volume <= 0) throw fieldError("dilution-volume", "Enter a current volume greater than zero.");
+    const sg = $("dilution-sg").value === $("dilution-sg").dataset.displayValue
+      ? Number($("dilution-sg").dataset.originalValue) : value("dilution-sg");
+    if (sg <= 1 || sg > 1.5) throw fieldError("dilution-sg", "Enter corrected SG above 1.000 and no higher than 1.500.");
+    const target = value("target-sg");
+    if (target <= 1) throw fieldError("target-sg", "Enter a target SG above 1.000.");
+    if (target > sg) throw fieldError("target-sg", "Water can only lower SG. Enter a target no higher than the corrected reading.");
+    if (!["us_gal", "l"].includes($("dilution-unit").value)) throw fieldError("dilution-unit", "Choose US gallons or liters.");
+    const amount = dilutionWater(volume, sg, target, $("dilution-unit").value);
+    $("dilution-result").textContent = `Suggested water: ${amount.toFixed(3)} ${unit($("dilution-unit").value)}. Advice only; not recorded as an addition.`;
+  }, $("dilution-form"));
+});
+$("dilution-form").addEventListener("input", () => {
+  clearFormFeedback($("dilution-form"));
+  setText("dilution-result", "");
+});
+window.addEventListener("online", () => { if (db) sync().catch(error => showError(error, "sync")); });
+window.addEventListener("offline", () => {
+  connectionUnavailable = true;
+  vesselsRefreshed = false;
+  recipeRefreshed = false;
+  connection = offlineMessage;
+  if (db) render().catch(error => showError(error, "sync"));
+});
+window.addEventListener("beforeunload", event => {
+  const current = currentHasDraft();
+  const key = vesselChoiceKey(selected, contextId());
+  if (current || [...drafts.entries()].some(([id, draft]) => id !== key && draftHasValues(draft))) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
+for (const preset of waterAdditions) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  button.textContent = preset.name;
+  button.addEventListener("click", () => run(() => {
+    setWaterIngredient(preset.name);
+    presetOnlyName = preset.name;
+    stashDraft(false);
+    updateDraftNotice();
+    $("amount").focus();
+  }));
+  (["Calcium chloride", "Gypsum", "Water", "Lactic acid"].includes(preset.name) ? $("water-presets") : $("extra-presets")).append(button);
+}
+$("addition-name").addEventListener("input", () => run(() => setWaterIngredient($("addition-name").value), $("addition-form")));
+$("amount").addEventListener("input", () => {
+  $("custom-unit").checked = false;
+  if (!$("amount").value.trim()) { quantityGuard = ""; quantityOriginUnit = ""; }
+  else {
+    quantityOriginUnit ||= waterUnitDefault;
+    try {
+      parseQuantity($("amount").value, undefined);
+      quantityGuard = "";
+      quantityOriginUnit = "";
+    } catch (error) {
+      if (!(error instanceof QuantityError)) throw error;
+      if (quantityGuard) updateQuantityGuard($("amount").value);
+    }
+  }
+  clearFormFeedback($("addition-form"));
+  stashDraft(false);
+});
+$("custom-unit").addEventListener("change", () => {
+  clearFormFeedback($("addition-form"));
+  if ($("custom-unit").checked && quantityHasUnit($("amount").value)) {
+    try {
+      quantityExplicitUnits.amount = parseQuantity($("amount").value, undefined, {allowCustomUnit: true}).unit;
+      quantityGuard = "";
+    }
+    catch (error) { showError(error, "action", $("addition-form")); }
+  }
+  updateQuantityPreviews(); stashDraft(false);
+});
+for (const id of ["amount", "hop-amount"]) {
+  if (id === "hop-amount") $(id).addEventListener("input", () => clearFormFeedback($("hops-form")));
+  $(id).addEventListener("input", () => {
+    if (!$(id).value.trim()) delete quantityExplicitUnits[id];
+    else if (quantityHasUnit($(id).value)) {
+      try {
+        quantityExplicitUnits[id] = parseQuantity($(id).value, undefined, {
+          allowCustomUnit: id === "amount" && $("custom-unit").checked, weightOnly: id === "hop-amount",
+        }).unit;
+      } catch (error) {
+        if (!(error instanceof QuantityError)) throw error;
+      }
+    }
+    updateQuantityPreviews();
+    stashDraft(false);
+  });
+}
+for (const event of ["focusin", "pointerdown"]) document.addEventListener(event, event => {
+  const form = event.target.closest("form");
+  if (formStatus[form?.id]) document.body.dataset.editingForm = form.id;
+  else if (event.target.closest("#additions-area")) document.body.dataset.editingForm = "addition-form";
+  else if (event.target.closest("#hops-area")) document.body.dataset.editingForm = "hops-form";
+  else if (event.target.closest("#notes-area")) document.body.dataset.editingForm = "note-form";
+  else delete document.body.dataset.editingForm;
+});
+setInterval(() => { if (db) sync().catch(error => showError(error, "sync")); }, 15000);
+setupReadingControls();
+updateFields();
+run(async () => {
+  db = await openDatabase(`brewscribe:${base.pathname}`);
+  device = await sourceId(db);
+  await render();
+  if (isSecureContext && "serviceWorker" in navigator) {
+    try {
+      await navigator.serviceWorker.register(new URL("service-worker.js", base));
+      await navigator.serviceWorker.ready;
+      $("offline-support").textContent = "Offline page reopening is available after this page finishes caching. Browser storage is device-specific; clearing site data removes unsynchronized entries.";
+    } catch (error) {
+      $("offline-support").textContent = `Offline reopening could not be enabled: ${error.message}. Keep this page open while disconnected.`;
+    }
+  } else {
+    $("offline-support").textContent = "Keep this page open while disconnected. Reopening offline requires HTTPS (or localhost); plain HTTP to the Pi does not provide it. Clearing site data removes unsynchronized entries.";
+  }
+  await sync();
+});
