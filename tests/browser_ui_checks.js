@@ -57,6 +57,9 @@ try {
   for (const control of document.querySelectorAll("input,select,textarea")) check(control.labels?.length || control.getAttribute("aria-label"), `Unlabelled ${control.id}`);
   check(["start", "close", "days", "open-log", "download"].every(id => !$(id).closest("details")) && $("sync").hidden,
     "Lifecycle actions are buried or routine sync is exposed");
+  check(!$("start-panel").hidden && $("selected-log").hidden && $("brew-workspace").hidden &&
+    $("start-panel").compareDocumentPosition($("log-history")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    "A fresh page is headed by a previous brew log instead of the primary new-day action");
   check($("recipe-work").closest("#composer") && $("recipe-work").compareDocumentPosition($("entry-form")) & Node.DOCUMENT_POSITION_FOLLOWING,
     "Recipe reminders are not beside stage work");
   check($("acid-strength-help").textContent.includes("strength unknown") && !$("acid-strength-help").hidden,
@@ -78,6 +81,9 @@ try {
   await wait(async () => !$("close").disabled && await synced(), "Start failed");
   const dayId = (await state()).selected;
   check(document.activeElement === $("log-title"), "Start lost keyboard orientation");
+  check($("start-panel").hidden && !$("selected-log").hidden && !$("brew-workspace").hidden &&
+    $("log-eyebrow").textContent === "CURRENT BREW DAY",
+    "An active brew day still competes with a new-day form or looks like history");
   for (const id of ["volume", "gravity", "ph", "gravity-temperature", "ph-temperature", "alpha-acid"]) {
     const range = $(`${id}-range`), controls = range.closest(".reading-adjustment").querySelectorAll("button,input");
     check([...controls].every(n => n.disabled), `${id} adjustment can invent an empty reading`);

@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev23`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev24`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the verified dev23 source, tests, and design
+This private repository contains the dev24 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -320,9 +320,20 @@ value is guessed.
 
 ## Recording without repeated setup
 
-The log selector, **Start brew log**, **Finish brew day**, and the finished
-log's **Download summary ZIP** are visible in the Brew log card, not hidden
-inside an expand arrow. Only local backup/export details are secondary.
+When no brew day is open, **Start a new brew day** is the first main card,
+separate from **Saved brew days**. **Finish brew day** returns to that start
+state instead of leaving the completed day as the current log. A clearly
+labelled finished-day confirmation keeps its summary and review actions
+available. Offline Finish and reload preserve this state; the summary
+becomes available after that device's saved changes synchronize.
+The first upgrade from the older finished-log view also starts here; later
+deliberate historical selections remain respected.
+
+Opening a saved day is deliberate. A finished day is labelled as a historical,
+read-only review, and starting the next day remains above it. Reviewing does
+not reopen or change the finished log. With an active day, the new-day form
+is hidden; its name, recording fields and Finish action are primary.
+Only local backup/export details are secondary.
 Only one log can be open; the new-log hint names the log to finish first.
 Finishing requires confirmation, warns about unsaved fields, and never
 stops CraftBeerPi or equipment. Viewing an older log offers **Return to

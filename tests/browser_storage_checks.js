@@ -156,7 +156,29 @@ try {
   }
   state = await storage.localState(db);
   check(state.commands.length === 2, "An aborted entry write leaked a command");
+  const originalPut = IDBObjectStore.prototype.put;
+  try {
+    IDBObjectStore.prototype.put = function(value, ...rest) {
+      if (this.name === "settings" && value.id === "last-finished") {
+        throw new DOMException("Private finish-state write failure", "QuotaExceededError");
+      }
+      return originalPut.call(this, value, ...rest);
+    };
+    try {
+      await storage.changeDay(db, day.day_id, "finish");
+      throw new Error("Failed finish-state transaction unexpectedly committed");
+    } catch (error) {
+      check(error.message.includes("Private finish-state write failure"), "Wrong finish-state transaction failure");
+    }
+  } finally { IDBObjectStore.prototype.put = originalPut; }
+  state = await storage.localState(db);
+  check(state.days[0].status === "active" && state.commands.length === 2 &&
+    state.selected === day.day_id && !state.lastFinished,
+    "A failed finish-state write partially finished, queued or deselected the day");
   await storage.changeDay(db, day.day_id, "finish");
+  state = await storage.localState(db);
+  check(state.selected === "" && state.lastFinished === day.day_id,
+    "Finish did not atomically leave the previous log and retain its summary destination");
   await storage.acknowledge(db, start, {day: {...day, status: "active"}});
   await storage.mergeSnapshot(db, {
     day: {...day, status: "active"},
@@ -190,6 +212,23 @@ try {
     check((await storage.localState(reopened)).instrumentSetup === null, "Clearing instrument setup did not persist");
   } finally { reopened.close(); }
   check(persisted.entries[0].entry_id === entry.entry_id, "Entries did not survive reopening");
+  check(persisted.selected === "" && persisted.lastFinished === day.day_id,
+    "Reload selected the previous day instead of preserving the new-day start state");
+  const legacyView = await storage.openDatabase(`${name}-legacy-navigation`);
+  try {
+    await storage.mergeSnapshot(legacyView, {day: {...day, status: "finished"}, entries: []});
+    await storage.selectDay(legacyView, day.day_id);
+    await storage.initializeBrewDayNavigation(legacyView);
+    let navigation = await storage.localState(legacyView);
+    check(navigation.selected === "" && navigation.lastFinished === day.day_id &&
+      navigation.days[0].status === "finished" && navigation.commands.length === 0,
+      "Upgrading the old finished-day selection did not offer Start without changing the saved log");
+    await storage.selectDay(legacyView, day.day_id);
+    await storage.initializeBrewDayNavigation(legacyView);
+    navigation = await storage.localState(legacyView);
+    check(navigation.selected === day.day_id,
+      "One-time navigation upgrade erased a later deliberate historical review");
+  } finally { legacyView.close(); }
   check(persisted.selectedContexts[day.day_id].stage_id === "mash_end" &&
     persisted.preferredTemperatureUnit === "c" && persisted.preferredVolumeUnit === "l", "Context or unit preference did not survive reopening");
   check(persisted.vessels[0].id === vessels[0].id, "Vessels did not survive offline reopening");

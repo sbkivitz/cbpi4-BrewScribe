@@ -62,7 +62,8 @@ async function explicit(id) {
 async function newLog(name) {
   if ((await state()).days.some(day => day.status !== "finished")) {
     $("close").click();
-    await wait(async () => $("log-badge").textContent === "Closed" && await synced(), "Private log did not finish");
+    await wait(async () => !$("start-panel").hidden && $("selected-log").hidden &&
+      (await state()).selected === "" && await synced(), "Private log did not return to the new-day start state");
   }
   input("brew-name", name);
   $("start-form").requestSubmit();

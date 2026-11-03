@@ -22,34 +22,43 @@
   <p id="clock-warning" class="notice">Server clock confidence has not been checked. Recorded times may be unreliable.</p>
   <p id="error" role="alert" hidden></p>
 
-  <section class="card log-overview" aria-labelledby="log-title">
+  <section id="start-panel" class="card" aria-labelledby="start-heading">
+    <h2 id="start-heading">Start a new brew day</h2>
+    <form id="start-form">
+      <label id="new-log-name" for="brew-name">Brew name
+        <input id="brew-name" maxlength="256" placeholder="Brew day" autocomplete="off">
+      </label>
+      <button id="start" type="submit" disabled>Start brew day</button>
+    </form>
+    <p id="start-help" class="muted">You can brew manually or follow a CraftBeerPi recipe.</p>
+    <div id="finished-day" class="finished-day" hidden>
+      <p id="finished-state" role="status"></p>
+      <p id="finished-detail" class="muted"></p>
+      <div class="actions">
+        <button id="download-finished" class="secondary" type="button" disabled>Download finished-day summary</button>
+        <button id="review-finished" class="secondary" type="button">Review finished brew day</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="open-day-notice" class="card" aria-label="Open brew day" hidden>
+    <p id="open-day-message"></p>
+    <button id="return-open" class="secondary" type="button">Return to open brew day</button>
+  </section>
+
+  <section id="selected-log" class="card log-overview" aria-labelledby="log-title" hidden>
     <div class="section-heading">
-      <div><p class="eyebrow">BREW LOG</p><h2 id="log-title" tabindex="-1">Ready when you are</h2></div>
+      <div><p id="log-eyebrow" class="eyebrow">CURRENT BREW DAY</p><h2 id="log-title" tabindex="-1">Brew day</h2></div>
       <span id="log-badge" class="badge">Not started</span>
     </div>
     <p id="day-state" class="muted">Start a log to keep measurements, additions, and notes together. No recipe or targets required.</p>
-    <label for="days">Open or previous log</label>
-    <select id="days" disabled aria-describedby="log-choice-help"><option value="">No saved logs yet</option></select>
-    <button id="open-log" class="secondary" type="button" disabled>Open log</button>
-    <p id="log-choice-help" class="muted">Choose a log, then Open log. Other actions use the log named above.</p>
     <div class="actions">
       <button id="close" class="secondary caution" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
       <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
-      <button id="return-open" class="secondary" type="button" hidden>Return to open log</button>
       <button id="download" class="secondary" type="button" disabled hidden>Download summary ZIP</button>
     </div>
     <p id="finish-help" class="muted" hidden>Finishes this log only. It does not stop CraftBeerPi or your equipment.</p>
     <p id="summary-state" class="muted"></p>
-    <div class="new-log">
-      <h3>Start a new brew day</h3>
-      <form id="start-form">
-        <label id="new-log-name" for="brew-name">Brew name
-          <input id="brew-name" maxlength="256" placeholder="Brew day" autocomplete="off">
-        </label>
-        <button id="start" type="submit" disabled>Start brew log</button>
-      </form>
-      <p id="start-help" class="muted">You can brew manually or follow a CraftBeerPi recipe.</p>
-    </div>
     <details id="log-tools">
       <summary>Local backup &amp; export details</summary>
       <div class="details-body">
@@ -61,7 +70,15 @@
     </details>
   </section>
 
-  <div class="brew-workspace">
+  <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
+    <h2 id="log-history-title">Saved brew days</h2>
+    <label for="days">Choose a brew day to review</label>
+    <select id="days" disabled aria-describedby="log-choice-help"><option value="">Choose a saved brew day</option></select>
+    <button id="open-log" class="secondary" type="button" disabled>Open log</button>
+    <p id="log-choice-help" class="muted">Reviewing a finished brew day does not reopen it or start another one.</p>
+  </section>
+
+  <div id="brew-workspace" class="brew-workspace" hidden>
     <div class="record-column">
       <section id="composer" class="card composer" aria-labelledby="record-heading" tabindex="-1">
         <div class="section-heading">

@@ -61,6 +61,7 @@ export async function localState(db) {
     entries: await requestResult(tx.objectStore("entries").getAll()),
     commands: await requestResult(tx.objectStore("commands").getAll()),
     selected: (await requestResult(tx.objectStore("settings").get("selected")))?.value,
+    lastFinished: (await requestResult(tx.objectStore("settings").get("last-finished")))?.value,
     vessels: (await requestResult(tx.objectStore("settings").get("vessels")))?.value,
     recipe: (await requestResult(tx.objectStore("settings").get("recipe")))?.value,
     vesselChoices: (await requestResult(tx.objectStore("settings").get("vessel-choices")))?.value || {},
@@ -89,6 +90,20 @@ export async function sourceId(db) {
 export async function selectDay(db, dayId) {
   return transact(db, ["settings"], "readwrite", tx =>
     tx.objectStore("settings").put({id: "selected", value: dayId}));
+}
+
+export async function initializeBrewDayNavigation(db) {
+  return transact(db, ["days", "settings"], "readwrite", async tx => {
+    const settings = tx.objectStore("settings");
+    if (await requestResult(settings.get("brewday-start-view"))) return;
+    const selected = (await requestResult(settings.get("selected")))?.value;
+    const day = selected ? await requestResult(tx.objectStore("days").get(selected)) : undefined;
+    if (day?.status === "finished") {
+      settings.put({id: "selected", value: ""});
+      settings.put({id: "last-finished", value: day.day_id});
+    }
+    settings.put({id: "brewday-start-view", value: true});
+  });
 }
 
 export async function rememberContext(db, dayId, context) {
@@ -281,12 +296,16 @@ export async function addEntries(db, dayId, entries) {
 }
 
 export async function changeDay(db, dayId, kind) {
-  return transact(db, ["days", "commands"], "readwrite", async tx => {
+  return transact(db, ["days", "commands", "settings"], "readwrite", async tx => {
     const days = tx.objectStore("days");
     const day = await requestResult(days.get(dayId));
     if (!day || day.status === "finished") throw new Error("This log is already closed or missing.");
     days.put({...day, status: kind === "finish" ? "finished" : "active"});
     tx.objectStore("commands").add({kind, dayId, payload: {}});
+    if (kind === "finish") {
+      tx.objectStore("settings").put({id: "selected", value: ""});
+      tx.objectStore("settings").put({id: "last-finished", value: dayId});
+    }
   });
 }
 

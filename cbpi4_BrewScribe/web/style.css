@@ -35,7 +35,11 @@ p { margin: .75rem 0; }
 #error { white-space: pre-wrap; overflow-wrap: anywhere; color: #692e12; }
 .log-overview > details { border-top: 1px solid var(--line); margin-top: 1rem; }
 .log-overview > .actions { margin: 1rem 0; }
-.new-log { margin: 1rem 0; padding: 1rem 0 .25rem; border-top: 1px solid var(--line); }
+#start-panel #start-form { margin-top: 1rem; }
+.finished-day { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.finished-day > p:first-child { font-weight: 600; }
+#log-history > label { margin-top: 1rem; }
+#log-history > button { margin-top: .75rem; }
 .water-additions { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .ingredient-presets { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 .ingredient-presets button { flex: 1 1 7rem; }

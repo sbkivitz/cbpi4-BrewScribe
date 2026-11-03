@@ -27,7 +27,7 @@ const socket = new WebSocket(`ws://127.0.0.1:${Number(lines[0])}${lines[1]}`);
 await new Promise((resolve, reject) => {
   socket.addEventListener("open", resolve, {once: true}); socket.addEventListener("error", reject, {once: true});
 });
-let next = 0, session;
+let next = 0, session, acceptDialogs = true;
 const pending = new Map(), dialogs = [], requests = [];
 const call = (method, params = {}, sessionId = session) => new Promise((resolve, reject) => {
   const id = ++next, timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 300000);
@@ -42,7 +42,7 @@ socket.addEventListener("message", event => {
     if (message.error) request.reject(new Error(message.error.message)); else request.resolve(message.result);
   } else if (message.sessionId === session && message.method === "Page.javascriptDialogOpening") {
     dialogs.push(message.params.message);
-    call("Page.handleJavaScriptDialog", {accept: true}).catch(error => console.error(error));
+    call("Page.handleJavaScriptDialog", {accept: acceptDialogs}).catch(error => console.error(error));
   } else if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
 });
 socket.addEventListener("close", () => { for (const request of pending.values()) request.reject(new Error("Private browser closed")); pending.clear(); });
@@ -51,6 +51,7 @@ const evaluate = async expression => {
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
   return result.result.value;
 };
+const stateExpression = `(async()=>{const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/");try{return await s.localState(db);}finally{db.close();}})()`;
 const check = (condition, message) => { if (!condition) throw new Error(message); };
 const shot = async name => {
   if (!output) return;
@@ -116,7 +117,6 @@ try {
       await shot(`kettle-${name}`);
     }
     check(matrix.passed && matrix.stageMatrix.length === 9 && matrix.roleMatrix.length === 9, "Incomplete real-browser role matrix");
-    const stateExpression = `(async()=>{const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/");try{return await s.localState(db);}finally{db.close();}})()`;
     // Native incomplete number input must pin the target, even though .value is empty.
     await evaluate('document.getElementById("volume").focus();true');
     await call("Input.insertText", {text: "1e"});
@@ -197,7 +197,7 @@ try {
     }
     await viewport(1280, 900);
     await evaluate('document.getElementById("close").click();true');
-    await waitFor(`document.getElementById("log-badge").textContent==="Closed" && !(await ${stateExpression}).commands.length`, "Kettle log Finish failed");
+    await waitFor(`!document.getElementById("start-panel").hidden && document.getElementById("selected-log").hidden && !(await ${stateExpression}).commands.length && (await ${stateExpression}).selected===""`, "Kettle log Finish did not return to a new-day start state");
     const zip = await evaluate(`(async()=>{const r=await fetch("/api/days/${matrix.offlineExpected.dayId}/summary/download?time_zone=America%2FLos_Angeles");if(!r.ok||r.headers.get("Content-Type")!=="application/zip")throw new Error("Kettle ZIP missing");const a=new Uint8Array(await r.arrayBuffer());let s="";for(const b of a)s+=String.fromCharCode(b);return btoa(s);})()`);
     if (output) await writeFile(join(output, "kettle-summary.zip"), Buffer.from(zip, "base64"));
     await shot("kettle-finished");
@@ -336,26 +336,80 @@ try {
     await evaluate(`(()=>{const $=id=>document.getElementById(id);$("note").value="Unsubmitted native finish draft";$("note").dispatchEvent(new Event("input",{bubbles:true}));$("close").scrollIntoView({block:"center"});return true;})()`);
     await sleep(100);
     const finish = await evaluate(`(()=>{const b=document.getElementById("close").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()`);
+    const finishedId = (await evaluate(stateExpression)).selected;
+    acceptDialogs = false;
     await click(finish);
-    await waitFor('document.getElementById("log-badge").textContent==="Closed" && !document.getElementById("download").disabled', "Native Finish failed");
+    check(await evaluate(`(async()=>!(await ${stateExpression}).commands.length && (await ${stateExpression}).selected===${JSON.stringify(finishedId)} &&
+      !document.getElementById("close").disabled && document.getElementById("start-panel").hidden)()`),
+      "Cancel Finish changed the selected day or exposed a new-day form");
+    acceptDialogs = true;
+    await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await click(finish);
+    await waitFor(`!document.getElementById("start-panel").hidden && document.getElementById("selected-log").hidden &&
+      !(document.getElementById("finished-day").hidden) && document.getElementById("download-finished").disabled &&
+      (await ${stateExpression}).selected===""`, "Offline Finish did not make starting the next day primary");
     check(dialogs.some(text => text.includes("unsaved fields") && text.includes("does not stop CraftBeerPi")), "Finish omitted unsaved draft/equipment warning");
-    check(await evaluate(`document.getElementById("draft-state").textContent.includes("cannot be added now") &&
-      !document.getElementById("draft-state").textContent.includes("Unsaved draft for")`),
-      "Finished log still presents an unsaveable draft as resumable");
+    check(await evaluate(`document.activeElement===document.getElementById("brew-name") &&
+      document.getElementById("brew-workspace").hidden &&
+      !location.hash &&
+      document.getElementById("finished-state").textContent.includes("is finished") &&
+      document.getElementById("finished-detail").textContent.includes("Finished on this device")`),
+      "Finishing retained the previous-log heading/worksheet or lost focus on the next-day action");
+    await viewport(390, 720);
+    await evaluate('document.getElementById("start-panel").scrollIntoView({block:"start"});true');
+    await shot("finished-new-day-390");
+    const beforeFinishReload = await evaluate("performance.timeOrigin");
+    await call("Page.reload");
+    await waitFor(`performance.timeOrigin!==${beforeFinishReload} && document.readyState==="complete" &&
+      !document.getElementById("start-panel").hidden && !document.getElementById("finished-day").hidden &&
+      !document.getElementById("start").disabled && document.getElementById("status").textContent.includes("Offline")`,
+      "Offline reload lost the new-day landing state or finished-day destination");
+    check(await evaluate(`(async()=>(await ${stateExpression}).selected==="" && document.getElementById("selected-log").hidden &&
+      document.getElementById("brew-workspace").hidden && !document.getElementById("start").disabled)()`),
+      "Offline reload automatically reselected the previous finished log");
+    await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("online"));true');
+    await waitFor(`document.getElementById("status").textContent.startsWith("Connected.") &&
+      !(await ${stateExpression}).commands.length && !document.getElementById("download-finished").disabled`,
+      "Finished-day summary did not become available after queued Finish synchronized");
+    check(await evaluate(`document.getElementById("selected-log").hidden &&
+      document.getElementById("download-finished").dataset.dayId===${JSON.stringify(finishedId)}`),
+      "Sync reopened the previous log or changed its summary destination");
     // Download asks for the browser's named zone, not its current numeric offset.
     const downloadsBefore = requests.length;
-    await evaluate(`document.getElementById("download").click();true`);
+    await evaluate(`document.getElementById("download-finished").click();true`);
     const zone = await evaluate(`Intl.DateTimeFormat().resolvedOptions().timeZone`);
     await sleep(500);
     check(requests.slice(downloadsBefore).some(url => url.includes("/summary/download?") && new URL(url).searchParams.get("time_zone") === zone),
       "Summary download did not send browser IANA time_zone");
-    await viewport(1280, 1000); await shot("finished-log-1280");
+    await viewport(1280, 1000);
+    await evaluate('document.getElementById("start-panel").scrollIntoView({block:"start"});true');
+    await shot("finished-new-day-1280");
+    await evaluate('document.getElementById("review-finished").click();true');
+    await waitFor(`(await ${stateExpression}).selected===${JSON.stringify(finishedId)} &&
+      !document.getElementById("selected-log").hidden && document.getElementById("recording-fields").disabled`,
+      "Review finished day did not explicitly open the correct read-only history");
+    check(await evaluate(`!document.getElementById("start-panel").hidden &&
+      document.getElementById("log-eyebrow").textContent==="REVIEWING A FINISHED BREW DAY" &&
+      document.getElementById("start-panel").getBoundingClientRect().top <
+        document.getElementById("selected-log").getBoundingClientRect().top`),
+      "Historical review again hides Start beneath the old day or looks like the active brew");
+    const finishedSnapshot = await evaluate(`(async()=> (await (await fetch("/api/days/"+${JSON.stringify(finishedId)})).json()))()`);
+    check(finishedSnapshot.day.status === "finished" &&
+      !finishedSnapshot.entries.some(e => e.kind === "note" && e.data.text === "Unsubmitted native finish draft"),
+      "Finishing/reviewing submitted an unsaved note or reopened the old day");
     check(await evaluate(`["save-status","addition-save-status","hops-save-status","note-save-status"].every(id=>!document.getElementById(id).textContent)`),
       "Finishing retained form save messages");
-    await evaluate(`(()=>{const n=document.getElementById("brew-name");n.value="Fresh log after Finish";n.dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("start-form").requestSubmit();return true;})()`);
+    await evaluate('document.getElementById("brew-name").focus();true');
+    await call("Input.insertText", {text: "Fresh log after Finish"});
+    await call("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r"});
+    await call("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
     await waitFor('document.getElementById("log-title").textContent==="Fresh log after Finish"&&document.getElementById("status").textContent.startsWith("Connected.")', "Next log did not start");
     check(await evaluate(`["save-status","addition-save-status","hops-save-status","note-save-status"].every(id=>!document.getElementById(id).textContent)&&![...document.querySelectorAll(".field-error")].some(n=>!n.hidden)`),
       "Starting a new log retained old save receipts or field errors");
+    const oldSnapshot = await evaluate(`(async()=> (await (await fetch("/api/days/"+${JSON.stringify(finishedId)})).json()))()`);
+    check(oldSnapshot.day.status === "finished" && oldSnapshot.entries.length === finishedSnapshot.entries.length,
+      "Starting the next day changed the finished log's recorded entries");
     const evidence = {passed: true, ui, layout, density, native, staleContext: true, reloadContext: expected, offlineReopen: true,
       localError: true, httpConflict: true, summaryTimeZone: zone, finishDialogs: dialogs};
     if (output) await writeFile(join(output, "browser-evidence.json"), JSON.stringify(evidence, null, 2));

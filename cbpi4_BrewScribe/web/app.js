@@ -1,5 +1,5 @@
 import {
-  openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay,
+  openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay, initializeBrewDayNavigation,
   acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
   rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, savePreferredTemperatureUnit, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
 } from "./storage.js";
@@ -1078,10 +1078,16 @@ function renderRecipeWork(state, day, recipe) {
   setText("clear-context", "Unlink recipe reminder");
 }
 
+function initializeSelectedDay(state) {
+  if (selected === undefined) {
+    selected = state.selected ?? state.days.find(day => day.status !== "finished")?.day_id;
+  }
+}
+
 async function render() {
   if (!db) return;
   const state = await localState(db);
-  if (!selected) selected = state.selected || state.days.find(day => day.status !== "finished")?.day_id || state.days[0]?.day_id;
+  initializeSelectedDay(state);
   const day = state.days.find(item => item.day_id === selected);
   preferredTemperatureUnit = state.preferredTemperatureUnit;
   preferredVolumeUnit = state.preferredVolumeUnit;
@@ -1113,14 +1119,19 @@ async function render() {
   $("sync").disabled = false;
   $("sync").hidden = !connectionUnavailable;
   const openDay = state.days.find(item => item.status !== "finished");
-  $("new-log-name").hidden = !!openDay;
-  $("return-open").hidden = !openDay || openDay.day_id === selected;
+  $("start-panel").hidden = !!openDay;
+  $("selected-log").hidden = !day;
+  $("brew-workspace").hidden = !day;
+  $("log-history").hidden = !state.days.length;
+  $("open-day-notice").hidden = !openDay || openDay.day_id === selected;
+  $("return-open").hidden = $("open-day-notice").hidden;
   $("return-open").dataset.dayId = openDay?.day_id || "";
+  setText("open-day-message", openDay ? `"${openDay.name}" is still open. Finish it before starting another brew day.` : "");
   $("start").disabled = !!openDay;
   setText("start-help", openDay ? `Finish "${openDay.name}" before starting another brew day.`
     : "You can brew manually or follow a CraftBeerPi recipe.");
   paint("days", state.days.map(item => [item.day_id, item.name, item.status]), select => {
-    if (!state.days.length) select.add(new Option("No saved logs yet", ""));
+    select.add(new Option("Choose a saved brew day", ""));
     for (const item of [...state.days].sort((a, b) => b.started_at.localeCompare(a.started_at))) {
       select.add(new Option(`${item.name} (${item.status})`, item.day_id));
     }
@@ -1148,6 +1159,20 @@ async function render() {
   $("download").disabled = !day || day.status !== "finished";
   $("download").hidden = !day || day.status !== "finished";
   $("backup").disabled = !day;
+  const finishedDay = state.days.find(item => item.day_id === state.lastFinished && item.status === "finished");
+  $("finished-day").hidden = !finishedDay || !!openDay;
+  $("review-finished").dataset.dayId = finishedDay?.day_id || "";
+  $("download-finished").dataset.dayId = finishedDay?.day_id || "";
+  const finishedPending = state.commands.some(command => command.dayId === finishedDay?.day_id);
+  $("download-finished").disabled = !finishedDay || finishedPending;
+  const finishedDraft = [...drafts.values()].some(draft => draft.dayId === finishedDay?.day_id && draftHasValues(draft));
+  setText("finished-state", finishedDay ? `"${finishedDay.name}" is finished.` : "");
+  setText("finished-detail", finishedPending
+    ? "Finished on this device. Saved changes will send automatically before the summary is available."
+    : finishedDraft
+      ? "Your recorded entries are kept. Unrecorded fields remain in this tab; review the finished day to copy anything you need."
+      : "Your recorded entries are kept in Saved brew days. You can review or download them without starting another day.");
+  setText("log-eyebrow", day?.status === "finished" ? "REVIEWING A FINISHED BREW DAY" : "CURRENT BREW DAY");
   setText("log-title", day?.name || "Ready when you are");
   setText("log-badge", day ? ({active: "Open", interrupted: "Interrupted", finished: "Closed"}[day.status] || day.status) : "Not started");
   setText("day-state", day
@@ -1281,8 +1306,8 @@ async function performSync() {
     const listing = await api("api/days");
     for (const day of listing.days) await mergeSnapshot(db, {day, entries: []});
     state = await localState(db);
-    if (!selected) selected = state.selected || state.days.find(day => day.status !== "finished")?.day_id || state.days[0]?.day_id;
-    const toRefresh = new Set([selected, ...state.days.filter(day => day.status !== "finished").map(day => day.day_id)]);
+    initializeSelectedDay(state);
+    const toRefresh = new Set([selected, state.lastFinished, ...state.days.filter(day => day.status !== "finished").map(day => day.day_id)]);
     for (const dayId of toRefresh) {
       if (dayId && !state.commands.some(command => command.dayId === dayId && command.kind === "start")) {
         await mergeSnapshot(db, await api(`api/days/${dayId}`));
@@ -1557,9 +1582,17 @@ $("close").addEventListener("click", () => run(async () => {
   stashDraft();
   const unsaved = [...drafts.values()].some(draft => draft.dayId === selected && draftHasValues(draft));
   if (!confirm(`${unsaved ? "You have unsaved fields in this tab. Finishing does not record them. Cancel to save them first.\n\n" : ""}Finish this brew day? This closes its log. If existing temperature logs are configured, their selected points are copied for your summary. It does not stop CraftBeerPi or your equipment. Other offline devices may still have entries to upload.`)) return;
-  await changeDay(db, selected, "finish");
+  const finishedId = selected;
+  await changeDay(db, finishedId, "finish");
+  selected = "";
+  logChoice = finishedId;
+  if (location.hash) {
+    const url = new URL(location.href);
+    url.hash = "";
+    history.replaceState(null, "", url);
+  }
   await render();
-  $("log-title").focus();
+  $("brew-name").focus();
   await syncCommittedChanges();
 }));
 $("resume").addEventListener("click", () => run(async () => {
@@ -1567,8 +1600,7 @@ $("resume").addEventListener("click", () => run(async () => {
   await render();
   await syncCommittedChanges();
 }));
-$("download").addEventListener("click", () => run(async () => {
-  const dayId = selected;
+async function downloadSummary(dayId) {
   await sync();
   const state = await localState(db);
   if (state.commands.some(command => command.dayId === dayId)) {
@@ -1586,7 +1618,10 @@ $("download").addEventListener("click", () => run(async () => {
     throw new Error("The summary could not be downloaded. Check the connection and CraftBeerPi sign-in, then retry.");
   }
   saveBlob(await response.blob(), `brewscribe-${dayId}.zip`);
-}));
+}
+$("download").addEventListener("click", () => run(() => downloadSummary(selected)));
+$("download-finished").addEventListener("click", () => run(() => downloadSummary($("download-finished").dataset.dayId)));
+$("review-finished").addEventListener("click", () => run(() => openLog($("review-finished").dataset.dayId)));
 $("backup").addEventListener("click", () => run(async () => {
   const state = await localState(db);
   const backup = {
@@ -1900,6 +1935,7 @@ setupReadingControls();
 updateFields();
 run(async () => {
   db = await openDatabase(`brewscribe:${base.pathname}`);
+  await initializeBrewDayNavigation(db);
   device = await sourceId(db);
   await render();
   if (isSecureContext && "serviceWorker" in navigator) {

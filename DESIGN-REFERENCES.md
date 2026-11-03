@@ -1,5 +1,17 @@
 # Human-centered design references and BrewScribe decisions
 
+## Finish-to-start follow-up (2026-11-03)
+
+The brewer found Start below the previous log title confusing after Finish.
+Reread NN/g's visibility of system status, natural ordering and progressive
+disclosure guidance before changing the layout. Finishing now atomically
+keeps the queued close, clears the current selection and retains the finished
+summary destination. A separate new-day card becomes primary; saved-day
+review is deliberate, read-only and labelled as history. This does not imply
+that a closed log or the brewer's unsaved fields were deleted or submitted.
+Actual phone/desktop lifecycle checks, not just DOM ordering, cover the
+transition, cancellation, offline reload and starting the next day.
+
 Reviewed 2026-10-30. These references inform design judgment; they do not
 prove that a particular arrangement is best without observing its use.
 
