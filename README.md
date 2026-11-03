@@ -14,17 +14,16 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-Read [HANDOFF.md](HANDOFF.md) for the current state, decisions, verification
-record, demo recovery instructions, and remaining work.
-[UI-WORKLOG.md](UI-WORKLOG.md) records implementation history and final
-acceptance; read its latest section rather than treating older pending
-notes as the current status.
+This private repository contains the verified dev23 source, tests, and design
+references, including the stage-aware kettle defaults. Runtime databases,
+user records, browser profiles, and session-specific handoffs/worklogs remain
+local and are not included in Git.
 
 The design rationale and verified graduate/professional references are in
 [DESIGN-REFERENCES.md](DESIGN-REFERENCES.md). The fixed-field stage worksheet
 keeps Volume, Gravity, and pH visible together, with independent additions
-and notes. See the continuation record for the running demo and packaged
-version.
+and notes. The sections below describe the current behavior, limitations,
+local development server, and verification commands.
 
 ### User-directed kettle defaults (dev23; separate requirement gate, not another study cycle)
 
@@ -1017,8 +1016,8 @@ middleware, not a running controller or rig.
 
 ## Publication boundary
 
-Keep development local until alpha is agreed. No GitHub repository is needed
-before then; the first GitHub repository is to be private.
+Development remains local pre-alpha. The source repository is private; do
+not make it public or install it on a brewing controller without approval.
 
 Do not inherit an unrelated checkout's commit identity. Before the first commit,
 verify the intended personal author and committer settings. Before any public
