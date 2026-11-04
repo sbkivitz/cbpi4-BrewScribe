@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import logging
+import json
 import sqlite3
 import threading
 from dataclasses import asdict
@@ -13,11 +14,12 @@ from typing import Union
 from .clocks import validate_clock_context
 from .assets import Asset, read_asset
 from .host import vessel_list
-from .recipes import recipe_state
-from .store import BrewDayStore, ConflictError, Entry, NotFoundError
+from .recipes import recipe_definition, recipe_state
+from .store import BrewDayStore, ConflictError, Entry, NotFoundError, _identifier, _same_json
 from .summary import Download, SummaryError, SummaryManager
 
 logger = logging.getLogger(__name__)
+_RECIPE_NOT_SUPPLIED = object()
 
 
 class APIError(ValueError):
@@ -54,6 +56,50 @@ def _finite(value, label):
     return number
 
 
+def _normalized_recipe(value):
+    """Validate an API snapshot by rebuilding it through the host normalizer."""
+    _object(value, {"name", "steps", "reference_values", "reference_input"}, {"name", "steps"})
+    if not isinstance(value["name"], str) or len(value["name"]) > 256:
+        raise ValueError("The recipe name is invalid")
+    if not isinstance(value["steps"], list) or len(value["steps"]) > 1000:
+        raise ValueError("The recipe must contain at most 1000 steps")
+
+    def check_json(item, depth=0):
+        if depth > 32:
+            raise ValueError("The recipe snapshot is nested too deeply")
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    raise ValueError("Recipe object keys must be strings")
+                check_json(child, depth + 1)
+        elif isinstance(item, list):
+            for child in item:
+                check_json(child, depth + 1)
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            _finite(item, "Recipe number")
+        elif item is not None and not isinstance(item, (str, bool)):
+            raise ValueError("The recipe snapshot must contain only JSON values")
+
+    check_json(value)
+    encoded = json.dumps(value, sort_keys=True, allow_nan=False)
+    if len(encoded.encode("utf-8")) > 1024 * 1024:
+        raise ValueError("The recipe snapshot must not exceed 1 MiB")
+    for step in value["steps"]:
+        _object(step, {"id", "name", "type", "status", "props"}, {"id", "name", "type", "status", "props"})
+    basic = {"name": value["name"]}
+    if "reference_input" in value:
+        supplied = value["reference_input"]
+        if not isinstance(supplied, dict):
+            raise ValueError("Recipe reference input must be an object")
+        basic["brewing_reference"] = (
+            supplied["brewing_reference"] if set(supplied) == {"brewing_reference"} else supplied
+        )
+    normalized = recipe_state({"basic": basic, "steps": value["steps"]})
+    if not _same_json(normalized, value):
+        raise ValueError("Send the normalized recipe snapshot returned by the recipe API")
+    return normalized
+
+
 def validate_manual_entry(value: dict) -> Entry:
     _object(
         value,
@@ -66,7 +112,7 @@ def validate_manual_entry(value: dict) -> Entry:
     if kind == "volume":
         _object(
             data,
-            {"vessel", "vessel_id", "recipe_prompt_id", "measurement_stage", "value", "unit", "temperature", "temperature_unit", "basis"},
+            {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "unit", "temperature", "temperature_unit", "basis"},
             {"vessel", "value", "unit"},
         )
         _text(data["vessel"], "Vessel")
@@ -81,7 +127,7 @@ def validate_manual_entry(value: dict) -> Entry:
         _object(
             data,
             {
-                "vessel", "vessel_id", "recipe_prompt_id", "measurement_stage", "instrument", "value", "scale", "temperature",
+                "vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "instrument", "value", "scale", "temperature",
                 "temperature_unit", "calibration_temperature", "wort_correction_factor",
                 "temperature_compensation", "atc_range_confirmed",
             },
@@ -118,17 +164,17 @@ def validate_manual_entry(value: dict) -> Entry:
             if instrument != "refractometer" or not isinstance(data["atc_range_confirmed"], bool):
                 raise ValueError("ATC range confirmation must be true or false for a refractometer")
     elif kind == "ph":
-        _object(data, {"vessel", "vessel_id", "recipe_prompt_id", "measurement_stage", "value", "temperature", "temperature_unit"}, {"vessel", "value"})
+        _object(data, {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "temperature", "temperature_unit"}, {"vessel", "value"})
         _text(data["vessel"], "Vessel")
         if not 0 <= _finite(data["value"], "pH") <= 14:
             raise ValueError("pH must be between 0 and 14")
         _temperature(data)
     elif kind == "note":
-        _object(data, {"text", "recipe_prompt_id", "measurement_stage"}, {"text"})
+        _object(data, {"text", "recipe_prompt_id", "recipe_link_id", "measurement_stage"}, {"text"})
         _text(data["text"], "Note", 4000)
     elif kind == "addition":
         _object(data, {
-            "vessel", "vessel_id", "recipe_prompt_id", "measurement_stage", "name", "amount", "unit",
+            "vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "name", "amount", "unit",
             "addition_type", "alpha_acid_percent", "quantity_input",
         }, {"vessel", "name", "amount", "unit"})
         for field in ("vessel", "name", "unit"):
@@ -152,6 +198,8 @@ def validate_manual_entry(value: dict) -> Entry:
         _text(data["vessel_id"], "Vessel ID")
     if "recipe_prompt_id" in data:
         _text(data["recipe_prompt_id"], "Recipe checkpoint ID")
+    if "recipe_link_id" in data:
+        _identifier(_text(data["recipe_link_id"], "Recipe link ID"))
     if "measurement_stage" in data:
         if data["measurement_stage"] not in (
             "strike_water", "mash", "mash_start", "mash_end", "first_runnings", "last_runnings",
@@ -206,9 +254,44 @@ class BrewDayService:
         self.recipe_error = None
         return {"recipe": snapshot, "recording_day_id": day_id}
 
-    def handle(self, method: str, target: str, body=None) -> tuple[int, Union[dict, Download, Asset]]:
+    def recipe_link_retry(self, day_id, body):
+        """Check intent before the bridge needs to read any host-owned objects."""
+        _object(body, {"entry_id", "recipe"}, {"entry_id", "recipe"})
+        entry_id = _identifier(_text(body["entry_id"], "Recipe link entry ID"))
+        recipe = None if body["recipe"] is None else _normalized_recipe(body["recipe"])
+        result = self.store.recipe_link_retry(day_id, entry_id, recipe)
+        return None if result is None else {
+            "day": asdict(result["day"]), "recipe_link": result["recipe_link"],
+        }
+
+    def _confirm_recipe_link(self, day_id, body, raw_recipe):
+        with self._recipe_lock:
+            previous = self.recipe_link_retry(day_id, body)
+            if previous is not None:
+                return previous
+            actual = None
+            if body["recipe"] is not None:
+                if raw_recipe is _RECIPE_NOT_SUPPLIED and self.recipe is None:
+                    raise APIError(503, "CraftBeerPi recipe is unavailable; retry confirmation when connected.")
+                try:
+                    actual = _normalized_recipe(recipe_state(
+                        self.recipe() if raw_recipe is _RECIPE_NOT_SUPPLIED else raw_recipe
+                    ))
+                except (OSError, ValueError, TypeError) as error:
+                    raise APIError(503, "Could not read the current CraftBeerPi recipe; no recipe link was saved.") from error
+                if not actual["name"].strip() and not actual["steps"]:
+                    raise APIError(409, "CraftBeerPi has no current recipe to confirm.")
+                if not _same_json(recipe_definition(actual), recipe_definition(body["recipe"])):
+                    raise APIError(409, "The CraftBeerPi recipe changed; review its current recipe before confirming.")
+            result = self.store.confirm_recipe_link(day_id, body["entry_id"], actual)
+            return {"day": asdict(result["day"]), "recipe_link": result["recipe_link"]}
+
+    def handle(
+        self, method: str, target: str, body=None, *,
+        recipe_snapshot=_RECIPE_NOT_SUPPLIED,
+    ) -> tuple[int, Union[dict, Download, Asset]]:
         try:
-            return self._dispatch(method, target, body)
+            return self._dispatch(method, target, body, recipe_snapshot)
         except APIError:
             raise
         except ConflictError as error:
@@ -223,7 +306,7 @@ class BrewDayService:
         except (ValueError, TypeError) as error:
             raise APIError(400, str(error)) from error
 
-    def _dispatch(self, method: str, target: str, body) -> tuple[int, Union[dict, Download, Asset]]:
+    def _dispatch(self, method: str, target: str, body, recipe_snapshot) -> tuple[int, Union[dict, Download, Asset]]:
         url = urlsplit(target)
         if method == "GET":
             asset = read_asset(url.path)
@@ -293,8 +376,13 @@ class BrewDayService:
                 "last_sequence": snapshot["last_sequence"],
                 "clock_revision": snapshot["clock_revision"],
                 "recipe_prompts": snapshot["recipe_prompts"],
+                "recipe_link": snapshot["recipe_link"],
             }
         action = parts[3]
+        if action == "recipe-link":
+            if method != "POST":
+                raise APIError(405, "Method not allowed")
+            return 200, self._confirm_recipe_link(day_id, body, recipe_snapshot)
         if action == "prompts":
             if method == "GET":
                 return 200, {"prompts": self.store.recipe_prompts(day_id)}

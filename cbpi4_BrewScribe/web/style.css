@@ -40,6 +40,8 @@ p { margin: .75rem 0; }
 .finished-day > p:first-child { font-weight: 600; }
 #log-history > label { margin-top: 1rem; }
 #log-history > button { margin-top: .75rem; }
+.recipe-link-panel { margin: 1rem 0; padding: 1rem 0; border-block: 1px solid var(--line); }
+#start-recipe-panel { margin-top: .75rem; }
 .water-additions { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .ingredient-presets { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
 .ingredient-presets button { flex: 1 1 7rem; }

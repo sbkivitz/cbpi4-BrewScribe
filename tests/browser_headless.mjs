@@ -3,9 +3,9 @@ import {join, isAbsolute} from "node:path";
 import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual} from "node:util";
 
-const args = process.argv.slice(2), reportOnly = args[0] === "--report", kettleOnly = args[0] === "--kettle-defaults";
-const [fixture, portFile, output] = reportOnly || kettleOnly ? args.slice(1) : args;
-if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
+const args = process.argv.slice(2), reportOnly = args[0] === "--report", kettleOnly = args[0] === "--kettle-defaults", recipeOnly = args[0] === "--recipe-follow";
+const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly ? args.slice(1) : args;
+if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults|--recipe-follow] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
 const origin = reportOnly ? null : new URL(fixture).origin;
 if (!reportOnly && !["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("Use a private localhost fixture.");
 if (reportOnly && (!isAbsolute(fixture) || /<script\b/i.test(await readFile(fixture, "utf8")))) throw new Error("Offline report must be an absolute script-free local file.");
@@ -107,6 +107,105 @@ try {
     }
     check(!requests.some(url => /^https?:/.test(url)), "Offline report accessed the network");
     console.log(JSON.stringify({offlineReport: {passed: true, ...report, layouts}}));
+  } else if (recipeOnly) {
+    await call("Page.navigate", {url: origin + "/"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Recipe app did not load");
+    let matrix;
+    for (const name of ["initial-and-progress", "manual-and-change", "prepare-offline"]) {
+      matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/recipe.js");return suite.runRecipeCase(${JSON.stringify(name)});})()`);
+      await shot(`recipe-${name}`);
+    }
+    await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('document.getElementById("start-form").requestSubmit();true');
+    await waitFor(`(await ${stateExpression}).commands.some(c=>c.kind==="recipe-link") && document.getElementById("vessel").value==="recipe-hlt"`,
+      "Offline Start did not atomically queue its confirmation");
+    const pendingStart = await evaluate(stateExpression);
+    const pendingLink = pendingStart.recipeLinks[pendingStart.selected];
+    check(pendingStart.commands.map(c => c.kind).join() === "start,recipe-link" && pendingLink.pending,
+      "Offline recipe confirmation was not queued immediately after Start");
+    const native = [];
+    await evaluate(`(()=>{window.brewscribeNativeEvents=[];for(const type of ["pointerdown","pointerup","pointercancel","click","touchstart","touchend","submit"])document.addEventListener(type,e=>window.brewscribeNativeEvents.push({type,target:e.target.id,tag:e.target.tagName,x:e.clientX,y:e.clientY,volume:document.getElementById("volume").value}),{capture:true,passive:true});return true;})()`);
+    for (const [width, method] of [[1280, "mouse"], [390, "touch"], [320, "keyboard"]]) {
+      await viewport(width, 700);
+      await evaluate('document.getElementById("clear-readings").click();document.getElementById("volume-range").scrollIntoView({block:"center"});true');
+      const before = await evaluate(stateExpression);
+      const point = await evaluate('(()=>{const b=document.getElementById("volume-range").getBoundingClientRect();return {x:b.x+b.width*.7,y:b.y+b.height/2};})()');
+      if (method === "keyboard") {
+        await evaluate('document.getElementById("volume-range").focus();true');
+        await call("Input.dispatchKeyEvent", {type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39});
+        await call("Input.dispatchKeyEvent", {type: "keyUp", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39});
+      } else {
+        if (method === "touch") {
+          await evaluate(`(()=>{window.brewscribeNativeTouch=[];for(const type of ["pointerdown","pointerup","pointercancel","input","touchstart","touchmove","touchend"])document.getElementById("volume-range").addEventListener(type,e=>window.brewscribeNativeTouch.push({type,x:e.clientX,y:e.clientY,value:e.target.value,reading:document.getElementById("volume").value}),{passive:true});return true;})()`);
+          await call("Emulation.setTouchEmulationEnabled", {enabled: true});
+          await call("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x: point.x, y: point.y}]});
+          await call("Input.dispatchTouchEvent", {type: "touchMove", touchPoints: [{x: point.x, y: point.y - 100}]});
+          await call("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+          await sleep(100);
+          check(await evaluate('document.getElementById("volume").value===""'), "Vertical scrolling entered a reading");
+          await evaluate('(async()=>{let previous=scrollY,stable=0;for(let i=0;i<100&&stable<6;i++){await new Promise(r=>setTimeout(r,50));stable=scrollY===previous?stable+1:0;previous=scrollY;}if(stable<6)throw new Error("Private touch scroll did not settle");return true;})()');
+          await evaluate('document.getElementById("volume-range").scrollIntoView({block:"center"});true');
+          await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+          const touch = await evaluate('(()=>{const r=document.getElementById("volume-range"),b=r.getBoundingClientRect(),fraction=(Number(r.value)-Number(r.min))/(Number(r.max)-Number(r.min));return {x:b.x+8+(b.width-16)*fraction,y:b.y+b.height/2,end:b.right-12};})()');
+          await call("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x: touch.x, y: touch.y}]});
+          await call("Input.dispatchTouchEvent", {type: "touchMove", touchPoints: [{x: touch.x + 20, y: touch.y}]});
+          await call("Input.dispatchTouchEvent", {type: "touchMove", touchPoints: [{x: Math.min(touch.x + 70, touch.end), y: touch.y}]});
+          await call("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+        } else await click(point);
+      }
+      const value = await evaluate('document.getElementById("volume").value');
+      check(value !== "" && Number.isFinite(Number(value)), `Direct ${method} adjustment needed typed input`);
+      check((await evaluate(stateExpression)).commands.length === before.commands.length, "A slider interaction autosaved");
+      await evaluate('document.getElementById("save").scrollIntoView({block:"center"});true');
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      await shot(`recipe-before-save-${method}-${width}`);
+      const save = await evaluate('(()=>{const b=document.getElementById("save").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
+      check(await evaluate(`document.elementFromPoint(${save.x},${save.y})?.closest("button")===document.getElementById("save")`), "Native Save hit target is obscured");
+      if (method === "touch") {
+        await evaluate('document.getElementById("volume-range").focus();true');
+        await call("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r"});
+        await call("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+      } else await click(save);
+      await waitFor(`document.getElementById("volume").value==="" && (await ${stateExpression}).entries.some(e=>e.kind==="volume"&&e.pending&&e.data.value===${Number(value)})`,
+        "Direct adjustment could not be saved offline");
+      const after = await evaluate(stateExpression);
+      if (method === "touch") await call("Emulation.setTouchEmulationEnabled", {enabled: false});
+      const fresh = after.entries.filter(e => e.kind === "volume" && !before.entries.some(old => old.entry_id === e.entry_id));
+      check(fresh.length === 1 && fresh[0].data.recipe_link_id === pendingLink.entry_id &&
+        fresh[0].data.vessel_id === "recipe-hlt" && fresh[0].data.measurement_stage === "strike_water",
+        "Offline reading lost its pending confirmed recipe, stage or vessel");
+      native.push({width, method, saveMethod: method === "touch" ? "keyboard Enter after native touch drag" : "native mouse", entry: fresh[0]});
+      await shot(`recipe-direct-${method}-${width}`);
+    }
+    const beforeReload = await evaluate("performance.timeOrigin");
+    await call("Page.reload");
+    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("vessel")?.value==="recipe-hlt" && !document.getElementById("recording-fields").disabled`,
+      "Offline reload lost the confirmed recipe worksheet");
+    const retained = await evaluate(stateExpression);
+    check(retained.recipeLinks[retained.selected].entry_id === pendingLink.entry_id &&
+      retained.commands.map(command => command.kind).join() === "start,recipe-link,entries,entries,entries",
+      "Offline reload changed stable IDs or confirmation-before-readings ordering");
+    await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("online"));true');
+    await waitFor(`!(await ${stateExpression}).commands.length && document.getElementById("status").textContent.startsWith("Connected.")`,
+      "Offline recipe confirmation and readings did not reconnect exactly");
+    const acknowledged = await evaluate(stateExpression);
+    check(!acknowledged.recipeLinks[acknowledged.selected].pending, "Recipe link never received a durable server acknowledgement");
+    for (const item of native) {
+      const actual = acknowledged.entries.filter(e => e.entry_id === item.entry.entry_id);
+      check(actual.length === 1 && !actual[0].pending && isDeepStrictEqual(actual[0].data, item.entry.data),
+        "Recipe reconnect changed or duplicated an actual reading");
+    }
+    const layouts = [];
+    for (const width of [1280, 768, 390, 320]) {
+      await viewport(width, 900);
+      const layout = await evaluate('({width:innerWidth,content:document.documentElement.scrollWidth})');
+      check(layout.content <= width + 1, `Recipe controls overflow at ${width}`);
+      layouts.push(layout); await shot(`recipe-final-${width}`);
+    }
+    const evidence = {...matrix, passed: true, native, layouts, offlineReload: true, exactReconnect: true};
+    if (output) await writeFile(join(output, "recipe-evidence.json"), JSON.stringify(evidence, null, 2));
+    console.log(JSON.stringify({recipeFollowing: {passed: true, checks: matrix.checks, native: native.map(item => item.method), offlineReload: true, exactReconnect: true, layouts}}));
   } else if (kettleOnly) {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Kettle app did not load");
@@ -277,17 +376,17 @@ try {
     check(await evaluate(`(()=>{const $=id=>document.getElementById(id),b=$("ph-error").getBoundingClientRect();return document.activeElement===$("ph")&&b.top>=0&&b.bottom<=innerHeight&&$("ph-error").getAttribute("role")==="alert"&&$("error").hidden;})()`), "pH error is offscreen or top-only");
     await shot("invalid-ph-local-390x480");
     await evaluate(`document.getElementById("clear-readings").click();true`);
-    // Fine adjustment cannot invent an empty reading; it edits an actual typed value.
-    check(await evaluate(`document.getElementById("volume-range").disabled && document.getElementById("volume").value===""`),
-      "Empty reading permits slider adjustment");
-    await evaluate(`const n=document.getElementById("volume");n.value="20.125";n.dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("volume-range").focus();true`);
+    // A real keyboard interaction can enter a blank reading without typing first.
+    check(await evaluate(`!document.getElementById("volume-range").disabled && document.getElementById("volume").value===""`),
+      "Empty reading prevents direct slider adjustment");
+    await evaluate(`document.getElementById("volume-range").focus();true`);
     await call("Input.dispatchKeyEvent", {type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39});
     await call("Input.dispatchKeyEvent", {type: "keyUp", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39});
-    check(await evaluate(`Number(document.getElementById("volume").value)>20.125`), "Keyboard slider did not adjust a typed reading");
+    check(await evaluate(`document.getElementById("volume").value!=="" && Number.isFinite(Number(document.getElementById("volume").value))`), "Keyboard slider did not enter a blank reading");
     await call("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r"});
     await call("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
-    await waitFor('document.getElementById("volume").value==="" && document.activeElement===document.getElementById("volume")',
-      "Enter from a disabled-after-save slider lost keyboard focus");
+    await waitFor('document.getElementById("volume").value==="" && document.activeElement===document.getElementById("volume-range")',
+      "Enter from the direct slider lost keyboard focus");
     await evaluate(`document.getElementById("clear-readings").click();true`);
     await call("Input.dispatchKeyEvent", {type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
     await call("Input.dispatchKeyEvent", {type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
@@ -417,7 +516,7 @@ try {
   }
 } catch (error) {
   await shot("failure").catch(() => {});
-  const diagnostic = await evaluate(`({phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState})`).catch(() => null);
+  const diagnostic = await evaluate(`({phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents})`).catch(() => null);
   if (output && diagnostic) await writeFile(join(output, "failure.json"), JSON.stringify(diagnostic, null, 2));
   if (diagnostic) console.error(JSON.stringify(diagnostic));
   console.error(error.stack || error.message);
@@ -431,5 +530,6 @@ try {
       await writeFile(join(output, "browser-processes-error.txt"), error.message);
     }
   }
+  await call("Browser.close", {}, null);
   socket.close();
 }

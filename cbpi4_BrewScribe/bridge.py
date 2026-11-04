@@ -111,6 +111,23 @@ class CraftBeerPiBridge:
                     for selected in self.service.summaries.temperatures.sensors
                 ]
             parts = path.strip("/").split("/")
+            if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "days"] and parts[-1] == "recipe-link":
+                try:
+                    previous = await asyncio.to_thread(self.service.recipe_link_retry, parts[2], body)
+                except (ValueError, LookupError):
+                    # Preserve the service's normal validation/status mapping.
+                    return await asyncio.to_thread(self.service.handle, method, target, body, recipe_snapshot=None)
+                if previous is not None:
+                    return 200, previous
+                snapshot = None
+                if body["recipe"] is not None:
+                    try:
+                        snapshot = self._recipe()
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        logger.exception("Could not copy CraftBeerPi's current recipe for confirmation")
+                return await asyncio.to_thread(
+                    self.service.handle, method, target, body, recipe_snapshot=snapshot,
+                )
             if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "days"] and parts[-1] == "finish":
                 boundaries = self.service.store.temperature_boundaries(parts[2])
                 if boundaries is not None and boundaries["end"] is None:

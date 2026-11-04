@@ -62,6 +62,23 @@ def _check_json_keys(value):
             _check_json_keys(child)
 
 
+def _same_json(left, right):
+    """Browser JSON round trips merge integral floats with integers, not booleans."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left == right
+    if isinstance(left, dict):
+        return (
+            isinstance(right, dict) and left.keys() == right.keys()
+            and all(_same_json(value, right[key]) for key, value in left.items())
+        )
+    if isinstance(left, list):
+        return (
+            isinstance(right, list) and len(left) == len(right)
+            and all(_same_json(first, second) for first, second in zip(left, right))
+        )
+    return left == right
+
+
 @dataclass(frozen=True)
 class Entry:
     entry_id: str
@@ -548,6 +565,7 @@ class BrewDayStore:
                 "day": day, "entries": entries, "last_sequence": last_sequence,
                 "clock_revision": self._clock_revision(db),
                 "recipe_prompts": self._recipe_prompts(db, day_id),
+                "recipe_link": self._latest_recipe_link(db, day_id),
             }
             if include_clock_observations:
                 clock_ids = {
@@ -579,8 +597,97 @@ class BrewDayStore:
             for entry in entries:
                 if entry.kind == "lifecycle":
                     raise ValueError("Lifecycle entries are owned by the server")
+                if isinstance(entry.data, dict) and "recipe_link_id" in entry.data:
+                    link_id = _identifier(_text(entry.data["recipe_link_id"], "Recipe link ID"))
+                    linked = db.execute("SELECT * FROM entries WHERE entry_id=?", (link_id,)).fetchone()
+                    if (
+                        linked is None or linked["day_id"] != day_id
+                        or not self._is_recipe_link(db, linked)
+                        or json.loads(linked["data"])["event"] != "recipe_link_confirmed"
+                    ):
+                        raise ValueError("The recipe link must be a confirmed recipe in this brew log")
                 result.append(self._insert_entry(db, day_id, entry, reading))
             return result
+
+    @staticmethod
+    def _is_recipe_link(db, row):
+        if row["kind"] != "step" or row["source_id"] != "server":
+            return False
+        timing = db.execute(
+            "SELECT source_clock_trusted FROM entry_timing WHERE entry_id=?", (row["entry_id"],)
+        ).fetchone()
+        return (
+            timing is not None and bool(timing["source_clock_trusted"])
+            and json.loads(row["data"]).get("event") in {"recipe_link_confirmed", "recipe_link_removed"}
+        )
+
+    @staticmethod
+    def _recipe_link_receipt(row):
+        return {
+            "entry_id": row["entry_id"], "recipe": json.loads(row["data"])["recipe"],
+            "confirmed_at": row["occurred_at"], "sequence": row["sequence"],
+        }
+
+    def _latest_recipe_link(self, db, day_id):
+        for row in db.execute(
+            "SELECT * FROM entries WHERE day_id=? AND kind='step' AND source_id='server' ORDER BY sequence DESC",
+            (day_id,),
+        ):
+            if self._is_recipe_link(db, row):
+                return self._recipe_link_receipt(row)
+        return None
+
+    def _recipe_link_retry(self, db, day_id, entry_id, recipe):
+        previous = db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
+        if previous is not None:
+            if previous["day_id"] != day_id or not self._is_recipe_link(db, previous):
+                raise ConflictError("A recipe link entry ID was reused for another day or entry kind")
+            saved = json.loads(previous["data"])["recipe"]
+            if (saved is None) != (recipe is None) or (
+                saved is not None and not _same_json(recipe_definition(saved), recipe_definition(recipe))
+            ):
+                raise ConflictError("A recipe link entry ID was reused with different intent or recipe definition")
+            return {"day": self._day(self._require_day(db, day_id)), "recipe_link": self._recipe_link_receipt(previous)}
+        if self._require_day(db, day_id)["status"] == "finished":
+            raise ConflictError("A finished brew log cannot confirm or remove a new recipe link")
+        return None
+
+    def recipe_link_retry(self, day_id: str, entry_id: str, recipe: Optional[dict]):
+        day_id, entry_id = _identifier(day_id), _identifier(entry_id)
+        with self._connection() as db:
+            db.execute("BEGIN")
+            return self._recipe_link_retry(db, day_id, entry_id, recipe)
+
+    def confirm_recipe_link(self, day_id: str, entry_id: str, recipe: Optional[dict]) -> dict:
+        """Append only association intent, using the caller's stable retry ID."""
+        day_id, entry_id = _identifier(day_id), _identifier(entry_id)
+        if recipe is not None:
+            recipe = json.loads(_json_object(recipe))
+        with self._connection(write=True) as db:
+            previous = self._recipe_link_retry(db, day_id, entry_id, recipe)
+            if previous is not None:
+                return previous
+            data = {
+                "event": "recipe_link_removed" if recipe is None else "recipe_link_confirmed",
+                "recipe": recipe,
+            }
+            if recipe is None:
+                latest = self._latest_recipe_link(db, day_id)
+                if latest is not None and latest["recipe"] is not None:
+                    data["recipe_name"] = latest["recipe"]["name"]
+            reading = self._record_clock(db, self.time_source.capture())
+            entry = self._insert_entry(
+                db, day_id, Entry(
+                    entry_id, "step", reading.wall_time, "server", data, reading.context(),
+                ), reading, source_clock_trusted=True,
+            )
+            return {
+                "day": self._day(self._require_day(db, day_id)),
+                "recipe_link": {
+                    "entry_id": entry.entry_id, "recipe": entry.data["recipe"],
+                    "confirmed_at": entry.occurred_at, "sequence": entry.sequence,
+                },
+            }
 
     def append_server(self, day_id: str, kind: str, data: dict) -> StoredEntry:
         """Stamp activity at capture; temperature history stays in CraftBeerPi."""

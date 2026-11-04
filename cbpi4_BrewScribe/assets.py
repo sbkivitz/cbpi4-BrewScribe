@@ -16,6 +16,7 @@ ASSETS = {
     "/storage.js": ("storage.js", "text/javascript; charset=utf-8"),
     "/math.js": ("math.js", "text/javascript; charset=utf-8"),
     "/vessels.js": ("vessels.js", "text/javascript; charset=utf-8"),
+    "/recipe.js": ("recipe.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/service-worker.js": ("service-worker.js", "text/javascript; charset=utf-8"),
 }

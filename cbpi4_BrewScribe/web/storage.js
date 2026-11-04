@@ -1,5 +1,7 @@
 import {equipmentRoles} from "./vessels.js";
 
+import {availableRecipe, recipeIdentity} from "./recipe.js";
+
 export function uuid() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -71,6 +73,8 @@ export async function localState(db) {
     preferredVolumeUnit: (await requestResult(tx.objectStore("settings").get("preferred-volume-unit")))?.value || "us_gal",
     preferredGravity: (await requestResult(tx.objectStore("settings").get("preferred-gravity")))?.value || {instrument: "refractometer", scale: "brix"},
     selectedContexts: (await requestResult(tx.objectStore("settings").get("selected-contexts")))?.value || {},
+    recipeLinks: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
+      .filter(item => item.id.startsWith("recipe-link:")).map(item => [item.id.slice(12), item.value])),
     prompts: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
       .filter(item => item.id.startsWith("prompts:")).map(item => [item.id.slice(8), item.value])),
   }));
@@ -117,6 +121,9 @@ export async function rememberContext(db, dayId, context) {
     const old = previous[dayId] || {};
     store.put({id: "selected-contexts", value: {...previous, [dayId]: {
       stage_id: context.stage_id, prompt_id: context.prompt_id,
+      recipe_link_id: context.recipe_link_id ?? old.recipe_link_id ?? "",
+      recipe_step_id: context.recipe_step_id ?? "",
+      follow_recipe: context.follow_recipe ?? old.follow_recipe ?? false,
       stage_links: {...old.stage_links, ...(context.stage_id ? {[context.stage_id]: context.prompt_id} : {})},
     }}});
   });
@@ -267,7 +274,30 @@ export async function dismissPrompt(db, dayId, promptId) {
   });
 }
 
-export async function startDay(db, payload) {
+function recipeLinkPayload(payload) {
+  if (!payload || typeof payload.entry_id !== "string" || !payload.entry_id ||
+      payload.entry_id.length > 128 || (payload.recipe !== null && !availableRecipe(payload.recipe))) {
+    throw new Error("Recipe confirmation needs its retry ID and an available brewing recipe.");
+  }
+  return structuredClone({entry_id: payload.entry_id, recipe: payload.recipe});
+}
+
+function queueRecipeLink(tx, dayId, payload) {
+  tx.objectStore("settings").put({id: `recipe-link:${dayId}`, value: {...payload, pending: true}});
+  tx.objectStore("commands").add({kind: "recipe-link", dayId, payload});
+}
+
+export async function confirmRecipeLink(db, dayId, payload) {
+  const captured = recipeLinkPayload(payload);
+  return transact(db, ["days", "commands", "settings"], "readwrite", async tx => {
+    const day = await requestResult(tx.objectStore("days").get(dayId));
+    if (!day || day.status === "finished") throw new Error("Select an open brew day before confirming its recipe.");
+    queueRecipeLink(tx, dayId, captured);
+  });
+}
+
+export async function startDay(db, payload, recipeLink) {
+  const capturedLink = recipeLink === undefined ? undefined : recipeLinkPayload(recipeLink);
   return transact(db, ["days", "commands", "settings"], "readwrite", async tx => {
     const days = tx.objectStore("days");
     const existing = await requestResult(days.getAll());
@@ -277,6 +307,7 @@ export async function startDay(db, payload) {
     days.put({...payload, name: payload.name || "Brew day", status: "active"});
     tx.objectStore("commands").add({kind: "start", dayId: payload.day_id, payload});
     tx.objectStore("settings").put({id: "selected", value: payload.day_id});
+    if (capturedLink) queueRecipeLink(tx, payload.day_id, capturedLink);
   });
 }
 
@@ -310,6 +341,14 @@ export async function changeDay(db, dayId, kind) {
 }
 
 function assertAcknowledgement(command, response) {
+  if (command.kind === "recipe-link" && (
+    response.recipe_link?.entry_id !== command.payload.entry_id ||
+    !Number.isSafeInteger(response.recipe_link.sequence) || response.recipe_link.sequence <= 0 ||
+    (response.recipe_link.recipe === null) !== (command.payload.recipe === null) ||
+    recipeIdentity(response.recipe_link.recipe) !== recipeIdentity(command.payload.recipe)
+  )) {
+    throw new Error("The server did not acknowledge this exact recipe confirmation. The local queue is retained.");
+  }
   if (command.kind === "prompts" && (
     response.prompt?.prompt_id !== command.payload.prompt_id || response.prompt?.status !== "dismissed"
   )) {
@@ -334,9 +373,20 @@ async function putRemoteDay(tx, remote) {
 
 export async function acknowledge(db, command, response) {
   assertAcknowledgement(command, response);
-  return transact(db, ["commands", "days", "entries"], "readwrite", async tx => {
+  return transact(db, ["commands", "days", "entries", "settings"], "readwrite", async tx => {
     tx.objectStore("commands").delete(command.seq);
     if (response.day) await putRemoteDay(tx, response.day);
+    if (command.kind === "recipe-link") {
+      const later = (await requestResult(tx.objectStore("commands").getAll()))
+        .some(item => item.dayId === command.dayId && item.kind === "recipe-link" && item.seq > command.seq);
+      if (!later) {
+        const id = `recipe-link:${command.dayId}`;
+        const previous = (await requestResult(tx.objectStore("settings").get(id)))?.value;
+        if (!previous?.sequence || response.recipe_link.sequence >= previous.sequence) {
+          tx.objectStore("settings").put({id, value: {...response.recipe_link, pending: false}});
+        }
+      }
+    }
     for (const entry of response.entries || []) {
       tx.objectStore("entries").put({...entry, day_id: command.dayId, pending: false});
     }
@@ -347,6 +397,19 @@ export async function mergeSnapshot(db, snapshot) {
   return transact(db, ["days", "entries", "commands", "settings"], "readwrite", async tx => {
     await putRemoteDay(tx, snapshot.day);
     if (snapshot.recipe_prompts !== undefined) await putPrompts(tx, snapshot.day.day_id, snapshot.recipe_prompts);
+    if (snapshot.recipe_link !== undefined) {
+      const pending = (await requestResult(tx.objectStore("commands").getAll()))
+        .some(command => command.dayId === snapshot.day.day_id && command.kind === "recipe-link");
+      if (!pending) {
+        const id = `recipe-link:${snapshot.day.day_id}`;
+        const previous = (await requestResult(tx.objectStore("settings").get(id)))?.value;
+        if (!previous?.sequence || (snapshot.recipe_link?.sequence || 0) >= previous.sequence) {
+          tx.objectStore("settings").put({
+            id, value: snapshot.recipe_link ? {...snapshot.recipe_link, pending: false} : null,
+          });
+        }
+      }
+    }
     for (const entry of snapshot.entries || []) {
       const existing = await requestResult(tx.objectStore("entries").get(entry.entry_id));
       if (!existing?.pending) {

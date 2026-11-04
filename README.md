@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev24`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev25`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the dev24 source, tests, and design
+This private repository contains the dev25 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -24,6 +24,44 @@ The design rationale and verified graduate/professional references are in
 keeps Volume, Gravity, and pH visible together, with independent additions
 and notes. The sections below describe the current behavior, limitations,
 local development server, and verification commands.
+
+### Direct readings and confirm-once recipe following (dev25)
+
+Use the slider or −/+ from an empty Volume, Gravity, pH or sample-temperature
+field; typing a value first is not required. The initial slider position is
+only an adjustment starting point, not a reading. Merely opening a worksheet,
+polling, or scrolling vertically records nothing. Choose **Save readings**
+to save the values you intentionally entered. Precise typing and unit/scale
+confirmation remain available.
+
+When CraftBeerPi has a recipe open, Start displays its name and a checked
+**Use the open CraftBeerPi recipe** choice. Starting with that choice confirms
+the recipe once for this brew day; uncheck it to brew manually. An already
+open day offers the same one-time confirmation. After confirmation,
+BrewScribe follows the observed current step, selects the applicable worksheet
+and vessel, and associates subsequent readings, additions and notes with that
+confirmed recipe. Actual matching reminders are associated automatically:
+there is no requirement to link each reminder again. This never starts,
+advances or finishes CraftBeerPi, measures a value, or operates equipment.
+
+Unfinished fields stay with their original worksheet and vessel when the
+recipe moves on. An explicitly chosen manual worksheet stays selected until
+**Follow current recipe step** is chosen. A changed recipe definition needs
+a new confirmation; multiple active steps are explained rather than guessed.
+Actual MashInStep and unfamiliar step names remain visible without inventing
+a completed measurement stage. Stopping following is shared with other
+clients, and never rewrites older entries or their recipe associations.
+
+Confirmation is an immutable server receipt shared across clients, not just
+a browser preference. Offline Start, confirmation, and dependent readings
+are queued in that order, retain their retry IDs through reload, and require
+exact acknowledgements. A new confirmation is checked against the actual host
+recipe on reconnect. A stale-profile conflict is explicit and retains the
+unsent original records for local backup; it does not silently reassign them.
+Unsubmitted field drafts remain tab-local and are lost on reload.
+
+Earlier study notes below describe their historical changes. The previous
+typing-first and per-reminder-only policies are superseded by this behavior.
 
 ### User-directed kettle defaults (dev23; separate requirement gate, not another study cycle)
 
@@ -378,8 +416,9 @@ is linked. Step states incorporate the recorded transitions, including in
 historical logs; this page refreshes at sync, normally every 15 seconds.
 Heat completion does not create another Strike water reminder when the
 active reminder already exists. The Recipe finished notice is not counted
-as a missing measurement. Selecting a stage never silently links a waiting
-reminder: use **Link this reminder** deliberately.
+as a missing measurement. With a confirmed recipe, an applicable real reminder
+is associated automatically. Without that confirmation, **Link this reminder**
+still offers an explicit individual association.
 
 The vessel selector uses an explicit choice, then the applicable recipe,
 browser equipment role, or unique conventional configured-name match. It remains directly editable; there
@@ -388,7 +427,9 @@ that log/stage (with earlier log/context choices retained). Ambiguous or removed
 Runnings use a known receiving boil kettle, never the mash step's kettle.
 
 Numeric reading controls pair sliders with exact entry and fine adjustment.
-They do not invent initial readings or silently clamp precise typed values.
+Sliders and −/+ can enter an empty field directly. Their initial positions
+are not readings until intentionally adjusted; they never save automatically
+or silently clamp precise typed values.
 The normal volume slider spans 0-20 US gallons (or 0-80 liters), with
 0.01-gallon fine adjustments; exact typed volumes beyond that range remain supported.
 Changing a scale/unit keeps the typed number and explicitly asks you to
@@ -921,6 +962,18 @@ Save interactions at desktop, tablet and phone-sized viewports:
 node .\tests\browser_headless.mjs --kettle-defaults <private-fixture-url> <private-profile-DevToolsActivePort> <owned-artifact-directory>
 ```
 
+The confirm-once workflow has its own fresh-origin suite:
+
+```powershell
+node .\tests\browser_headless.mjs --recipe-follow <private-fixture-url> <private-profile-DevToolsActivePort> <owned-artifact-directory>
+```
+
+It checks Start/existing-day confirmation, real step progression, manual
+overrides and unfinished samples, profile changes, unfamiliar/multiple active
+steps, stopping following, all manual entry kinds, and ordered offline
+confirmation/readings through reload and exact reconnect. Native blank-slider
+mouse, touch-drag, keyboard and vertical-scroll cancellation are included.
+
 Use the existing headless runner with a newly launched private browser's
 loopback debugging port and a dedicated profile. Its evidence includes the
 role matrix, screenshots, exact offline receipts and downloaded synthetic ZIP.
@@ -977,6 +1030,11 @@ The API currently supports:
 - `POST /api/days` with a UUID `day_id` and time-zone-qualified `started_at`;
   optional `name`, `recipe`, `targets`, and `equipment`
 - `GET /api/days/{day_id}?after_sequence=0`
+- `POST /api/days/{day_id}/recipe-link` with stable UUID `entry_id` and the
+  normalized `GET /api/recipe` snapshot in `recipe`, or `null` to stop following.
+  Returns the exact immutable `recipe_link` receipt; day snapshots include
+  the latest receipt even with incremental cursors. New confirmations check
+  the host definition; exact accepted retries do not need a live profile.
 - `POST /api/days/{day_id}/entries` with an `entries` array, up to 200 at once
 - `POST /api/days/{day_id}/finish` with an optional confirmed finish `reason`
 - `POST /api/days/{day_id}/resume` with an empty object
@@ -986,6 +1044,9 @@ The API currently supports:
 - `GET /api/days/{day_id}/summary/download` after close, returning the ZIP attachment
 
 Each entry carries `entry_id`, `kind`, `occurred_at`, `source_id`, and `data`.
+Manual `data.recipe_link_id` optionally references an accepted same-day
+confirmation, including a historical confirmation retained after unlink.
+It never reassigns older entries; queued confirmation must upload first.
 An HTTP acknowledgement means the whole batch was committed. Clients must
 retain their queue until acknowledgement and reuse the original IDs on retry.
 Conflicts return HTTP 409; clients must preserve the conflicting local entries

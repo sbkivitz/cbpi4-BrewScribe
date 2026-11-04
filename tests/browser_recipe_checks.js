@@ -1,0 +1,146 @@
+// Only browser_runner.py's private origin: no controller or user records.
+import * as storage from "/storage.js";
+const $ = id => document.getElementById(id);
+let db, checks = 0, dayId, confirmedId;
+const protectedEntries = [];
+const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
+const state = () => storage.localState(db);
+const manual = async () => (await state()).entries.filter(entry => ["volume", "gravity", "ph", "addition", "note"].includes(entry.kind));
+const wait = async (condition, message) => {
+  window.brewscribeTestPhase = message;
+  const until = performance.now() + 20000;
+  while (performance.now() < until) {
+    if (await condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  throw new Error(`${message}; ${$("error").textContent}; ${$("recipe-link-status").textContent}`);
+};
+const input = (id, value) => {
+  $(id).value = value;
+  $(id).dispatchEvent(new Event("input", {bubbles: true}));
+  $(id).dispatchEvent(new Event("change", {bubbles: true}));
+};
+const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("Connected.") &&
+  $("status").getAttribute("aria-busy") === "false";
+const recipe = {basic: {name: "Once-confirmed recipe"}, steps: [
+  {id: "dough", name: "Dough in", type: "MashInStep", status: "I", props: {Kettle: "recipe-mash"}},
+  {id: "rest", name: "Mash rest", type: "MashStep", status: "I", props: {Kettle: "recipe-mash"}},
+  {id: "boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "recipe-bk"}},
+  {id: "whirlpool", name: "Whirlpool", type: "WaitStep", status: "I", props: {Kettle: "recipe-bk"}},
+]};
+async function host(value) {
+  const response = await fetch("/__tests__/host", {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify({recipe: value, vessels: [
+      {id: "recipe-hlt", name: "HLT"}, {id: "recipe-mash", name: "Mash Tun"}, {id: "recipe-bk", name: "Boil Kettle"},
+    ]})});
+  check(response.ok, "Private recipe fixture update failed");
+  window.dispatchEvent(new Event("online"));
+  await wait(async () => {
+    const saved = await state();
+    return saved.recipe?.name === value.basic.name &&
+      saved.recipe.steps.every((step, index) => step.status === value.steps[index].status) &&
+      $("start-recipe-label").textContent.includes(value.basic.name) && await synced();
+  }, "Current recipe did not refresh");
+}
+async function save(form = "entry-form") {
+  const before = new Set((await manual()).map(entry => entry.entry_id));
+  $(form).requestSubmit();
+  await wait(async () => (await manual()).some(entry => !before.has(entry.entry_id)) && await synced(), "Confirmed reading was not saved");
+  const fresh = (await manual()).filter(entry => !before.has(entry.entry_id));
+  check(fresh.every(entry => entry.data.recipe_link_id === confirmedId), "A prospective entry lost its once-confirmed recipe");
+  protectedEntries.push(...fresh.map(entry => ({entry_id: entry.entry_id, data: entry.data})));
+  return fresh;
+}
+export async function runRecipeCase(name) {
+  db ||= await storage.openDatabase("brewscribe:/");
+  if (name === "initial-and-progress") {
+    await host(recipe);
+    check(!$("start-recipe-panel").hidden && $("start-use-recipe").checked &&
+      $("start-recipe-label").textContent.includes(recipe.basic.name), "Start does not display its one-time recipe confirmation");
+    $("start-form").requestSubmit();
+    await wait(async () => $("context").value === "manual:strike_water" && await synced(), "Confirmed idle recipe did not start at strike water");
+    let saved = await state();
+    dayId = saved.selected; confirmedId = saved.recipeLinks[dayId]?.entry_id;
+    check(!!confirmedId && !saved.recipeLinks[dayId].pending && saved.days[0].name === recipe.basic.name &&
+      $("vessel").value === "recipe-hlt" && !(await manual()).length, "Recipe confirmation/default name/vessel was missing or invented a measurement");
+    $("volume-range").closest(".reading-adjustment").querySelectorAll("button")[1].click();
+    const volume = Number($("volume").value);
+    check(volume > 0 && !(await manual()).length, "Direct nudge needed typing or autosaved");
+    const first = (await save())[0];
+    check(first.data.measurement_stage === "strike_water" && first.data.value === volume &&
+      !first.data.recipe_prompt_id, "Planned strike invented a reminder or lost its actual value");
+    recipe.steps[0].status = "A"; await host(recipe);
+    await wait(() => $("stage-title").textContent === "Dough in", "Actual MashInStep was not followed by name");
+    check($("vessel").value === "recipe-mash" && $("recipe-link-status").textContent.includes("automatically"),
+      "Dough-in did not follow its actual recipe vessel without another confirmation");
+    $("ph-range").closest(".reading-adjustment").querySelectorAll("button")[1].click();
+    const dough = (await save())[0];
+    check(!dough.data.measurement_stage && !Object.hasOwn(dough.data, "temperature"),
+      "Generic dough-in invented a manual stage or sample temperature");
+    recipe.steps[0].status = "D"; recipe.steps[1].status = "A"; await host(recipe);
+    await wait(() => $("context").value === "manual:mash_start", "Recipe progression needed another manual reminder link");
+    $("gravity-range").closest(".reading-adjustment").querySelectorAll("button")[1].click();
+    await save();
+    input("addition-name", "Water"); input("amount", "1 L"); await save("addition-form");
+    input("ph", "5.32");
+    recipe.steps[1].status = "D"; recipe.steps[2].status = "A"; await host(recipe);
+    check($("context").value === "manual:mash_start" && $("ph").value === "5.32" &&
+      $("vessel").value === "recipe-mash" && $("recipe-link-status").textContent.includes("unfinished"),
+      "A recipe poll moved the brewer's unfinished mash sample");
+    const mash = (await save())[0];
+    check(mash.data.measurement_stage === "mash_start" && !!mash.data.recipe_prompt_id,
+      "The old unfinished sample lost its actual reminder/stage");
+    await wait(() => $("context").value === "manual:boil" && $("vessel").value === "recipe-bk",
+      "Following did not resume after the unfinished sample was saved");
+    const remote = await (await fetch(`/api/days/${dayId}?after_sequence=999999`)).json();
+    check(remote.recipe_link.entry_id === confirmedId && !remote.entries.length,
+      "Another client cannot recover the confirmation from an incremental snapshot");
+  } else if (name === "manual-and-change") {
+    input("context", "manual:first_runnings");
+    await wait(async () => (await state()).selectedContexts[dayId]?.follow_recipe === false, "Manual worksheet override was not remembered");
+    recipe.steps[2].status = "D"; recipe.steps[3].status = "A"; await host(recipe);
+    check($("context").value === "manual:first_runnings" && !$("follow-current-step").hidden,
+      "Recipe polling overrode an explicit worksheet choice");
+    $("follow-current-step").click();
+    await wait(() => $("context").value === "manual:post_boil", "Return to current step did not resume recipe following");
+    input("note", "Actual whirlpool observation");
+    await save("note-form");
+    const changed = {basic: {name: "Replacement recipe"}, steps: [
+      {id: "unfamiliar", name: "Named unfamiliar step", type: "CustomStep", status: "A", props: {Kettle: "recipe-mash"}},
+    ]};
+    await host(changed);
+    check(!$("confirm-recipe").hidden && $("recipe-link-status").textContent.includes("different recipe") &&
+      (await state()).recipeLinks[dayId].entry_id === confirmedId, "A different profile was silently adopted");
+    $("confirm-recipe").click();
+    await wait(async () => (await state()).recipeLinks[dayId]?.entry_id !== confirmedId && await synced(),
+      "Existing log could not confirm the replacement recipe once");
+    confirmedId = (await state()).recipeLinks[dayId].entry_id;
+    await wait(() => $("stage-title").textContent === "Named unfamiliar step" && $("vessel").value === "recipe-mash",
+      "An unfamiliar current step was disguised as a guessed manual stage");
+    input("note", "Actual custom-step observation"); await save("note-form");
+    for (const original of protectedEntries) check(JSON.stringify((await manual()).find(entry =>
+      entry.entry_id === original.entry_id)?.data) === JSON.stringify(original.data), "Reconfirmation rewrote an existing entry");
+    changed.steps.push({...changed.steps[0], id: "second", name: "Other active step"});
+    await host(changed);
+    $("confirm-recipe").click();
+    await wait(async () => $("recipe-link-status").textContent.includes("More than one") && await synced(), "Multiple active steps were guessed instead of explained");
+    check($("follow-current-step").disabled, "Ambiguous following is actionable as an arbitrary step");
+    $("stop-following").click();
+    await wait(async () => (await state()).recipeLinks[dayId]?.recipe === null && await synced(), "Stop following was not a durable shared receipt");
+    input("note", "Manual after stop"); const before = new Set((await manual()).map(entry => entry.entry_id));
+    $("note-form").requestSubmit();
+    await wait(async () => (await manual()).length === before.size + 1 && await synced(), "Manual note after stopping was not saved");
+    check(!(await manual()).find(entry => !before.has(entry.entry_id)).data.recipe_link_id, "Stopping following silently tagged new manual entries with an old recipe");
+  } else if (name === "prepare-offline") {
+    $("close").click();
+    await wait(async () => !$("start-panel").hidden && await synced(), "Recipe log did not finish normally");
+    const offline = {basic: {name: "Offline confirmed recipe"}, steps: [
+      {id: "heat", name: "Heat strike", type: "HeatStep", status: "I", props: {Kettle: "recipe-hlt"}},
+      {id: "mash", name: "Mash rest", type: "MashStep", status: "I", props: {Kettle: "recipe-mash"}},
+    ]};
+    await host(offline);
+    $("start-use-recipe").checked = true;
+    await navigator.serviceWorker.ready;
+  } else throw new Error(`Unknown private recipe case: ${name}`);
+  return {passed: true, checks, dayId, confirmedId, protectedEntries};
+}

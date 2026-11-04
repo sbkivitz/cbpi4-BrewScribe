@@ -26,7 +26,8 @@ const input = (id, value) => {
   $(id).dispatchEvent(new Event("input", {bubbles: true}));
   $(id).dispatchEvent(new Event("change", {bubbles: true}));
 };
-const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("Connected.");
+const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("Connected.") &&
+  $("status").getAttribute("aria-busy") === "false";
 const signature = recipe => JSON.stringify([recipe?.name || recipe?.basic?.name || "",
   recipe?.steps?.map(step => [step.id, step.status, step.props?.Kettle]) || []]);
 async function host(body, pollOnly = false) {
@@ -66,6 +67,7 @@ async function newLog(name) {
       (await state()).selected === "" && await synced(), "Private log did not return to the new-day start state");
   }
   input("brew-name", name);
+  $("start-use-recipe").checked = false;
   $("start-form").requestSubmit();
   await wait(async () => $("log-title").textContent === name && !$("recording-fields").disabled && await synced(), "Private log did not start");
   dayId = (await state()).selected;

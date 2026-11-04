@@ -1,5 +1,23 @@
 # Human-centered design references and BrewScribe decisions
 
+## Direct adjustment and confirm-once recipe following (2026-11-03)
+
+The brewer rejected typing as a prerequisite for sliders and repeatedly
+linking reminders after choosing a recipe. Reread NN/g's user control,
+recognition rather than recall and efficiency heuristics, plus W3C WAI's
+Slider Pattern, before changing these interactions. Direct mouse, keyboard,
+touch-drag and fine adjustment now work from empty fields; an untouched
+position is not a recorded reading. Vertical touch scrolling remains a scroll,
+and Save remains an explicit action.
+
+The loaded recipe's name and once-per-day confirmation are visible at Start
+and on existing open days. Following steps after that confirmation is the
+normal workflow, not an unsafe exception requiring repeated reminder links.
+Manual worksheet choices, unfinished samples and explicit vessel choices
+remain under the brewer's control. Recipe changes require another confirmation;
+multiple active steps are not guessed. Private real-Edge regression checks
+exercise these behaviors; they are not physical-phone or human usability studies.
+
 ## Finish-to-start follow-up (2026-11-03)
 
 The brewer found Start below the previous log title confusing after Finish.

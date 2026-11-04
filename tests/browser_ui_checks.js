@@ -77,6 +77,7 @@ try {
   refresh();
   await wait(async () => $("vessel").options.length === 4 && $("recipe-status").textContent.includes("Private recipe") && await synced(), "Vessels and recipe did not finish refreshing");
   input("brew-name", "Private round two");
+  $("start-use-recipe").checked = false;
   $("start-form").requestSubmit();
   await wait(async () => !$("close").disabled && await synced(), "Start failed");
   const dayId = (await state()).selected;
@@ -86,10 +87,12 @@ try {
     "An active brew day still competes with a new-day form or looks like history");
   for (const id of ["volume", "gravity", "ph", "gravity-temperature", "ph-temperature", "alpha-acid"]) {
     const range = $(`${id}-range`), controls = range.closest(".reading-adjustment").querySelectorAll("button,input");
-    check([...controls].every(n => n.disabled), `${id} adjustment can invent an empty reading`);
+    check([...controls].every(n => !n.disabled) && $(id).value === "", `${id} cannot be adjusted directly from blank`);
     controls[0].click(); controls[2].click();
+    check($(id).value !== "" && Number.isFinite(Number($(id).value)), `${id} direct fine adjustment needs typed input`);
     range.dispatchEvent(new Event("input", {bubbles: true}));
-    check($(id).value === "", `${id} synthetic adjustment bypass filled an empty measurement`);
+    check($(id).value === range.value && !(await manual()).length, `${id} adjustment did not enter the value or autosaved it`);
+    input(id, "");
   }
   input("gravity", "1.052");
   check(!$("gravity-confirm-sample").hidden && $("gravity-adjustment-help").textContent.includes("Specific Gravity"),

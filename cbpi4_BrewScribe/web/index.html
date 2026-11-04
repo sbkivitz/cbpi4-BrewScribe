@@ -24,6 +24,10 @@
 
   <section id="start-panel" class="card" aria-labelledby="start-heading">
     <h2 id="start-heading">Start a new brew day</h2>
+    <div id="start-recipe-panel" hidden>
+      <label class="checkbox-label" for="start-use-recipe"><input id="start-use-recipe" type="checkbox" checked><span id="start-recipe-label"></span></label>
+      <p id="start-recipe-help" class="muted">Starting confirms this recipe once. BrewScribe follows its steps; it never operates your equipment.</p>
+    </div>
     <form id="start-form">
       <label id="new-log-name" for="brew-name">Brew name
         <input id="brew-name" maxlength="256" placeholder="Brew day" autocomplete="off">
@@ -52,6 +56,15 @@
       <span id="log-badge" class="badge">Not started</span>
     </div>
     <p id="day-state" class="muted">Start a log to keep measurements, additions, and notes together. No recipe or targets required.</p>
+    <section id="recipe-link-panel" class="recipe-link-panel" aria-label="Recipe for this brew day" hidden>
+      <p id="recipe-link-status" role="status"></p>
+      <div class="actions">
+        <button id="confirm-recipe" type="button" hidden>Use the open CraftBeerPi recipe</button>
+        <button id="follow-current-step" class="secondary" type="button" hidden>Follow current recipe step</button>
+        <button id="stop-following" class="quiet" type="button" hidden>Stop following recipe</button>
+      </div>
+      <p class="muted">Confirm once for this brew day. New entries keep their recipe association. You can choose a different worksheet; unfinished fields and saved records are never moved.</p>
+    </section>
     <div class="actions">
       <button id="close" class="secondary caution" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
       <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
@@ -136,7 +149,7 @@
               <label id="confirm-mash-target-label" class="checkbox-label" hidden><input id="confirm-mash-target" type="checkbox"><span id="confirm-mash-target-text">I have checked the actual target vessel for this addition.</span></label>
             </div>
           <form id="entry-form" novalidate aria-label="Volume, gravity and pH readings">
-            <p class="muted">Enter any readings you took. Save one or several together; blank readings are not recorded.</p>
+            <p class="muted">Type a reading, use its slider, or adjust with −/+. Save one or several together; nothing is recorded until you choose Save.</p>
             <div id="reading-actions" class="save-row" role="group" aria-label="Reading actions">
               <button id="save" type="submit" disabled aria-describedby="reading-destination">Save readings</button>
               <button id="clear-readings" type="button" class="quiet" aria-label="Clear unsaved readings">Clear</button>

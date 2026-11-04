@@ -8,6 +8,7 @@ import math
 import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from uuid import UUID
 
 from .temperature_graphs import GRAPH_STYLES
 from .recipe_reference import _VOLUMES, _MASSES, _number as _reference_number
@@ -151,7 +152,7 @@ def _prompt_name(prompt):
     return "Recipe checkpoint name unavailable"
 
 
-def _context(entry, prompts):
+def _context(entry, prompts, recipe_links=None):
     data = entry["data"]
     parts = []
     if data.get("measurement_stage"):
@@ -161,6 +162,15 @@ def _context(entry, prompts):
         parts.append(_prompt_name(prompt))
         if prompt and prompt.get("recipe_name"):
             parts.append(f"Recipe: {prompt['recipe_name']}")
+    if data.get("recipe_link_id"):
+        try:
+            link_id = str(UUID(data["recipe_link_id"]))
+        except (ValueError, TypeError, AttributeError):
+            link_id = None
+        recipe = (recipe_links or {}).get(link_id)
+        label = f"Recipe: {recipe.get('name') or 'Unnamed recipe'}" if recipe else "Recipe link name unavailable"
+        if label not in parts:
+            parts.append(label)
     return " · ".join(parts) or "General entry"
 
 
@@ -214,6 +224,15 @@ def _event_content(entry, prompts):
         return title, reason or "Log status recorded.", []
     elif kind == "step":
         event = data.get("event")
+        if event == "recipe_link_confirmed":
+            return "Recipe link confirmed", (data.get("recipe") or {}).get("name") or "Unnamed recipe", [
+                "The brewer confirmed following this CraftBeerPi recipe for new entries in this brew log.",
+                "This does not confirm earlier stages, readings, or additions.",
+            ]
+        if event == "recipe_link_removed":
+            return "Stopped following recipe", data.get("recipe_name") or "Recipe association removed", [
+                "The brewer stopped following the recipe for new entries. Earlier entries and links are unchanged.",
+            ]
         if event == "recipe_observed":
             recipe = data.get("recipe") or {}
             names = [
@@ -249,14 +268,24 @@ def _event_content(entry, prompts):
     return title, f"{vessel} · {reading}", extra
 
 
+def _recipe_links(summary):
+    return {
+        entry["entry_id"]: entry["data"]["recipe"]
+        for entry in summary["entries"]
+        if entry["kind"] == "step" and entry["data"].get("event") == "recipe_link_confirmed"
+        and isinstance(entry["data"].get("recipe"), dict)
+    }
+
+
 def _timeline(summary, zone):
     prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
+    recipe_links = _recipe_links(summary)
     cards = []
     for entry in summary["entries"]:
         title, reading, extra = _event_content(entry, prompts)
         cards.append(
             f'<li class="entry"><p class="eyebrow">Receipt #{_escape(entry["sequence"])} · '
-            f'{_escape(_context(entry, prompts))}</p>'
+            f'{_escape(_context(entry, prompts, recipe_links))}</p>'
             f'<h3>{_escape(title)}</h3><p class="reading">{_escape(reading)}</p>'
             + "".join(f"<p>{_escape(line)}</p>" for line in extra)
             + f'<p class="event-time">{_escape(_time(entry, zone))}</p></li>'
@@ -267,6 +296,7 @@ def _timeline(summary, zone):
 def _calculations(summary):
     entries = {entry["entry_id"]: entry for entry in summary["entries"]}
     prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
+    recipe_links = _recipe_links(summary)
     items = []
     for calculation in summary["calculations"]:
         sources = [entries[item] for item in calculation.get("entry_ids", []) if item in entries]
@@ -310,7 +340,7 @@ def _calculations(summary):
             )
         else:
             title, value, description = "Calculation", "See original data", "No human-readable display is available for this calculation."
-        contexts = list(dict.fromkeys(_context(entry, prompts) for entry in sources))
+        contexts = list(dict.fromkeys(_context(entry, prompts, recipe_links) for entry in sources))
         context = " · ".join(contexts)
         items.append(
             f'<article class="calculation"><h3>{_escape(title)}</h3>'

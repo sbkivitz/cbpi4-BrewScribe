@@ -1,0 +1,615 @@
+"""Durable, prospective recipe intent; no inferred readings or host controls."""
+
+import copy
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from cbpi4_BrewScribe.__main__ import DevelopmentServer
+from cbpi4_BrewScribe.bridge import CraftBeerPiBridge
+from cbpi4_BrewScribe.recipes import recipe_state
+from cbpi4_BrewScribe.report import _context
+from cbpi4_BrewScribe.service import APIError, BrewDayService
+from cbpi4_BrewScribe.store import BrewDayStore, Entry
+
+
+def host_recipe():
+    return {
+        "basic": {"name": "Current recipe", "brewing_reference": {
+            "mash_water": {"value": 20, "unit": "l"}, "grist": {"value": 5, "unit": "kg"},
+        }},
+        "steps": [
+            {"id": "mash", "name": "Mash", "type": "MashStep", "status": "I",
+             "props": {"Kettle": "mash-id", "Temp": 67, "_elapsed": 0}},
+            {"id": "boil", "name": "Boil", "type": "BoilStep", "status": "D", "props": {}},
+        ],
+    }
+
+
+class RecipeLinkTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "brewday.sqlite3"
+        self.store = BrewDayStore(self.path)
+        self.raw = host_recipe()
+        self.host = Mock(side_effect=lambda: copy.deepcopy(self.raw))
+        self.service = BrewDayService(self.store, recipe=self.host)
+        self.day = self.store.start_day(recipe={"name": "Original day snapshot"}, targets={"goal": 1})
+        self.target = f"/api/days/{self.day.day_id}"
+
+    def intent(self, recipe=None):
+        return {"entry_id": str(uuid4()), "recipe": recipe_state(self.raw) if recipe is None else recipe}
+
+    def confirm(self, body=None, service=None):
+        return (service or self.service).handle("POST", self.target + "/recipe-link", body or self.intent())[1]
+
+    def assert_api_error(self, status, body, service=None, target=None):
+        with self.assertRaises(APIError) as caught:
+            (service or self.service).handle("POST", target or self.target + "/recipe-link", body)
+        self.assertEqual(caught.exception.status, status, str(caught.exception))
+
+    def manual(self, kind="note", link_id=None):
+        values = {
+            "note": {"text": "Actual note"},
+            "volume": {"vessel": "BK", "value": 20, "unit": "l"},
+            "gravity": {"vessel": "BK", "instrument": "hydrometer", "value": 1.050, "scale": "sg"},
+            "ph": {"vessel": "Mash", "value": 5.4},
+            "addition": {"vessel": "BK", "name": "Hops", "amount": 20, "unit": "g"},
+        }
+        data = values[kind]
+        if link_id is not None:
+            data["recipe_link_id"] = link_id
+        return {
+            "entry_id": str(uuid4()), "kind": kind, "occurred_at": "1970-01-01T00:00:00Z",
+            "source_id": "offline-browser", "data": data,
+        }
+
+    def test_confirm_is_one_trusted_server_intent_without_completed_steps_or_readings(self):
+        before = self.store.entries(self.day.day_id)
+        body = self.intent()
+        self.raw["steps"][0]["status"] = "A"
+        accepted = self.confirm(body)
+        receipt = accepted["recipe_link"]
+        added = self.store.entries(self.day.day_id)[len(before):]
+        self.assertEqual(len(added), 1)
+        entry = added[0]
+        self.assertEqual((entry.kind, entry.source_id, entry.data["event"]),
+                         ("step", "server", "recipe_link_confirmed"))
+        self.assertEqual(receipt, {
+            "entry_id": body["entry_id"], "recipe": recipe_state(self.raw),
+            "confirmed_at": entry.occurred_at, "sequence": entry.sequence,
+        })
+        self.assertEqual(entry.received_at, entry.occurred_at)
+        self.assertTrue(entry.timing["source_clock_trusted"])
+        self.assertEqual(entry.timing["source_clock"], {
+            key: entry.timing["received_clock"][key] for key in ("clock_id", "monotonic_ms")
+        })
+        self.assertEqual(self.store.recipe_prompts(self.day.day_id), [])
+        self.assertEqual(self.store.get_day(self.day.day_id), self.day)
+        self.assertEqual(self.confirm(body), accepted)
+        self.assertEqual(self.store.entries(self.day.day_id), before + added)
+
+    def test_snapshot_receipt_survives_incremental_cursor_second_client_and_restart(self):
+        self.assertIsNone(self.service.handle("GET", self.target)[1]["recipe_link"])
+        receipt = self.confirm()["recipe_link"]
+        for service in (self.service, BrewDayService(self.store), BrewDayService(BrewDayStore(self.path))):
+            _, snapshot = service.handle("GET", self.target + f"?after_sequence={receipt['sequence']}")
+            self.assertEqual(snapshot["entries"], [])
+            self.assertEqual(snapshot["recipe_link"], receipt)
+            self.assertEqual(snapshot["day"]["recipe"], self.day.recipe)
+        self.assertEqual(self.store.snapshot(self.day.day_id)["recipe_link"], receipt)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+
+    def test_recipe_link_route_rejects_non_post_and_unknown_day(self):
+        with self.assertRaises(APIError) as caught:
+            self.service.handle("GET", self.target + "/recipe-link")
+        self.assertEqual(caught.exception.status, 405)
+        self.assert_api_error(404, self.intent(), target=f"/api/days/{uuid4()}/recipe-link")
+        self.assertEqual(self.host.call_count, 0)
+
+    def test_retry_ignores_runtime_status_and_never_requires_current_host_or_open_log(self):
+        body = self.intent()
+        receipt = self.confirm(body)["recipe_link"]
+        self.raw["steps"][0]["status"] = "A"
+        retry = copy.deepcopy(body)
+        retry["recipe"]["steps"][0]["status"] = "E"
+        self.assertEqual(self.confirm(retry)["recipe_link"], receipt)
+        self.raw["basic"]["name"] = "Different current recipe"
+        self.assertEqual(self.confirm(body)["recipe_link"], receipt)
+        self.host.side_effect = OSError("host disappeared")
+        self.assertEqual(self.confirm(body)["recipe_link"], receipt)
+        self.store.finish_day(self.day.day_id)
+        restarted = BrewDayService(BrewDayStore(self.path))
+        self.assertEqual(self.confirm(body, restarted)["recipe_link"], receipt)
+        self.assertEqual(self.confirm(body, restarted)["day"]["status"], "finished")
+        self.assertEqual(self.host.call_count, 1)
+        self.assert_api_error(409, self.intent(), service=restarted)
+        self.assert_api_error(409, {"entry_id": str(uuid4()), "recipe": None}, service=restarted)
+
+    def test_reused_id_conflicts_for_changed_definition_intent_other_day_and_other_kind(self):
+        body = self.intent()
+        self.confirm(body)
+        self.assert_api_error(409, {**body, "recipe": None})
+        changed = copy.deepcopy(body)
+        changed["recipe"]["steps"][0]["props"]["Temp"] = 68
+        self.assert_api_error(409, changed)
+        manual = self.manual()
+        self.service.handle("POST", self.target + "/entries", {"entries": [manual]})
+        self.assert_api_error(409, {**body, "entry_id": manual["entry_id"]})
+        other = self.store.append_server(self.day.day_id, "equipment", {"event": "unrelated"})
+        self.assert_api_error(409, {**body, "entry_id": other.entry_id})
+        self.store.finish_day(self.day.day_id)
+        second = self.store.start_day()
+        self.assert_api_error(409, body, target=f"/api/days/{second.day_id}/recipe-link")
+        self.assertEqual(self.host.call_count, 1)
+
+    def test_stale_definition_returns_409_without_saving_or_observing_it(self):
+        body = self.intent()
+        before = self.store.snapshot(self.day.day_id)
+        self.raw["steps"][0]["props"]["Temp"] = 68
+        self.assert_api_error(409, body)
+        self.assertEqual(self.store.snapshot(self.day.day_id), before)
+        self.raw = host_recipe()
+        self.raw["steps"][0]["props"]["Temp"] = True
+        expected = copy.deepcopy(body)
+        expected["recipe"]["steps"][0]["props"]["Temp"] = 1
+        self.assert_api_error(409, expected)
+        self.assertEqual(self.store.snapshot(self.day.day_id), before)
+        self.raw = host_recipe()
+        self.raw["basic"]["brewing_reference"]["grist"]["value"] = 6
+        self.assert_api_error(409, body)
+        self.assertEqual(self.store.snapshot(self.day.day_id), before)
+
+    def test_new_confirmation_needs_host_and_rejects_empty_or_malformed_host(self):
+        body = self.intent()
+        self.assert_api_error(503, body, service=BrewDayService(self.store))
+        for raw in (None, {}, {"basic": {"name": 1}, "steps": []},
+                    {"basic": {"name": "x"}, "steps": [{"id": "bad"}]}):
+            with self.subTest(raw=raw):
+                self.host.side_effect = None
+                self.host.return_value = raw
+                self.assert_api_error(503, body)
+        self.host.side_effect = OSError("read-only host unavailable")
+        self.assert_api_error(503, body)
+        self.host.side_effect = None
+        self.host.return_value = {"basic": {}, "steps": []}
+        self.assert_api_error(409, {"entry_id": str(uuid4()), "recipe": {"name": "", "steps": []}})
+        self.assertIsNone(self.store.snapshot(self.day.day_id)["recipe_link"])
+
+    def test_unnamed_recipe_with_valid_steps_can_be_confirmed_and_reported_honestly(self):
+        self.raw["basic"]["name"] = ""
+        accepted = self.confirm()
+        self.assertEqual(accepted["recipe_link"]["recipe"]["name"], "")
+        self.store.finish_day(self.day.day_id)
+        bundle = self.service.summaries.download(self.day.day_id)
+        with zipfile.ZipFile(bundle.path) as archive:
+            self.assertIn("Unnamed recipe", archive.read("summary.html").decode())
+
+    def test_malformed_or_non_normalized_body_is_400_not_silently_trusted(self):
+        body = self.intent()
+        malformed = [None, [], {}, {"entry_id": str(uuid4())}, {**body, "entry_id": "bad"},
+                     {**body, "entry_id": "x" * 129}, {**body, "unknown": 1},
+                     {**body, "recipe": self.raw}, {**body, "recipe": {"name": 0, "steps": []}},
+                     {**body, "recipe": {"name": "x", "steps": {}}},
+                     {**body, "recipe": {"name": "x", "steps": [None]}}]
+        for change in (
+            lambda value: value.update(name="x" * 257),
+            lambda value: value.update(steps=[value["steps"][0]] * 1001),
+            lambda value: value["steps"][0].update(status="bad"),
+            lambda value: value["steps"][0].update(status=[]),
+            lambda value: value["steps"].append(copy.deepcopy(value["steps"][0])),
+            lambda value: value["steps"][0]["props"].update(Temp=float("nan")),
+            lambda value: value["steps"][0]["props"].update(Temp=object()),
+            lambda value: value["steps"][0]["props"].update(_elapsed=1),
+            lambda value: value["reference_values"].update(mash_ph_target=5.4),
+            lambda value: value.update(reference_input=[]),
+            lambda value: value["steps"][0]["props"].update(Description="x" * (1024 * 1024)),
+        ):
+            recipe = copy.deepcopy(body["recipe"])
+            change(recipe)
+            malformed.append({**body, "recipe": recipe})
+        for value in malformed:
+            with self.subTest(value=str(value)[:100]):
+                self.assert_api_error(400, value)
+        self.assertEqual(self.host.call_count, 0)
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 1)
+
+    def test_reference_warnings_from_actual_normalizer_remain_valid_snapshots(self):
+        for reference in ({"grist": {"value": "unknown", "unit": "kg"}}, "invalid metadata"):
+            self.raw["basic"]["brewing_reference"] = reference
+            receipt = self.confirm()["recipe_link"]
+            self.assertEqual(receipt["recipe"], recipe_state(self.raw))
+            self.assertIn("warnings", receipt["recipe"]["reference_values"])
+
+    def test_browser_json_number_round_trip_preserves_definition_and_retry_identity(self):
+        self.raw["steps"][0]["props"]["Temp"] = 67.0
+        self.raw["basic"]["brewing_reference"]["mash_water"]["value"] = 20.0
+        body = self.intent()
+        body = json.loads(json.dumps(body), parse_float=lambda text: (
+            int(float(text)) if float(text).is_integer() else float(text)
+        ))
+        self.assertIsInstance(body["recipe"]["reference_values"]["mash_water"]["value"], int)
+        receipt = self.confirm(body)["recipe_link"]
+        self.assertEqual(receipt["recipe"], recipe_state(self.raw))
+        self.host.side_effect = OSError("host disappeared")
+        self.assertEqual(self.confirm(body)["recipe_link"], receipt)
+
+    def test_null_unlinks_without_host_preserves_history_and_retries_after_close(self):
+        original = self.confirm()["recipe_link"]
+        before = self.store.entries(self.day.day_id)
+        self.service.recipe = None
+        body = {"entry_id": str(uuid4()), "recipe": None}
+        removed = self.confirm(body)["recipe_link"]
+        self.assertIsNone(removed["recipe"])
+        self.assertGreater(removed["sequence"], original["sequence"])
+        self.assertEqual(self.store.entries(self.day.day_id)[:-1], before)
+        self.assertEqual(self.store.entries(self.day.day_id)[-1].data, {
+            "event": "recipe_link_removed", "recipe": None, "recipe_name": "Current recipe",
+        })
+        self.assertEqual(self.service.handle("GET", self.target)[1]["recipe_link"], removed)
+        self.store.finish_day(self.day.day_id)
+        self.assertEqual(self.confirm(body)["recipe_link"], removed)
+        self.assert_api_error(409, {**body, "recipe": recipe_state(self.raw)})
+
+    def test_multiple_services_concurrently_retry_one_id_without_duplicate_intent(self):
+        body = self.intent()
+
+        def confirm(_):
+            return self.confirm(body, BrewDayService(BrewDayStore(self.path), recipe=lambda: copy.deepcopy(self.raw)))
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            receipts = list(executor.map(confirm, range(4)))
+        self.assertTrue(all(result == receipts[0] for result in receipts))
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 2)
+
+    def test_transaction_failure_rolls_back_intent_timing_and_clock_together(self):
+        body = self.intent()
+        before = self.store.snapshot(self.day.day_id)
+        clocks = self.store.clock_observations()
+        insert = self.store._insert_entry
+
+        def fail_after_insert(*args, **kwargs):
+            insert(*args, **kwargs)
+            raise sqlite3.OperationalError("simulated write failure")
+
+        with patch.object(self.store, "_insert_entry", side_effect=fail_after_insert):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.confirm(body)
+        self.assertEqual(self.store.snapshot(self.day.day_id), before)
+        self.assertEqual(self.store.clock_observations(), clocks)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM entry_timing").fetchone()[0], 1)
+        receipt = self.confirm(body)["recipe_link"]
+        self.assertEqual(receipt["entry_id"], body["entry_id"])
+        self.assertEqual(receipt["sequence"], before["last_sequence"] + 1)
+
+    def test_all_manual_kinds_accept_explicit_link_without_prompt_and_retry_offline(self):
+        body = self.intent()
+        receipt = self.confirm(body)["recipe_link"]
+        entries = [self.manual(kind, receipt["entry_id"]) for kind in ("volume", "gravity", "ph", "addition", "note")]
+        before = self.store.entries(self.day.day_id)
+        self.store.finish_day(self.day.day_id)
+        old_archive = self.service.summaries.download(self.day.day_id)
+        old_bytes = old_archive.path.read_bytes()
+        offline = BrewDayService(BrewDayStore(self.path))
+        self.assertEqual(self.confirm(body, offline)["recipe_link"], receipt)
+        _, accepted = offline.handle("POST", self.target + "/entries", {"entries": entries})
+        _, retry = offline.handle("POST", self.target + "/entries", {"entries": entries})
+        self.assertEqual(accepted, retry)
+        self.assertEqual([entry["data"] for entry in accepted["entries"]], [entry["data"] for entry in entries])
+        self.assertTrue(all("recipe_prompt_id" not in entry["data"] for entry in accepted["entries"]))
+        self.assertEqual(self.store.entries(self.day.day_id)[:len(before)], before)
+        self.assertNotEqual(self.service.summaries.download(self.day.day_id).path, old_archive.path)
+        self.assertEqual(old_archive.path.read_bytes(), old_bytes)
+
+    def test_old_draft_link_is_still_valid_after_reconfirmation_and_unlink(self):
+        original = self.confirm()["recipe_link"]
+        self.raw["basic"]["name"] = "Second recipe"
+        newer = self.confirm()["recipe_link"]
+        self.confirm({"entry_id": str(uuid4()), "recipe": None})
+        entries = [self.manual(link_id=link["entry_id"]) for link in (original, newer)]
+        _, response = self.service.handle("POST", self.target + "/entries", {"entries": entries})
+        self.assertEqual([entry["data"]["recipe_link_id"] for entry in response["entries"]],
+                         [original["entry_id"], newer["entry_id"]])
+        self.assertIsNone(self.store.snapshot(self.day.day_id)["recipe_link"]["recipe"])
+
+    def test_manual_link_references_validate_day_kind_event_uuid_and_atomic_batch(self):
+        receipt = self.confirm()["recipe_link"]
+        removal = self.confirm({"entry_id": str(uuid4()), "recipe": None})["recipe_link"]
+        note = self.store.append(self.day.day_id, [Entry(
+            str(uuid4()), "note", "2026-10-25T00:00:00Z", "test", {"text": "unrelated"},
+        )])[0]
+        spoof = self.store.append(self.day.day_id, [Entry(
+            str(uuid4()), "step", "2026-10-25T00:00:00Z", "server",
+            {"event": "recipe_link_confirmed", "recipe": receipt["recipe"]},
+        )])[0]
+        equipment = self.store.append_server(self.day.day_id, "equipment", {
+            "event": "recipe_link_confirmed", "recipe": receipt["recipe"],
+        })
+        unrelated = self.store.append_server(self.day.day_id, "step", {"event": "recipe_observed"})
+        for invalid in (str(uuid4()), "bad", "x" * 129, [], {}, True, "",
+                        removal["entry_id"], note.entry_id, spoof.entry_id, equipment.entry_id, unrelated.entry_id):
+            with self.subTest(invalid=invalid):
+                entry = self.manual()
+                entry["data"]["recipe_link_id"] = invalid
+                before = self.store.entries(self.day.day_id)
+                self.assert_api_error(400, {"entries": [self.manual(), entry]}, target=self.target + "/entries")
+                self.assertEqual(self.store.entries(self.day.day_id), before)
+        entry = self.manual()
+        entry["data"]["recipe_link_id"] = None
+        self.assert_api_error(400, {"entries": [entry]}, target=self.target + "/entries")
+        self.store.finish_day(self.day.day_id)
+        second = self.store.start_day()
+        self.assert_api_error(400, {"entries": [self.manual(link_id=receipt["entry_id"])]},
+                              target=f"/api/days/{second.day_id}/entries")
+
+    def test_report_resolves_no_prompt_links_names_intent_clock_and_original_id(self):
+        original = self.confirm()["recipe_link"]
+        raw_id = original["entry_id"].upper()
+        entry = self.manual(link_id=raw_id)
+        self.service.handle("POST", self.target + "/entries", {"entries": [entry]})
+        self.raw["basic"]["name"] = "Second <recipe>"
+        self.confirm()
+        self.confirm({"entry_id": str(uuid4()), "recipe": None})
+        self.store.finish_day(self.day.day_id)
+        download = self.service.summaries.download(self.day.day_id)
+        with zipfile.ZipFile(download.path) as bundle:
+            summary = json.loads(bundle.read("summary.json"))
+            page = bundle.read("summary.html").decode()
+        saved = next(value for value in summary["entries"] if value["entry_id"] == entry["entry_id"])
+        self.assertEqual(saved["data"]["recipe_link_id"], raw_id)
+        self.assertEqual(_context(saved, {}, {original["entry_id"]: original["recipe"]}), "Recipe: Current recipe")
+        for text in ("Recipe link confirmed", "Stopped following recipe", "Recipe: Current recipe",
+                     "Second &lt;recipe&gt;", "clock unverified", "Earlier entries and links are unchanged.",
+                     "Recipe reference values", "4 L/kg"):
+            self.assertIn(text, page)
+        self.assertEqual(self.service.summaries.download(self.day.day_id).path, download.path)
+
+    def test_confirmation_does_not_relabel_existing_manual_entries_or_archive_cutoffs(self):
+        manual = self.manual()
+        self.service.handle("POST", self.target + "/entries", {"entries": [manual]})
+        before = self.store.entries(self.day.day_id)
+        self.confirm()
+        self.assertEqual(self.store.entries(self.day.day_id)[:len(before)], before)
+        self.assertNotIn("recipe_link_id", self.store.entries(self.day.day_id)[-2].data)
+        self.assertIsNone(self.store.temperature_boundaries(self.day.day_id))
+
+    def test_read_only_recipe_callback_works_through_development_http(self):
+        server = DevelopmentServer(0, self.store, recipe=lambda: copy.deepcopy(self.raw))
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            request = urllib.request.Request(
+                origin + self.target + "/recipe-link",
+                data=json.dumps(self.intent()).encode(),
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=5) as response:
+                receipt = json.load(response)["recipe_link"]
+            with urllib.request.urlopen(origin + self.target + f"?after_sequence={receipt['sequence']}", timeout=5) as response:
+                self.assertEqual(json.load(response)["recipe_link"], receipt)
+        finally:
+            server.shutdown()
+            thread.join(timeout=10)
+            server.server_close()
+            self.assertFalse(thread.is_alive())
+
+
+class RecipeLinkBridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.raw = host_recipe()
+        self.host_threads = []
+        loop_thread = threading.get_ident()
+
+        class Props:
+            def to_dict(inner):
+                self.host_threads.append(threading.get_ident())
+                self.assertEqual(threading.get_ident(), loop_thread)
+                return self.raw["steps"][0]["props"]
+
+        self.cbpi = SimpleNamespace(
+            config_folder=SimpleNamespace(configFolderPath=str(root)), config={"TEMP_UNIT": "F"},
+            log=SimpleNamespace(logsFolderPath=str(root), _flush_datalogger=Mock(
+                side_effect=AssertionError("Recipe links must not flush or control hardware"))),
+            step=SimpleNamespace(basic_data=self.raw["basic"], profile=[SimpleNamespace(
+                id="mash", name="Mash", type="MashStep", status=SimpleNamespace(value="I"), props=Props(),
+            )]),
+        )
+        self.bridge = CraftBeerPiBridge(self.cbpi)
+        self.day = self.bridge.service.store.start_day()
+        self.target = f"/api/days/{self.day.day_id}/recipe-link"
+
+    async def test_copy_runs_on_host_event_loop_then_detached_snapshot_enters_worker(self):
+        body = {"entry_id": str(uuid4()), "recipe": recipe_state(self.bridge._recipe())}
+        self.host_threads.clear()
+        handle = self.bridge.service.handle
+        observed = []
+        loop_thread = threading.get_ident()
+
+        def process(method, target, request, **kwargs):
+            observed.append(threading.get_ident())
+            self.assertNotEqual(threading.get_ident(), loop_thread)
+            self.raw["steps"][0]["props"]["Temp"] = 99
+            return handle(method, target, request, **kwargs)
+
+        with patch.object(self.bridge.service, "handle", side_effect=process):
+            status, accepted = await self.bridge.handle("POST", self.target, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(accepted["recipe_link"]["recipe"]["steps"][0]["props"]["Temp"], 67)
+        self.assertEqual(self.host_threads, [loop_thread])
+        self.assertEqual(len(observed), 1)
+        self.cbpi.log._flush_datalogger.assert_not_called()
+
+    async def test_retry_and_unlink_do_not_read_missing_host_including_after_close(self):
+        body = {"entry_id": str(uuid4()), "recipe": recipe_state(self.bridge._recipe())}
+        _, accepted = await self.bridge.handle("POST", self.target, body)
+        del self.cbpi.step
+        with patch.object(self.bridge, "_recipe", side_effect=AssertionError("Host must not be read")):
+            self.assertEqual(await self.bridge.handle("POST", self.target, body), (200, accepted))
+            removed_body = {"entry_id": str(uuid4()), "recipe": None}
+            _, removed = await self.bridge.handle("POST", self.target, removed_body)
+            self.bridge.service.store.finish_day(self.day.day_id)
+            _, replay = await self.bridge.handle("POST", self.target, body)
+            self.assertEqual(replay["recipe_link"], accepted["recipe_link"])
+            _, replay = await self.bridge.handle("POST", self.target, removed_body)
+            self.assertEqual(replay["recipe_link"], removed["recipe_link"])
+        self.cbpi.log._flush_datalogger.assert_not_called()
+
+    async def test_unavailable_or_malformed_host_and_bad_intent_keep_explicit_status(self):
+        body = {"entry_id": str(uuid4()), "recipe": recipe_state(self.bridge._recipe())}
+        del self.cbpi.step
+        with self.assertLogs("cbpi4_BrewScribe.bridge", level="ERROR"):
+            with self.assertRaises(APIError) as caught:
+                await self.bridge.handle("POST", self.target, body)
+        self.assertEqual(caught.exception.status, 503)
+        for invalid, status in (({}, 400), ({**body, "entry_id": "bad"}, 400)):
+            with self.assertRaises(APIError) as caught:
+                await self.bridge.handle("POST", self.target, invalid)
+            self.assertEqual(caught.exception.status, status)
+        self.bridge.service.store.finish_day(self.day.day_id)
+        with self.assertRaises(APIError) as caught:
+            await self.bridge.handle("POST", self.target, body)
+        self.assertEqual(caught.exception.status, 409)
+
+    async def test_link_receipt_is_not_lost_if_another_client_accepted_before_host_copy_failed(self):
+        body = {"entry_id": str(uuid4()), "recipe": recipe_state(self.bridge._recipe())}
+        check = self.bridge.service.recipe_link_retry
+        first_check = True
+
+        def preflight(day_id, request):
+            nonlocal first_check
+            result = check(day_id, request)
+            if first_check:
+                first_check = False
+                BrewDayService(self.bridge.service.store, recipe=lambda: {
+                    "basic": self.raw["basic"], "steps": [self.raw["steps"][0]],
+                }).handle("POST", self.target, request)
+            return result
+
+        with patch.object(self.bridge.service, "recipe_link_retry", side_effect=preflight):
+            with patch.object(self.bridge, "_recipe", side_effect=ValueError("host disappeared")):
+                with self.assertLogs("cbpi4_BrewScribe.bridge", level="ERROR"):
+                    status, response = await self.bridge.handle("POST", self.target, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(response["recipe_link"]["entry_id"], body["entry_id"])
+        self.assertEqual(len(self.bridge.service.store.entries(self.day.day_id)), 2)
+
+
+try:
+    from aiohttp import web, CookieJar
+    from aiohttp.test_utils import TestClient, TestServer
+    from aiohttp_auth import auth
+    from aiohttp_session import session_middleware
+    from aiohttp_session.cookie_storage import EncryptedCookieStorage
+    from cbpi4_BrewScribe.cbpi_extension import BrewScribeExtension
+    HOST_AVAILABLE = True
+except ModuleNotFoundError as error:
+    if error.name not in {"aiohttp", "aiohttp_auth", "aiohttp_session", "cbpi"}:
+        raise
+    HOST_AVAILABLE = False
+
+
+@unittest.skipUnless(HOST_AVAILABLE, "Use the existing CraftBeerPi interpreter for host integration tests")
+class RecipeLinkInstalledHTTPTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        policy = auth.SessionTktAuthentication(os.urandom(32), 60, include_ip=True)
+        app = web.Application(middlewares=[
+            session_middleware(EncryptedCookieStorage(os.urandom(32))), auth.auth_middleware(policy),
+        ])
+
+        async def login(request):
+            await auth.remember(request, "private-test")
+            return web.Response(text="OK")
+
+        app.router.add_post("/login", login)
+
+        def register(instance, url_prefix):
+            subapp = web.Application()
+            for name in dir(instance):
+                method = getattr(instance, name)
+                if callable(method) and getattr(method, "route", False):
+                    subapp.router.add_route(method.method, method.path, method)
+            app.add_subapp(url_prefix, subapp)
+
+        self.cbpi = SimpleNamespace(
+            app=app, config_folder=SimpleNamespace(configFolderPath=str(root)), config={"TEMP_UNIT": "F"},
+            step=SimpleNamespace(basic_data={"name": "Installed host recipe"}, profile=[]),
+            log=SimpleNamespace(logsFolderPath=str(root)), register=register,
+        )
+        self.extension = BrewScribeExtension(self.cbpi)
+        self.client = TestClient(TestServer(app), cookie_jar=CookieJar(unsafe=True))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+        self.day = self.extension.bridge.service.store.start_day()
+        self.target = f"/brewscribe/api/days/{self.day.day_id}"
+        self.body = {"entry_id": str(uuid4()), "recipe": {"name": "Installed host recipe", "steps": []}}
+
+    async def test_auth_origin_and_csp_are_preserved_for_recipe_link_route(self):
+        response = await self.client.post(self.target + "/recipe-link", json=self.body)
+        self.assertEqual(response.status, 403)
+        response = await self.client.post("/login")
+        self.assertEqual(response.status, 200)
+        response = await self.client.post(self.target + "/recipe-link", json=self.body,
+                                          headers={"Origin": "https://unrelated.invalid"})
+        self.assertEqual(response.status, 403)
+        self.assertIsNone(self.extension.bridge.service.store.snapshot(self.day.day_id)["recipe_link"])
+        response = await self.client.post(self.target + "/recipe-link", json=self.body)
+        self.assertEqual(response.status, 200, await response.text())
+        receipt = (await response.json())["recipe_link"]
+        response = await self.client.get(self.target + f"?after_sequence={receipt['sequence']}")
+        self.assertEqual((await response.json())["recipe_link"], receipt)
+        del self.cbpi.step
+        response = await self.client.post(self.target + "/recipe-link", json=self.body)
+        self.assertEqual(response.status, 200)
+        self.assertEqual((await response.json())["recipe_link"], receipt)
+        response = await self.client.get("/brewscribe/")
+        self.assertEqual(response.status, 200)
+        self.assertIn("default-src 'self'", response.headers["Content-Security-Policy"])
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+
+    async def test_installed_manual_entry_can_link_an_idle_profile_without_a_reminder(self):
+        response = await self.client.post("/login")
+        self.assertEqual(response.status, 200)
+        response = await self.client.post(self.target + "/recipe-link", json=self.body)
+        self.assertEqual(response.status, 200)
+        link_id = (await response.json())["recipe_link"]["entry_id"]
+        entry = {
+            "entry_id": str(uuid4()), "kind": "note", "occurred_at": "1970-01-01T00:00:00Z",
+            "source_id": "private-client", "data": {"text": "Actual note", "recipe_link_id": link_id},
+        }
+        response = await self.client.post(self.target + "/entries", json={"entries": [entry]})
+        self.assertEqual(response.status, 200, await response.text())
+        first = await response.json()
+        response = await self.client.post(self.target + "/recipe-link", json={
+            "entry_id": str(uuid4()), "recipe": None,
+        })
+        self.assertEqual(response.status, 200)
+        response = await self.client.post(self.target + "/entries", json={"entries": [entry]})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.json(), first)
+        self.assertEqual(first["entries"][0]["data"], entry["data"])
+        self.assertEqual(self.extension.bridge.service.store.recipe_prompts(self.day.day_id), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

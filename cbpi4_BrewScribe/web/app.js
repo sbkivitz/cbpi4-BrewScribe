@@ -2,7 +2,9 @@ import {
   openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay, initializeBrewDayNavigation,
   acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
   rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, savePreferredTemperatureUnit, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
+  confirmRecipeLink,
 } from "./storage.js";
+import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
 import {flowTrend, dilutionWater, refractometerEstimate, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
 
@@ -27,6 +29,9 @@ let contextChoices = new Map();
 let recipePrompts = [];
 let mashVessel, additionTargetSignature;
 let equipmentSetupDirty = false;
+let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
+let followingRecipe = false, recipeFollowNotice = "";
+const activeReadingPointers = new Set();
 const renderKeys = new Map();
 const readingControls = new Map();
 const saveReceipts = new Map();
@@ -60,7 +65,8 @@ const manualCheckpoints = [
 function contextId() {
   return recordingPrompt
     ? `recipe:${recordingPrompt.prompt_id}:${recordingPrompt.measurement_stage || ""}`
-    : manualStage ? `manual:${manualStage.id}` : "general";
+    : manualStage ? `manual:${manualStage.id}`
+      : followingStep ? `recipe-step:${activeRecipeLink?.entry_id}:${followingStep.id}` : "general";
 }
 function setText(id, content) {
   if ($(id).textContent !== content) $(id).textContent = content;
@@ -85,7 +91,7 @@ function isMash() {
 function contextLabel() {
   const stage = recordingPrompt?.measurement_stage || manualStage?.id;
   return recordingPrompt ? `${recordingPrompt.step_name}${stage && recordingPrompt.step_name !== stageName(stage) ? ` / ${stageName(stage)}` : ""}`
-    : manualStage?.name || "General entry";
+    : manualStage?.name || followingStep?.name || "General entry";
 }
 function draftHasValues(draft) {
   return draftFields.some(id => draft.values[id]?.trim() &&
@@ -105,7 +111,7 @@ function stashDraft(validate = true) {
   const key = vesselChoiceKey(selected, contextId()), previous = drafts.get(key);
   const draft = {
     dayId: selected, label: contextLabel(), promptId: recordingPrompt?.prompt_id,
-    badInput: !!invalid,
+    badInput: !!invalid, recipeLinkId: contextRecipeLinkId,
     values: Object.fromEntries([...draftFields, ...draftPreferences].map(id => [id, $(id).value])),
     atcRange: $("atc-range").checked, setup: JSON.stringify(instrumentSetup),
     waterUnit: waterUnitDefault, quantityGuard, quantityOriginUnit, quantityExplicitUnits: {...quantityExplicitUnits}, presetOnlyName, customUnit: $("custom-unit").checked,
@@ -120,6 +126,9 @@ function stashDraft(validate = true) {
 }
 function restoreDraft() {
   const draft = drafts.get(vesselChoiceKey(selected, contextId()));
+  contextRecipeLinkId = draft && draftHasValues(draft) ? draft.recipeLinkId || ""
+    : activeRecipeLink?.recipe && recipeIdentity(activeRecipeLink.recipe) === recipeIdentity(recipeForFollowing)
+      ? activeRecipeLink.entry_id : "";
   for (const id of draftFields) $(id).value = draft?.values[id] || "";
   if (draft) {
     for (const id of draftPreferences) $(id).value = draft.values[id];
@@ -171,7 +180,7 @@ function updateStageNavigation(entries) {
   const id = recordingPrompt?.measurement_stage || manualStage?.id;
   const index = manualCheckpoints.findIndex(stage => stage.id === id);
   setText("stage-position", index < 0 ? "NO BREW-DAY STAGE SELECTED" : `STAGE ${index + 1} OF ${manualCheckpoints.length}`);
-  setText("stage-title", index < 0 ? (recordingPrompt ? "Recipe checkpoint" : "General entry") : manualCheckpoints[index].name);
+  setText("stage-title", index < 0 ? (recordingPrompt?.step_name || followingStep?.name || "General entry") : manualCheckpoints[index].name);
   $("previous-stage").disabled = !canRecord || index <= 0;
   $("next-stage").disabled = !canRecord || index === manualCheckpoints.length - 1;
   const recorded = entries.filter(entry => id ? entry.data.measurement_stage === id
@@ -203,17 +212,23 @@ function focusComposer() {
   $("composer").scrollIntoView({block: "start"});
   $("composer").focus({preventScroll: true});
 }
-async function chooseContext(prompt, stage, bringIntoView = false) {
+async function chooseContext(prompt, stage, bringIntoView = false, followRecipe = false, associateStage = true) {
   const previous = contextLabel();
   stashDraft();
   const keptDraft = drafts.get(vesselChoiceKey(selected, contextId()));
+  if (associateStage && !prompt && stage && activeRecipeLink?.recipe &&
+      recipeIdentity(activeRecipeLink.recipe) === recipeIdentity(recipeForFollowing)) {
+    prompt = stageRecipePrompt(recipeForFollowing, recipePrompts, stage.id);
+  }
   recordingPrompt = prompt ? {...prompt, ...(stage ? {measurement_stage: stage.id} : {}), dayId: selected} : undefined;
   manualStage = !prompt && stage ? {...stage, dayId: selected} : undefined;
   contextWarning = "";
   const stageId = recordingPrompt?.measurement_stage || manualStage?.id;
   if (stageId) stageContexts.set(vesselChoiceKey(selected, stageId), {promptId: recordingPrompt?.prompt_id});
+  followingStep = undefined;
   const restored = restoreDraft();
-  await rememberContext(db, selected, {stage_id: stageId || "", prompt_id: recordingPrompt?.prompt_id || ""});
+  await rememberContext(db, selected, {stage_id: stageId || "", prompt_id: recordingPrompt?.prompt_id || "",
+    recipe_link_id: activeRecipeLink?.recipe ? activeRecipeLink.entry_id : "", follow_recipe: followRecipe});
   clearAllFormFeedback();
   await render();
   setText("context-status", `${restored ? "Your draft is restored." : ""}${keptDraft && draftHasValues(keptDraft) ? ` Your draft for ${previous} is kept separately.` : ""}`.trim());
@@ -243,6 +258,13 @@ function resolveVessel(state) {
       ? {id, reason: "Your explicit choice, remembered for this log and stage."}
       : {id: "", reason: id ? "Your previously chosen vessel is no longer configured. Choose the actual vessel."
         : "Choose the actual vessel for this checkpoint."};
+  }
+  if (followingStep && !recordingPrompt) {
+    const step = state.recipe?.steps?.find(item => item.id === followingStep.id);
+    const id = step?.props?.Kettle;
+    if (id) return vessels.some(vessel => vessel.id === id)
+      ? {id, source: "recipe", reason: `From the confirmed recipe's current step: ${step.name}.`}
+      : {id: "", reason: "The confirmed recipe step's vessel is no longer configured. Choose the actual vessel."};
   }
   const resolved = defaultVessel({vessels, recipe: state.recipe, stage, prompt: recordingPrompt, roles: state.equipmentRoles});
   if (resolved.source === "recipe" && !recipeRefreshed) resolved.reason += " Last saved recipe; not verified live.";
@@ -556,15 +578,15 @@ function syncReadingControls() {
     control.range.step = String(step);
     control.range.value = valid ? input.value : String(config.anchor);
     control.range.setAttribute("aria-label", `${config.label} quick adjustment`);
-    control.range.disabled = control.minus.disabled = control.plus.disabled = !valid;
-    control.range.setAttribute("aria-valuetext", !entered ? "No reading entered. Type a measured value before adjusting."
+    control.range.disabled = control.minus.disabled = control.plus.disabled = entered && !valid;
+    control.range.setAttribute("aria-valuetext", !entered ? "No reading entered. Use this slider or the fine-adjustment buttons to choose a value."
       : input.validity.badInput ? "Incomplete number. Finish typing or clear the reading."
       : valid ? `${input.value} ${config.label}` : `Typed value ${input.value} is outside the supported range`);
     control.wrapper.classList.toggle("unentered", !entered);
     control.minus.setAttribute("aria-label", `Decrease ${config.label} by ${config.nudge}`);
     control.plus.setAttribute("aria-label", `Increase ${config.label} by ${config.nudge}`);
-    control.help.hidden = !!control.unitChanged && !!$(`${id}-error`) && !$(`${id}-error`).hidden;
-    control.help.textContent = !entered ? "Type a measured value first; then use fine adjustment."
+    control.help.hidden = !entered || (!!control.unitChanged && !!$(`${id}-error`) && !$(`${id}-error`).hidden);
+    control.help.textContent = !entered ? ""
       : input.validity.badInput ? "Finish or clear the number you are typing."
       : !valid ? `Typed value kept. Supported range: ${config.low}${config.high === undefined ? " or higher" : ` to ${config.high}`}.`
       : control.unitChanged ? "Not ready to save: the scale or unit changed. No conversion was made. Confirm the new meaning below, or re-enter the actual number."
@@ -631,14 +653,17 @@ function setupReadingControls() {
     });
     let touchDraft;
     range.addEventListener("pointerdown", event => {
+      if (!range.disabled) activeReadingPointers.add(id);
       if (event.pointerType === "touch" && !range.disabled) {
-        touchDraft = {value: $(id).value, unitChanged: control.unitChanged, sampleConfirmed: control.sampleConfirmed};
+        touchDraft = {value: $(id).value, originUnit: control.originUnit, unitChanged: control.unitChanged, sampleConfirmed: control.sampleConfirmed};
       }
     });
-    range.addEventListener("pointerup", () => { touchDraft = undefined; });
+    range.addEventListener("pointerup", () => { activeReadingPointers.delete(id); touchDraft = undefined; });
     range.addEventListener("pointercancel", () => {
+      activeReadingPointers.delete(id);
       if (!touchDraft) return;
       $(id).value = touchDraft.value;
+      control.originUnit = touchDraft.originUnit;
       control.unitChanged = touchDraft.unitChanged;
       control.sampleConfirmed = touchDraft.sampleConfirmed;
       touchDraft = undefined;
@@ -654,8 +679,8 @@ function setupReadingControls() {
     for (const [button, direction] of [[minus, -1], [plus, 1]]) {
       button.addEventListener("click", () => {
         const config = readingRange(id), raw = $(id).value;
-        if (button.disabled || raw === "" || $(id).validity.badInput) return;
-        const initial = Number(raw);
+        if (button.disabled || $(id).validity.badInput) return;
+        const initial = raw === "" ? Number(range.value) : Number(raw);
         const precision = Math.min(15, Math.max(decimalPlaces(raw), decimalPlaces(config.nudge)));
         $(id).value = String(Number((initial + direction * config.nudge).toFixed(precision)));
         entered();
@@ -905,11 +930,12 @@ function recipeForLog(state, day) {
   const observations = state.entries.filter(entry => entry.day_id === selected &&
     entry.kind === "step").sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
   const observed = observations.filter(entry =>
-    entry.kind === "step" && entry.data.event === "recipe_observed")
+    entry.kind === "step" && entry.data.event === "recipe_observed" &&
+    (!activeRecipeLink?.recipe || recipeIdentity(entry.data.recipe) === recipeIdentity(activeRecipeLink.recipe)))
     .at(-1);
   const recorded = day?.recipe && typeof day.recipe === "object" && !Array.isArray(day.recipe) &&
     Object.keys(day.recipe).length ? day.recipe : undefined;
-  const recipe = observed?.data.recipe || recorded || (day?.status !== "finished" ? state.recipe : undefined);
+  const recipe = observed?.data.recipe || activeRecipeLink?.recipe || recorded || (day?.status !== "finished" ? state.recipe : undefined);
   if (!recipe) return undefined;
   const steps = new Map((Array.isArray(recipe.steps) ? recipe.steps : []).map(step => [step.id, {...step}]));
   for (const entry of observations) {
@@ -921,8 +947,73 @@ function recipeForLog(state, day) {
   return {...recipe, steps: [...steps.values()]};
 }
 
+async function followConfirmedRecipe(state, day) {
+  followingRecipe = false;
+  recipeFollowNotice = "";
+  if (!day || day.status === "finished" || !activeRecipeLink?.recipe) {
+    followingStep = undefined;
+    return;
+  }
+  if (recipeIdentity(activeRecipeLink.recipe) !== recipeIdentity(recipeForFollowing)) {
+    recipeFollowNotice = "CraftBeerPi has a different recipe. Confirm it before following new steps; existing entries stay unchanged.";
+    return;
+  }
+  const saved = state.selectedContexts[selected];
+  if (saved?.recipe_link_id === activeRecipeLink.entry_id && saved.follow_recipe === false) {
+    recipeFollowNotice = "This worksheet was chosen manually. New entries still belong to the confirmed recipe.";
+    return;
+  }
+  followingRecipe = true;
+  const target = currentRecipeContext(recipeForFollowing, state.prompts[selected] || []);
+  if (target.warning) { recipeFollowNotice = target.warning; return; }
+  const stage = recordingPrompt?.measurement_stage || manualStage?.id;
+  const unchanged = stage === target.stage && recordingPrompt?.prompt_id === target.prompt?.prompt_id &&
+    (!!target.stage || !!target.prompt || followingStep?.id === target.step?.id);
+  if ((currentHasDraft() || activeReadingPointers.size) &&
+      (!unchanged || (contextRecipeLinkId && contextRecipeLinkId !== activeRecipeLink.entry_id))) {
+    recipeFollowNotice = "The recipe has moved on. Your unfinished worksheet stays where it was; save it or choose Follow current recipe step.";
+    return;
+  }
+  if (!unchanged) {
+    stashDraft(false);
+    recordingPrompt = target.prompt ? {...target.prompt, ...(target.stage ? {measurement_stage: target.stage} : {}), dayId: selected} : undefined;
+    manualStage = !target.prompt && target.stage ? {...manualCheckpoints.find(item => item.id === target.stage), dayId: selected} : undefined;
+    followingStep = target.planned && target.stage ? undefined : target.step;
+    restoreDraft();
+  }
+  contextWarning = "";
+  contextRecipeLinkId ||= activeRecipeLink.entry_id;
+  followingStep = target.planned && target.stage ? undefined : target.step;
+  if (saved?.recipe_link_id !== activeRecipeLink.entry_id || saved.follow_recipe !== true ||
+      saved.stage_id !== (target.stage || "") || saved.prompt_id !== (target.prompt?.prompt_id || "") ||
+      saved.recipe_step_id !== (target.step?.id || "")) {
+    await rememberContext(db, selected, {stage_id: target.stage || "", prompt_id: target.prompt?.prompt_id || "",
+      recipe_link_id: activeRecipeLink.entry_id, recipe_step_id: target.step?.id || "", follow_recipe: true});
+  }
+}
+
+function renderRecipeConnection(state, day) {
+  const loaded = state.recipe;
+  $("start-recipe-panel").hidden = !availableRecipe(loaded);
+  setText("start-recipe-label", `Use ${recipeRefreshed ? "the open CraftBeerPi recipe" : "the last saved CraftBeerPi recipe"}: ${loaded?.name || "(unnamed)"}`);
+  $("recipe-link-panel").hidden = !day || day.status === "finished";
+  const same = activeRecipeLink?.recipe && recipeIdentity(activeRecipeLink.recipe) === recipeIdentity(loaded);
+  $("confirm-recipe").hidden = !availableRecipe(loaded) || !!same;
+  $("confirm-recipe").disabled = saving;
+  setText("confirm-recipe", `Use recipe: ${loaded?.name || "(unnamed)"}`);
+  $("stop-following").hidden = !activeRecipeLink?.recipe;
+  $("stop-following").disabled = saving;
+  $("follow-current-step").hidden = !same || (followingRecipe && !recipeFollowNotice);
+  $("follow-current-step").disabled = saving || !!currentRecipeContext(loaded || {}).warning;
+  setText("recipe-link-status", activeRecipeLink?.recipe
+    ? `Recipe: ${activeRecipeLink.recipe.name || "(unnamed)"}. ${activeRecipeLink.pending ? "Confirmation saved locally; it will be verified when connected." : "Confirmed for this brew day."} ${recipeFollowNotice || (followingRecipe ? "Following recipe steps automatically." : "")}`
+    : availableRecipe(loaded) ? `CraftBeerPi has "${loaded.name || "(unnamed)"}" open. Confirm it once to follow this brew day.`
+      : "No recipe is linked. You can brew manually or load a recipe in CraftBeerPi.");
+}
+
 function restoreContext(state) {
   recordingPrompt = manualStage = undefined;
+  followingStep = undefined;
   const saved = state.selectedContexts[selected];
   contextWarning = "";
   if (saved) {
@@ -934,6 +1025,9 @@ function restoreContext(state) {
       if (stage) manualStage = {...stage, dayId: selected};
     } else if (prompt) recordingPrompt = {...prompt, ...(stage ? {measurement_stage: stage.id} : {}), dayId: selected};
     else if (stage) manualStage = {...stage, dayId: selected};
+    else if (saved.follow_recipe && saved.recipe_link_id === activeRecipeLink?.entry_id) {
+      followingStep = recipeForFollowing?.steps?.find(step => step.id === saved.recipe_step_id);
+    }
     for (const [id, promptId] of Object.entries(saved.stage_links || {})) {
       stageContexts.set(vesselChoiceKey(selected, id), {promptId});
     }
@@ -1059,11 +1153,13 @@ function renderRecipeWork(state, day, recipe) {
     for (const prompt of earlier) buildPrompt(prompt, container);
   });
   contextChoices = new Map([["general", {}], ...manualCheckpoints.map(stage => [`manual:${stage.id}`, {stage}])]);
-  paint("context", manualCheckpoints, select => {
+  paint("context", [manualCheckpoints, followingStep], select => {
     select.add(new Option("General entry — no stage", "general"));
     for (const stage of manualCheckpoints) select.add(new Option(stage.name, `manual:${stage.id}`));
+    if (!stage && followingStep) select.add(new Option(`Current recipe step: ${followingStep.name}`, "recipe-current"));
   });
-  $("context").value = stage ? `manual:${stage}` : "general";
+  if (!stage && followingStep) contextChoices.set("recipe-current", {followCurrent: true});
+  $("context").value = stage ? `manual:${stage}` : followingStep ? "recipe-current" : "general";
   $("recording-context").hidden = !recordingPrompt && !manualStage && !contextWarning;
   $("clear-context").hidden = !recordingPrompt && !manualStage;
   setText("recording-context", contextWarning || (recordingPrompt
@@ -1071,8 +1167,9 @@ function renderRecipeWork(state, day, recipe) {
     : manualStage ? "No recipe reminder linked." : ""));
   if (!recordingPrompt && !contextWarning) {
     const waiting = !finished && pending.some(prompt => stage && (prompt.measurement_stage === stage || prompt.followup_stages?.includes(stage)));
-    $("recording-context").hidden = !waiting;
-    if (waiting) setText("recording-context", "No recipe reminder linked. A reminder for this stage is waiting above. Use Link this reminder to record a response; choosing a stage alone does not link it.");
+    $("recording-context").hidden = !waiting && !activeRecipeLink?.recipe;
+    if (activeRecipeLink?.recipe) setText("recording-context", `Confirmed recipe: ${activeRecipeLink.recipe.name}.${followingStep ? ` Recipe step: ${followingStep.name}.` : ""} New entries are associated with this recipe.`);
+    else if (waiting) setText("recording-context", "No recipe reminder linked. A reminder for this stage is waiting above. Use Link this reminder to record a response; choosing a stage alone does not link it.");
   }
   $("clear-context").hidden = !recordingPrompt;
   setText("clear-context", "Unlink recipe reminder");
@@ -1089,12 +1186,15 @@ async function render() {
   const state = await localState(db);
   initializeSelectedDay(state);
   const day = state.days.find(item => item.day_id === selected);
+  activeRecipeLink = state.recipeLinks[selected] || null;
+  recipeForFollowing = state.recipe || activeRecipeLink?.recipe;
   preferredTemperatureUnit = state.preferredTemperatureUnit;
   preferredVolumeUnit = state.preferredVolumeUnit;
   preferredGravity = state.preferredGravity;
   if (restoredDay !== selected) restoreContext(state);
   if (recordingPrompt && recordingPrompt.dayId !== selected) recordingPrompt = undefined;
   if (manualStage && manualStage.dayId !== selected) manualStage = undefined;
+  await followConfirmedRecipe(state, day);
   const dayCommands = state.commands.filter(command => command.dayId === selected);
   vessels = state.vessels || [];
   const recipe = recipeForLog(state, day);
@@ -1130,6 +1230,7 @@ async function render() {
   $("start").disabled = !!openDay;
   setText("start-help", openDay ? `Finish "${openDay.name}" before starting another brew day.`
     : "You can brew manually or follow a CraftBeerPi recipe.");
+  renderRecipeConnection(state, day);
   paint("days", state.days.map(item => [item.day_id, item.name, item.status]), select => {
     select.add(new Option("Choose a saved brew day", ""));
     for (const item of [...state.days].sort((a, b) => b.started_at.localeCompare(a.started_at))) {
@@ -1243,6 +1344,12 @@ async function render() {
       const prompt = (state.prompts[selected] || []).find(item => item.prompt_id === entry.data.recipe_prompt_id);
       context.textContent = `Recipe: ${prompt?.step_name || entry.data.recipe_prompt_id}`;
     }
+    if (entry.data.recipe_link_id) {
+      const link = state.entries.find(item => item.entry_id === entry.data.recipe_link_id);
+      const recipeName = link?.data.recipe?.name ||
+        (activeRecipeLink?.entry_id === entry.data.recipe_link_id ? activeRecipeLink.recipe?.name : "");
+      context.textContent = `Recipe: ${recipeName || "(confirmed recipe)"}${context.textContent ? ` / ${context.textContent.slice(8)}` : ""}`;
+    }
     if (entry.data.measurement_stage) {
       context.textContent += `${context.textContent ? " / " : "Manual stage: "}${stageName(entry.data.measurement_stage)}`;
     }
@@ -1262,6 +1369,7 @@ async function render() {
 }
 
 async function performSync() {
+  $("status").setAttribute("aria-busy", "true");
   vesselsRefreshed = false;
   recipeRefreshed = false;
   try {
@@ -1327,7 +1435,8 @@ async function performSync() {
       if (errorSource === "sync") $("error").hidden = true;
     } else showError(error, "sync");
   }
-  await render();
+  try { await render(); }
+  finally { $("status").setAttribute("aria-busy", "false"); }
 }
 
 function sync() {
@@ -1468,9 +1577,15 @@ $("start-form").addEventListener("submit", event => {
   event.preventDefault();
   run(async () => {
     stashDraft();
-    const payload = {day_id: uuid(), started_at: new Date().toISOString(), name: $("brew-name").value.trim() || "Brew day"};
-    await startDay(db, payload);
+    const state = await localState(db);
+    const recipe = $("start-use-recipe").checked && availableRecipe(state.recipe) ? state.recipe : undefined;
+    const recipeLink = recipe ? {entry_id: uuid(), recipe} : undefined;
+    const payload = {day_id: uuid(), started_at: new Date().toISOString(), name: $("brew-name").value.trim() || recipe?.name || "Brew day"};
+    await startDay(db, payload, recipeLink);
     selected = logChoice = payload.day_id;
+    activeRecipeLink = recipeLink || null;
+    recipeForFollowing = state.recipe;
+    followingStep = undefined;
     recordingPrompt = undefined;
     manualStage = undefined;
     restoreDraft();
@@ -1493,6 +1608,7 @@ async function saveEntries(kinds) {
         if (!errors.some(previous => previous.field === error.field && previous.message === error.message)) errors.push(error);
         return;
       }
+      if (contextRecipeLinkId) data.recipe_link_id = contextRecipeLinkId;
       if (recordingPrompt) data.recipe_prompt_id = recordingPrompt.prompt_id;
       if (recordingPrompt?.measurement_stage) data.measurement_stage = recordingPrompt.measurement_stage;
       if (manualStage) data.measurement_stage = manualStage.id;
@@ -1630,6 +1746,7 @@ $("backup").addEventListener("click", () => run(async () => {
     entries: state.entries.filter(entry => entry.day_id === selected),
     pending_operations: state.commands.filter(command => command.dayId === selected),
     recipe_checkpoints: state.prompts[selected] || [],
+    recipe_link: state.recipeLinks[selected] || null,
     last_retrieved_host_recipe: state.recipe,
   };
   saveBlob(new Blob([JSON.stringify(backup, null, 2)], {type: "application/json"}), `brewscribe-local-${selected}.json`);
@@ -1653,11 +1770,38 @@ $("open-log").addEventListener("click", () => run(() => openLog($("days").value)
 $("context").addEventListener("change", () => run(async () => {
   const choice = contextChoices.get($("context").value);
   if (!choice) throw new Error("This checkpoint is no longer available. Choose a current checkpoint.");
+  if (choice.followCurrent) return resumeRecipeFollowing();
   const stageId = choice.stage?.id;
   const current = recordingPrompt && recipePrompts.find(prompt => prompt.prompt_id === recordingPrompt.prompt_id);
   const linked = current && stageId && (current.measurement_stage === stageId || current.followup_stages?.includes(stageId));
   const remembered = stageId && stageContexts.get(vesselChoiceKey(selected, stageId))?.promptId;
   await chooseContext(linked ? current : recipePrompts.find(prompt => prompt.prompt_id === remembered), choice.stage);
+}));
+async function resumeRecipeFollowing() {
+  const target = currentRecipeContext(recipeForFollowing || {}, recipePrompts);
+  if (target.warning) throw new Error(target.warning);
+  await chooseContext(target.prompt, manualCheckpoints.find(stage => stage.id === target.stage), true, true);
+}
+$("follow-current-step").addEventListener("click", () => run(resumeRecipeFollowing));
+$("confirm-recipe").addEventListener("click", () => run(async () => {
+  const state = await localState(db);
+  if (!availableRecipe(state.recipe)) throw new Error("Load a brewing recipe in CraftBeerPi first.");
+  stashDraft();
+  await confirmRecipeLink(db, selected, {entry_id: uuid(), recipe: state.recipe});
+  await render();
+  await syncCommittedChanges();
+}));
+$("stop-following").addEventListener("click", () => run(async () => {
+  stashDraft();
+  await confirmRecipeLink(db, selected, {entry_id: uuid(), recipe: null});
+  activeRecipeLink = null;
+  recordingPrompt = manualStage = followingStep = undefined;
+  contextRecipeLinkId = "";
+  contextWarning = "";
+  restoreDraft();
+  await rememberContext(db, selected, {stage_id: "", prompt_id: "", recipe_link_id: "", follow_recipe: false});
+  await render();
+  await syncCommittedChanges();
 }));
 $("return-open").addEventListener("click", () => {
   run(() => openLog($("return-open").dataset.dayId));
@@ -1751,7 +1895,7 @@ $("use-gravity").addEventListener("click", () => run(async () => {
   $("dilution-form").scrollIntoView({block: "start"});
 }));
 $("clear-context").addEventListener("click", () => run(async () => {
-  await chooseContext(undefined, manualCheckpoints.find(stage => stage.id === recordingPrompt?.measurement_stage));
+  await chooseContext(undefined, manualCheckpoints.find(stage => stage.id === recordingPrompt?.measurement_stage), false, false, false);
   $("context").focus();
 }));
 $("history-toggle").addEventListener("click", () => {

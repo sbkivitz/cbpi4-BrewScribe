@@ -306,7 +306,55 @@ try {
       request.onerror = () => reject(request.error);
     });
   }
-  result.textContent = "PASS: offline vessels, context-specific choices, browser-local instrument setup, recipes and dismissals, invalid refresh retention, stable source ID, concurrent starts, atomic mixed bundles/rollback, offline close, conflicting snapshot, exact sibling acknowledgements, duplicate acknowledgements, and persistent reopening.";
+  const linkedName = `brewscribe-test-links-${storage.uuid()}`, linked = await storage.openDatabase(linkedName);
+  try {
+    const planned = {name: "Confirmed fixture", steps: [
+      {id: "mash", name: "Mash", status: "I", type: "MashStep", props: {Kettle: vessels[0].id}},
+    ]};
+    const payload = {day_id: storage.uuid(), name: "Once confirmed", started_at: new Date().toISOString()};
+    try { await storage.startDay(linked, payload, {recipe: planned}); throw new Error("Missing retry ID accepted"); }
+    catch (error) { check(error.message.includes("retry ID"), "Wrong atomic confirmation validation"); }
+    check(!(await storage.localState(linked)).days.length, "Invalid confirmation leaked a started day");
+    const confirmation = {entry_id: storage.uuid(), recipe: planned};
+    await storage.startDay(linked, payload, confirmation);
+    let captured = await storage.localState(linked);
+    check(captured.commands.map(command => command.kind).join() === "start,recipe-link" &&
+      captured.recipeLinks[payload.day_id].entry_id === confirmation.entry_id &&
+      captured.recipeLinks[payload.day_id].pending, "Start and confirmation were not one ordered local transaction");
+    await storage.mergeSnapshot(linked, {day: {...payload, status: "open"}, recipe_link: null});
+    check((await storage.localState(linked)).recipeLinks[payload.day_id].entry_id === confirmation.entry_id,
+      "An old remote snapshot erased a pending confirmation");
+    const command = captured.commands[1], receipt = {...confirmation, sequence: 10, confirmed_at: payload.started_at};
+    for (const bad of [{...receipt, entry_id: storage.uuid()}, {...receipt, recipe: null},
+      {...receipt, recipe: {...planned, name: "Another definition"}}, {...receipt, sequence: undefined}]) {
+      try { await storage.acknowledge(linked, command, {day: {...payload, status: "open"}, recipe_link: bad}); throw new Error("Wrong confirmation ack accepted"); }
+      catch (error) { check(error.message.includes("exact recipe confirmation"), "Wrong confirmation acknowledgement failure"); }
+      check((await storage.localState(linked)).commands.length === 2, "Bad confirmation ack dropped its command");
+    }
+    const removal = {entry_id: storage.uuid(), recipe: null};
+    await storage.confirmRecipeLink(linked, payload.day_id, removal);
+    await storage.acknowledge(linked, command, {day: {...payload, status: "open"}, recipe_link: receipt});
+    captured = await storage.localState(linked);
+    check(captured.recipeLinks[payload.day_id].entry_id === removal.entry_id &&
+      captured.recipeLinks[payload.day_id].pending, "Old confirmation ack overwrote a newer pending removal");
+    await storage.acknowledge(linked, captured.commands.at(-1), {
+      day: {...payload, status: "open"}, recipe_link: {...removal, sequence: 11, confirmed_at: payload.started_at},
+    });
+    await storage.mergeSnapshot(linked, {day: {...payload, status: "open"}, recipe_link: receipt});
+    await storage.acknowledge(linked, command, {day: {...payload, status: "open"}, recipe_link: receipt});
+    check((await storage.localState(linked)).recipeLinks[payload.day_id].entry_id === removal.entry_id,
+      "An older snapshot or duplicate confirmation ack restored a stopped recipe link");
+    await storage.changeDay(linked, payload.day_id, "finish");
+    try { await storage.confirmRecipeLink(linked, payload.day_id, confirmation); throw new Error("Closed recipe link accepted"); }
+    catch (error) { check(error.message.includes("open brew day"), "Wrong closed-day recipe guard"); }
+  } finally {
+    linked.close();
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(linkedName);
+      request.onsuccess = resolve; request.onerror = () => reject(request.error);
+    });
+  }
+  result.textContent = "PASS: offline storage, stage choices, browser preferences, atomic bundles, exact acknowledgements, once-confirm recipe queue ordering, pending/snapshot races, stop-following receipts, and persistent reopening.";
   result.dataset.passed = "true";
 } catch (error) {
   result.textContent = `FAIL: ${error.stack || error.message}`;
