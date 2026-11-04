@@ -4,8 +4,9 @@ import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual} from "node:util";
 
 const args = process.argv.slice(2), reportOnly = args[0] === "--report", kettleOnly = args[0] === "--kettle-defaults", recipeOnly = args[0] === "--recipe-follow";
-const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly ? args.slice(1) : args;
-if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults|--recipe-follow] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
+const additionsOnly = args[0] === "--additions";
+const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly || additionsOnly ? args.slice(1) : args;
+if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults|--recipe-follow|--additions] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
 const origin = reportOnly ? null : new URL(fixture).origin;
 if (!reportOnly && !["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("Use a private localhost fixture.");
 if (reportOnly && (!isAbsolute(fixture) || /<script\b/i.test(await readFile(fixture, "utf8")))) throw new Error("Offline report must be an absolute script-free local file.");
@@ -28,7 +29,7 @@ await new Promise((resolve, reject) => {
   socket.addEventListener("open", resolve, {once: true}); socket.addEventListener("error", reject, {once: true});
 });
 let next = 0, session, acceptDialogs = true;
-const pending = new Map(), dialogs = [], requests = [];
+const pending = new Map(), dialogs = [], requests = [], pageErrors = [];
 const call = (method, params = {}, sessionId = session) => new Promise((resolve, reject) => {
   const id = ++next, timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 300000);
   pending.set(id, {resolve: result => { clearTimeout(timer); resolve(result); }, reject: error => { clearTimeout(timer); reject(error); }});
@@ -44,6 +45,9 @@ socket.addEventListener("message", event => {
     dialogs.push(message.params.message);
     call("Page.handleJavaScriptDialog", {accept: acceptDialogs}).catch(error => console.error(error));
   } else if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
+  else if (message.method === "Runtime.exceptionThrown") {
+    pageErrors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+  }
 });
 socket.addEventListener("close", () => { for (const request of pending.values()) request.reject(new Error("Private browser closed")); pending.clear(); });
 const evaluate = async expression => {
@@ -86,7 +90,7 @@ const waitFor = async (condition, message) => {
 try {
   const target = await call("Target.createTarget", {url: "about:blank"}, undefined);
   session = (await call("Target.attachToTarget", {targetId: target.targetId, flatten: true}, undefined)).sessionId;
-  await call("Page.enable"); await call("Network.enable");
+  await call("Page.enable"); await call("Network.enable"); await call("Runtime.enable");
   await viewport(1280, 900);
   if (output) {
     await mkdir(join(output, "downloads"), {recursive: true});
@@ -107,6 +111,70 @@ try {
     }
     check(!requests.some(url => /^https?:/.test(url)), "Offline report accessed the network");
     console.log(JSON.stringify({offlineReport: {passed: true, ...report, layouts}}));
+  } else if (additionsOnly) {
+    await call("Page.navigate", {url: origin + "/"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Additions app did not load");
+    let result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("phase-and-favorites");})()');
+    const views = [];
+    for (const width of [1280, 768, 390, 320]) {
+      await viewport(width, 700);
+      const placement = await evaluate(`(()=>{const $=id=>document.getElementById(id);$("stage-title").scrollIntoView({block:"start"});const button=[...$("water-presets").querySelectorAll("button")].find(b=>b.textContent==="Campden tablet"),b=button.getBoundingClientRect(),g=$("stage-guidance").getBoundingClientRect();return {width:innerWidth,content:document.documentElement.scrollWidth,button:{top:b.top,bottom:b.bottom,width:b.width,height:b.height},guidance:{top:g.top,bottom:g.bottom}};})()`);
+      check(placement.content <= width + 1 && placement.button.top >= 0 && placement.button.bottom <= 700 &&
+        placement.guidance.top >= 0 && placement.guidance.bottom <= 700 &&
+        placement.button.width >= 44 && placement.button.height >= 44,
+        `Campden and strike-water description do not share the primary viewport at ${width}`);
+      views.push(placement); await shot(`strike-water-primary-${width}`);
+    }
+    await viewport(1280, 900);
+    await evaluate('document.getElementById("context").value="manual:mash_start";document.getElementById("context").dispatchEvent(new Event("change",{bubbles:true}));true');
+    await waitFor('document.getElementById("composer").dataset.context==="manual:mash_start"', "Mash phase did not select");
+    const mash = await evaluate('(()=>{document.getElementById("phase-recording").scrollIntoView({block:"start"});const p=document.getElementById("ph").getBoundingClientRect(),a=document.getElementById("amount").getBoundingClientRect();return {ph:{top:p.top,bottom:p.bottom},amount:{top:a.top,bottom:a.bottom}};})()');
+    check(mash.ph.top >= 0 && mash.ph.bottom <= 900 && mash.amount.top >= 0 && mash.amount.bottom <= 900,
+      "Mash pH and acid quantity are not visible in the same desktop phase viewport");
+    await shot("mash-ph-and-addition");
+    await evaluate('document.getElementById("context").value="manual:strike_water";document.getElementById("context").dispatchEvent(new Event("change",{bubbles:true}));true');
+    await waitFor('document.getElementById("composer").dataset.context==="manual:strike_water"', "Strike phase did not return");
+    await viewport(390, 700);
+    const campden = await evaluate('(()=>{const b=[...document.getElementById("water-presets").querySelectorAll("button")].find(b=>b.textContent==="Campden tablet");b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+    await shot("campden-native-selection");
+    await click(campden);
+    await waitFor('document.activeElement===document.getElementById("amount") && document.getElementById("addition-name").value==="Campden tablet"', "Visible Campden shortcut did not focus its actual quantity");
+    check(await evaluate('document.getElementById("amount").value===""'), "Campden shortcut invented a dose");
+    await call("Input.insertText", {text: "1/2 tablet"});
+    await evaluate('document.getElementById("amount").scrollIntoView({block:"start"});true');
+    await shot("campden-native-quantity");
+    const save = await evaluate('(()=>{const b=document.getElementById("save-addition").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
+    check(await evaluate(`document.elementFromPoint(${save.x},${save.y})===document.getElementById("save-addition") && getComputedStyle(document.getElementById("reading-actions")).visibility==="hidden"`),
+      "Campden's actual Save is obscured or competes with Save readings");
+    await click(save);
+    await waitFor(`(await ${stateExpression}).entries.some(e=>e.kind==="addition"&&e.data.name==="Campden tablet"&&!e.pending) && !(await ${stateExpression}).commands.length`,
+      "Native Campden Save did not receive an exact receipt");
+    await shot("campden-native-saved");
+    result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("next-day");})()');
+    const beforeReloadResult = result;
+    const ready = await evaluate('navigator.serviceWorker.ready.then(()=>true)');
+    check(ready, "New shell did not cache");
+    const beforeReload = await evaluate("performance.timeOrigin");
+    await call("Page.reload");
+    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("status")?.textContent.startsWith("Connected.") && [...document.querySelectorAll("#water-presets button")].some(b=>b.textContent==="Phosphoric acid")`,
+      "Next-day ingredient default did not survive a real document reload");
+    await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    const beforeOffline = await evaluate("performance.timeOrigin");
+    await call("Page.reload");
+    await waitFor(`performance.timeOrigin!==${beforeOffline} && [...document.querySelectorAll("#water-presets button")].some(b=>b.textContent==="Phosphoric acid") && !document.getElementById("recording-fields").disabled`,
+      "Remembered ingredient default did not reopen offline");
+    check(await evaluate('document.getElementById("amount").value==="" && document.getElementById("addition-name").value===""'),
+      "Offline reopening invented an actual addition");
+    await shot("remembered-phosphoric-offline");
+    await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("online"));true');
+    await waitFor('document.getElementById("status").textContent.startsWith("Connected.")', "Additions fixture did not reconnect");
+    result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("reset");})()');
+    const evidence = {...result, checks: beforeReloadResult.checks + result.checks,
+      firstDay: beforeReloadResult.firstDay, passed: true, strikeViews: views, mashViewport: mash,
+      nextDay: true, realReload: true, offlineReload: true, nativeCampdenReceipt: true};
+    if (output) await writeFile(join(output, "additions-evidence.json"), JSON.stringify(evidence, null, 2));
+    console.log(JSON.stringify({phaseAdditions: evidence}));
   } else if (recipeOnly) {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Recipe app did not load");
@@ -351,7 +419,7 @@ try {
           const kind=${JSON.stringify(kind)},$=id=>document.getElementById(id),save=$({readings:"save",addition:"save-addition",hops:"save-hops",note:"save-note"}[kind]),field=$({readings:"volume",addition:"amount",hops:"hop-amount",note:"note"}[kind]);
           const b=save.getBoundingClientRect(),f=field.getBoundingClientRect();
           if(b.top<0||b.bottom>innerHeight||f.top<b.bottom+2||f.bottom>innerHeight||document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)!==save)throw new Error("Contextual Save/field unreachable at "+innerWidth+" during "+kind);
-          if(kind!=="readings"&&$("save").getBoundingClientRect().bottom>0)throw new Error("Unrelated reading Save intrudes");
+          if(kind!=="readings"&&getComputedStyle($("reading-actions")).visibility!=="hidden")throw new Error("Unrelated reading Save intrudes");
           const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);db.close();
           return {x:b.x+b.width/2,y:b.y+b.height/2,before:state.entries.map(e=>e.entry_id),saveTop:b.top,saveBottom:b.bottom};
         })()`);
@@ -519,6 +587,7 @@ try {
   const diagnostic = await evaluate(`({phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents})`).catch(() => null);
   if (output && diagnostic) await writeFile(join(output, "failure.json"), JSON.stringify(diagnostic, null, 2));
   if (diagnostic) console.error(JSON.stringify(diagnostic));
+  if (pageErrors.length) console.error(JSON.stringify({pageErrors}));
   console.error(error.stack || error.message);
   process.exitCode = 1;
 } finally {

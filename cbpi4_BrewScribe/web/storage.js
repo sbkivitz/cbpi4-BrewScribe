@@ -1,6 +1,7 @@
 import {equipmentRoles} from "./vessels.js";
 
 import {availableRecipe, recipeIdentity} from "./recipe.js";
+import {waterAdditions} from "./math.js";
 
 export function uuid() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -72,6 +73,7 @@ export async function localState(db) {
     preferredTemperatureUnit: (await requestResult(tx.objectStore("settings").get("preferred-temperature-unit")))?.value || "f",
     preferredVolumeUnit: (await requestResult(tx.objectStore("settings").get("preferred-volume-unit")))?.value || "us_gal",
     preferredGravity: (await requestResult(tx.objectStore("settings").get("preferred-gravity")))?.value || {instrument: "refractometer", scale: "brix"},
+    ingredientShortcuts: (await requestResult(tx.objectStore("settings").get("ingredient-shortcuts")))?.value || [],
     selectedContexts: (await requestResult(tx.objectStore("settings").get("selected-contexts")))?.value || {},
     recipeLinks: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
       .filter(item => item.id.startsWith("recipe-link:")).map(item => [item.id.slice(12), item.value])),
@@ -148,6 +150,22 @@ export async function savePreferredGravity(db, value) {
   }
   return transact(db, ["settings"], "readwrite", tx =>
     tx.objectStore("settings").put({id: "preferred-gravity", value: {instrument: value.instrument, scale: value.scale}}));
+}
+
+export async function rememberIngredientShortcut(db, name) {
+  if (!waterAdditions.some(preset => preset.name === name)) {
+    throw new Error("Choose a known ingredient shortcut to remember on this browser.");
+  }
+  return transact(db, ["settings"], "readwrite", async tx => {
+    const settings = tx.objectStore("settings");
+    const previous = (await requestResult(settings.get("ingredient-shortcuts")))?.value || [];
+    settings.put({id: "ingredient-shortcuts", value: [...new Set([...previous, name])]});
+  });
+}
+
+export async function resetIngredientShortcuts(db) {
+  return transact(db, ["settings"], "readwrite", tx =>
+    tx.objectStore("settings").put({id: "ingredient-shortcuts", value: []}));
 }
 
 export function vesselChoiceKey(dayId, context) {

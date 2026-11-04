@@ -32,6 +32,24 @@ try {
   let state = await storage.localState(db);
   const day = state.days[0], start = state.commands[0];
   const beforeRoles = JSON.stringify({commands: state.commands, entries: state.entries, source: ids[0]});
+  await Promise.all([
+    storage.rememberIngredientShortcut(db, "Phosphoric acid"),
+    storage.rememberIngredientShortcut(other, "Epsom salt"),
+  ]);
+  await storage.rememberIngredientShortcut(other, "Phosphoric acid");
+  state = await storage.localState(db);
+  check(state.ingredientShortcuts.length === 2 &&
+    state.ingredientShortcuts.includes("Phosphoric acid") && state.ingredientShortcuts.includes("Epsom salt"),
+    "Concurrent remembered ingredients were overwritten or duplicated");
+  for (const invalid of ["Unknown ingredient", "phosphoric acid", {name: "Phosphoric acid"}, null]) {
+    try { await storage.rememberIngredientShortcut(db, invalid); throw new Error("Invalid shortcut accepted"); }
+    catch (error) { check(error.message.includes("known ingredient shortcut"), "Wrong shortcut validation"); }
+  }
+  await storage.resetIngredientShortcuts(db);
+  check(!(await storage.localState(other)).ingredientShortcuts.length &&
+    JSON.stringify({commands: (await storage.localState(db)).commands,
+      entries: (await storage.localState(db)).entries, source: await storage.sourceId(db)}) === beforeRoles,
+    "Remembering/resetting shortcuts changed entries, pending commands or source identity");
   const roles = {hlt: vessels[0].id, mash: vessels[0].id, boil: vessels[0].id};
   await storage.saveEquipmentRoles(db, roles);
   roles.hlt = "mutated";

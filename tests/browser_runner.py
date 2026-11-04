@@ -48,13 +48,14 @@ class BrowserCheckHandler(Handler):
             page = self.dashboard()
             content = page.content.replace(b'="./', b'="/')
             self._send(200, Asset(content, page.content_type))
-        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js"}:
+        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js", "/__tests__/additions.js"}:
             name = {
                 "/__tests__/checks.js": "browser_storage_checks.js",
                 "/__tests__/ui.js": "browser_ui_checks.js",
                 "/__tests__/layout.js": "browser_layout_checks.js",
                 "/__tests__/kettle.js": "browser_kettle_checks.js",
                 "/__tests__/recipe.js": "browser_recipe_checks.js",
+                "/__tests__/additions.js": "browser_additions_checks.js",
             }[self.path]
             content = Path(__file__).with_name(name).read_bytes()
             self._send(200, Asset(content, "text/javascript; charset=utf-8"))

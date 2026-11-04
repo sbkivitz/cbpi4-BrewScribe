@@ -108,10 +108,15 @@
                 <button id="previous-stage" type="button" class="secondary" disabled>Previous stage</button>
                 <button id="next-stage" type="button" class="secondary">Next stage</button>
               </div>
+              <p id="stage-guidance" class="notice" hidden></p>
+              <div id="phase-water-shortcuts" hidden>
+                <p class="muted">Water-treatment shortcuts — record only what you actually use.</p>
+              </div>
               <div class="reading-jumps" role="group" aria-label="Go to a reading">
                 <a id="jump-volume" class="secondary-link" href="#volume">Volume</a>
                 <a id="jump-gravity" class="secondary-link" href="#gravity">Gravity</a>
                 <a id="jump-ph" class="secondary-link" href="#ph">pH</a>
+                <a id="jump-addition" class="secondary-link" href="#addition-name">Additions</a>
               </div>
               <p id="stage-records" class="muted">Choose a stage to see its recorded entries.</p>
             </nav>
@@ -148,6 +153,8 @@
               <button id="use-mash-vessel" type="button" class="secondary" hidden>Use recipe mash vessel</button>
               <label id="confirm-mash-target-label" class="checkbox-label" hidden><input id="confirm-mash-target" type="checkbox"><span id="confirm-mash-target-text">I have checked the actual target vessel for this addition.</span></label>
             </div>
+          <div id="phase-recording" class="phase-recording">
+          <div id="phase-additions-slot"></div>
           <form id="entry-form" novalidate aria-label="Volume, gravity and pH readings">
             <p class="muted">Type a reading, use its slider, or adjust with −/+. Save one or several together; nothing is recorded until you choose Save.</p>
             <div id="reading-actions" class="save-row" role="group" aria-label="Reading actions">
@@ -218,7 +225,6 @@
                 <label for="ph-temperature-unit">pH temperature unit<select id="ph-temperature-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select></label>
                 <div><label for="ph-temperature">pH sample temperature <span class="optional">(optional)</span></label><input id="ph-temperature" type="number" inputmode="decimal" step="any"></div>
               </div>
-              <p id="stage-guidance" class="notice" hidden></p>
               <p id="runnings-guidance" class="notice" hidden>Sample the incoming wort stream before it mixes into the receiving kettle, not the mixed kettle. Cool the sample to 68-77 F (20-25 C) and record its actual temperature. A runoff pH approaching 6.0 is a risk indicator: review whether to continue collection, along with falling gravity, grain-bed temperature, and sparge-water alkalinity. It is not an automatic stop or proof of astringency. BrewScribe never stops a pump or changes the recipe.</p>
               <p id="ph-help" class="muted">Cool a separate sample to 68-77 F (20-25 C), then let the reading stabilize. Record its actual temperature; no universal pH correction is applied. This may be a different sample from your gravity reading.</p>
               <details class="field-help"><summary>pH sampling &amp; calibration</summary>
@@ -228,6 +234,7 @@
             </fieldset>
             </div>
           </form>
+          </div>
           <div class="secondary-areas">
             <details id="additions-area">
               <summary>Water &amp; other additions</summary>
@@ -239,8 +246,12 @@
                 </div>
                 <p id="addition-target" class="addition-target">Target: choose the actual configured vessel above.</p>
                 <p id="addition-context" class="muted">Shortcuts fill names and usual units only, never doses.</p>
-                <div id="water-presets" class="ingredient-presets" role="group" aria-label="Common water additions"></div>
-                <details id="more-ingredients"><summary>More ingredient shortcuts</summary><div id="extra-presets" class="ingredient-presets"></div></details>
+                <div id="addition-shortcuts"><div id="water-presets" class="ingredient-presets" role="group" aria-label="Common water additions"></div></div>
+                <details id="more-ingredients"><summary>More ingredient shortcuts</summary>
+                  <div id="extra-presets" class="ingredient-presets"></div>
+                  <button id="reset-ingredient-shortcuts" class="quiet" type="button" hidden>Reset remembered shortcuts</button>
+                </details>
+                <p id="ingredient-shortcut-status" class="muted" role="status">Choices from More stay in your shortcuts on this browser for later brew days. Amounts and bottle strengths are not remembered.</p>
                 <label for="addition-name">Ingredient or product</label>
                 <input id="addition-name" maxlength="128" placeholder="Water, DME, lactic acid (88%)...">
                 <p id="acid-strength-help" class="muted">For acid, include the bottle strength in the product name if known (for example, lactic acid 88%). If unknown, say “strength unknown”. BrewScribe never guesses strength or a dose.</p>

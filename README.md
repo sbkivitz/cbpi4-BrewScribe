@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev25`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev26`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the dev25 source, tests, and design
+This private repository contains the dev26 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -24,6 +24,31 @@ The design rationale and verified graduate/professional references are in
 keeps Volume, Gravity, and pH visible together, with independent additions
 and notes. The sections below describe the current behavior, limitations,
 local development server, and verification commands.
+
+### Water treatment in the phase view and remembered shortcuts (dev26)
+
+Strike-water guidance now includes visible **Campden tablet** and other
+water-treatment shortcuts, not a Campden button hidden in More. The same
+shortcut row stays beside the mash guidance when mash adjustments are relevant.
+The actual Water & other additions form appears before the full reading
+worksheet on phones, and beside readings on desktop while open. Mash pH is
+the first reading group during mash; all Volume, Gravity and pH fields remain
+available. The Additions link takes you directly to its actual entry fields.
+
+Choosing an ingredient from **More ingredient shortcuts**, such as phosphoric
+acid, promotes it into the primary shortcuts for later brew days and reloads
+on this browser, including offline. This remembers a shortcut name only:
+it does not prefill a new day's ingredient, quantity, acid concentration, or
+sample. Normal unit-change safeguards retain any existing quantity unchanged.
+**Reset remembered shortcuts** restores the ordinary list without changing
+current fields or recorded additions; strike-water Campden remains primary.
+Preferences do not automatically travel to a different browser or device.
+
+Both forms retain separate, contextual Save actions. While editing additions,
+the unrelated Save readings row is hidden rather than competing with the
+actual Save addition action. Switching to a reading restores its Save.
+No record, recipe link, vessel choice, timestamp, or offline queue is rewritten
+by layout changes or shortcut preferences.
 
 ### Direct readings and confirm-once recipe following (dev25)
 
@@ -967,6 +992,19 @@ The confirm-once workflow has its own fresh-origin suite:
 ```powershell
 node .\tests\browser_headless.mjs --recipe-follow <private-fixture-url> <private-profile-DevToolsActivePort> <owned-artifact-directory>
 ```
+
+The phase-additions check uses another fresh fixture/profile:
+
+```powershell
+node .\tests\browser_headless.mjs --additions <private-fixture-url> <private-profile-DevToolsActivePort> <owned-artifact-directory>
+```
+
+It measures Campden beside the strike description at 1280/768/390/320 widths,
+mash pH beside acid quantity at 1280x900, native Campden recording, promotion
+from More without unit reinterpretation, the next actual brew day, real
+document/offline reload, and resetting shortcuts without changing records.
+Launch Windows test processes with `-WindowStyle Hidden` and Edge with
+`--headless=new`; helpers must not open windows or take desktop typing focus.
 
 It checks Start/existing-day confirmation, real step progression, manual
 overrides and unfinished samples, profile changes, unfamiliar/multiple active

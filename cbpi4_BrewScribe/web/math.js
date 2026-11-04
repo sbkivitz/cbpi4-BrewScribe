@@ -12,6 +12,14 @@ export const waterAdditions = [
   {name: "Campden tablet", unit: "tablet"},
 ];
 
+export function waterShortcutNames(stage, remembered = []) {
+  return [...new Set([
+    ...(stage === "strike_water" ? ["Campden tablet"] : []),
+    ...remembered,
+    "Calcium chloride", "Gypsum", "Water", "Lactic acid",
+  ])];
+}
+
 export class QuantityError extends Error {}
 
 export function parseQuantity(input, defaultUnit, {allowCustomUnit = false, example = "3 g or 2.5 mL", weightOnly = false} = {}) {

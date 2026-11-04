@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, parseQuantity, waterAdditions, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "../cbpi4_BrewScribe/web/math.js";
+import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, parseQuantity, waterAdditions, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "../cbpi4_BrewScribe/web/math.js";
+
+test("strike water exposes Campden and remembered ingredients stay in primary shortcuts", () => {
+  assert.equal(waterShortcutNames("strike_water")[0], "Campden tablet");
+  assert.ok(!waterShortcutNames("mash").includes("Campden tablet"));
+  const remembered = ["Phosphoric acid", "Epsom salt", "Phosphoric acid"];
+  const original = [...remembered];
+  for (const stage of ["", "strike_water", "mash", "pre_boil", "boil"]) {
+    const primary = waterShortcutNames(stage, remembered);
+    assert.ok(primary.includes("Phosphoric acid"));
+    assert.ok(primary.includes("Epsom salt"));
+    assert.equal(new Set(primary).size, primary.length);
+    assert.ok(primary.every(name => waterAdditions.some(preset => preset.name === name)));
+  }
+  assert.deepEqual(remembered, original);
+});
 
 test("close unit misses suggest corrections without saving them as custom units", () => {
   for (const [raw, suggestion] of [["3 gm", "g"], ["3 gms", "g"], ["3 grm", "g"], ["2 mls", "mL"], ["1 tsp.", "tsp"]]) {

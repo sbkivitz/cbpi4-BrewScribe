@@ -1,5 +1,30 @@
 # Human-centered design references and BrewScribe decisions
 
+## Phase-local water additions and learned shortcuts (2026-11-04)
+
+The brewer found the additions form too low, and specifically needed Campden
+in the primary strike-water view. Reviewed the MIT lecture index, Georgia Tech
+CS6750 overview, Norman's public contents/synopsis, Interaction Design companion
+overview, NN/g heuristics and WAI form-grouping guidance before choosing this
+layout. These public overviews are not claims to have read entire courses/books.
+Bru'n Water's water-knowledge material was accessible; both Electric Brewery
+water-adjustment URLs failed to load and are not claimed as consulted content.
+
+Water-treatment shortcuts now sit with strike/mash guidance, with Campden
+primary during strike water. The actual additions form precedes the long
+reading worksheet on phones and sits beside phase readings on desktop.
+Mash pH comes first during mash without hiding the other reading fields.
+The same form/controls are retained rather than duplicated or nested.
+Only the currently relevant Save remains actionable in its editing view.
+
+Selecting from More remembers the ingredient as a primary shortcut on this
+browser, not as a dose, product strength, completed action or new-day record.
+The finite known ingredient list avoids an arbitrary favorites cap; an explicit
+reset permits undoing customization without changing entries or current fields.
+Real viewport checks require Campden and strike guidance together at 700px
+height, and mash pH/acid quantity together on a 1280x900 desktop. Emulated
+viewports are not physical-phone, human-use or complete accessibility studies.
+
 ## Direct adjustment and confirm-once recipe following (2026-11-03)
 
 The brewer rejected typing as a prerequisite for sliders and repeatedly

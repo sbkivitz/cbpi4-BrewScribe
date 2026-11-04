@@ -3,10 +3,11 @@ import {
   acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
   rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, savePreferredTemperatureUnit, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
   confirmRecipeLink,
+  rememberIngredientShortcut, resetIngredientShortcuts,
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
+import {flowTrend, dilutionWater, refractometerEstimate, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
 
 const $ = id => document.getElementById(id);
 const base = new URL("./", import.meta.url);
@@ -49,7 +50,7 @@ const lifecycleLabels = {
 };
 const stepStates = {I: "not started", A: "active", S: "stopped", D: "done", E: "error"};
 const manualCheckpoints = [
-  {id: "strike_water", name: "Strike water", guidance: "Prepare and record your strike water before dough-in. Choose the actual water vessel; record water treatment here, not as a hop addition."},
+  {id: "strike_water", name: "Strike water", guidance: "Prepare and record your strike water before dough-in. Record any Campden, salts or acid you actually use with the water-treatment shortcuts here. Choose the actual water vessel; no dose is suggested."},
   {id: "mash_start", name: "Early mash", guidance: "Check mash pH about 15 minutes after mixing grain and water, not immediately at dough-in."},
   {id: "mash_end", name: "End of mash", guidance: "Check mash pH again before mash-out or transfer."},
   {id: "first_runnings", name: "First runnings",
@@ -87,6 +88,61 @@ function isRunnings() {
 }
 function isMash() {
   return ["mash_start", "mash_end", "mash"].includes(recordingPrompt?.measurement_stage || manualStage?.id);
+}
+function waterTreatmentPhase() {
+  const stage = recordingPrompt?.measurement_stage || manualStage?.id;
+  if (stage === "strike_water") return "strike_water";
+  const type = followingStep?.type || recipeForFollowing?.steps?.find(step => step.id === recordingPrompt?.step_id)?.type;
+  return isMash() || type === "MashInStep" ? "mash" : "";
+}
+
+function updatePhaseLayout() {
+  $("phase-recording").dataset.additionsOpen = String($("additions-area").open);
+  if (!$("additions-area").open && document.body.dataset.editingForm === "addition-form") {
+    delete document.body.dataset.editingForm;
+  }
+  const phase = waterTreatmentPhase();
+  const host = phase ? $("phase-water-shortcuts") : $("addition-shortcuts");
+  if ($("water-presets").parentElement !== host) host.append($("water-presets"));
+  $("phase-water-shortcuts").hidden = !phase;
+  const order = phase === "mash" ? ["ph", "volume", "gravity"] : ["volume", "gravity", "ph"];
+  const groups = $("volume-group").parentElement;
+  if ([...groups.children].map(node => node.id).join() !== order.map(id => `${id}-group`).join()) {
+    for (const id of order) groups.append($(`${id}-group`));
+  }
+}
+
+function renderIngredientShortcuts(state) {
+  const primary = waterShortcutNames(waterTreatmentPhase(), state.ingredientShortcuts);
+  const extra = waterAdditions.filter(preset => !primary.includes(preset.name)).map(preset => preset.name);
+  for (const [id, names, fromMore] of [["water-presets", primary, false], ["extra-presets", extra, true]]) {
+    paint(id, names, container => {
+      for (const name of names) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary";
+        button.textContent = name;
+        button.addEventListener("click", () => run(async () => {
+          const target = vesselChoiceKey(selected, contextId());
+          setWaterIngredient(name);
+          presetOnlyName = name;
+          $("additions-area").open = true;
+          stashDraft(false);
+          if (fromMore) {
+            await rememberIngredientShortcut(db, name);
+            await render();
+            if (vesselChoiceKey(selected, contextId()) !== target) return;
+            $("more-ingredients").open = false;
+            setText("ingredient-shortcut-status", `${name} is now in your shortcuts for later brew days on this browser. No amount or bottle strength was remembered.`);
+          }
+          updateDraftNotice();
+          focusReading($("amount"));
+        }, $("addition-form")));
+        container.append(button);
+      }
+    });
+  }
+  $("reset-ingredient-shortcuts").hidden = !state.ingredientShortcuts.length;
 }
 function contextLabel() {
   const stage = recordingPrompt?.measurement_stage || manualStage?.id;
@@ -147,7 +203,7 @@ function restoreDraft() {
   presetOnlyName = draft?.presetOnlyName || "";
   $("custom-unit").checked = !!draft?.customUnit;
   for (const [id, open] of Object.entries({
-    "additions-area": isMash() || (recordingPrompt?.measurement_stage || manualStage?.id) === "strike_water" || !!($("addition-name").value || $("amount").value),
+    "additions-area": !!waterTreatmentPhase() || !!($("addition-name").value || $("amount").value),
     "hops-area": (recordingPrompt?.measurement_stage || manualStage?.id) === "boil" || !!($("hop-name").value || $("hop-amount").value || $("alpha-acid").value),
     "notes-area": !!$("note").value,
   })) $(id).open = draft?.disclosures?.[id] ?? open;
@@ -731,6 +787,7 @@ function describe(entry) {
 }
 
 function updateFields() {
+  updatePhaseLayout();
   $("vessel").disabled = !vessels.length;
   const transfer = (recordingPrompt?.measurement_stage || manualStage?.id) === "transfer";
   $("vessel-label").textContent = isRunnings() ? "Receiving vessel" : transfer ? "Measured vessel (source or receiver)" : "Vessel";
@@ -1363,6 +1420,7 @@ async function render() {
     }
   });
   volumeReadings = entries.filter(entry => entry.kind === "volume").reverse();
+  renderIngredientShortcuts(state);
   updateFields();
   updateDraftNotice();
   $("composer").dataset.context = contextId();
@@ -1812,6 +1870,14 @@ for (const id of ["volume", "gravity", "ph"]) $(`jump-${id}`).addEventListener("
   event.preventDefault();
   if (canRecord && !saving) focusReading($(id));
 });
+$("jump-addition").addEventListener("click", event => {
+  event.preventDefault();
+  if (!canRecord || saving) return;
+  $("additions-area").open = true;
+  updatePhaseLayout();
+  focusReading($("addition-name"));
+});
+$("additions-area").addEventListener("toggle", updatePhaseLayout);
 $("vessel").addEventListener("change", () => run(async () => {
   const draft = drafts.get(vesselChoiceKey(selected, contextId()));
   if (draft) draft.vesselId = $("vessel").value;
@@ -2006,20 +2072,12 @@ window.addEventListener("beforeunload", event => {
     event.returnValue = "";
   }
 });
-for (const preset of waterAdditions) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "secondary";
-  button.textContent = preset.name;
-  button.addEventListener("click", () => run(() => {
-    setWaterIngredient(preset.name);
-    presetOnlyName = preset.name;
-    stashDraft(false);
-    updateDraftNotice();
-    $("amount").focus();
-  }));
-  (["Calcium chloride", "Gypsum", "Water", "Lactic acid"].includes(preset.name) ? $("water-presets") : $("extra-presets")).append(button);
-}
+$("reset-ingredient-shortcuts").addEventListener("click", () => run(async () => {
+  await resetIngredientShortcuts(db);
+  await render();
+  setText("ingredient-shortcut-status", "Remembered ingredient shortcuts reset on this browser. Current fields, saved additions and their quantities are unchanged.");
+  $("more-ingredients").querySelector("summary").focus({preventScroll: true});
+}, $("addition-form")));
 $("addition-name").addEventListener("input", () => run(() => setWaterIngredient($("addition-name").value), $("addition-form")));
 $("amount").addEventListener("input", () => {
   $("custom-unit").checked = false;
@@ -2069,12 +2127,14 @@ for (const id of ["amount", "hop-amount"]) {
 for (const event of ["focusin", "pointerdown"]) document.addEventListener(event, event => {
   const form = event.target.closest("form");
   if (formStatus[form?.id]) document.body.dataset.editingForm = form.id;
+  else if (event.target.closest("#water-presets")) document.body.dataset.editingForm = "addition-form";
   else if (event.target.closest("#additions-area")) document.body.dataset.editingForm = "addition-form";
   else if (event.target.closest("#hops-area")) document.body.dataset.editingForm = "hops-form";
   else if (event.target.closest("#notes-area")) document.body.dataset.editingForm = "note-form";
   else delete document.body.dataset.editingForm;
 });
 setInterval(() => { if (db) sync().catch(error => showError(error, "sync")); }, 15000);
+$("phase-additions-slot").append($("additions-area"));
 setupReadingControls();
 updateFields();
 run(async () => {

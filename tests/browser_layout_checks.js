@@ -28,9 +28,17 @@ try {
       check(parseFloat(view.getComputedStyle(control).fontSize) >= 16, `${control.id} text is below 16px at ${width}`);
     }
     check(["volume", "gravity", "ph"].every(id => visible($(id))), "A fixed-purpose reading field was hidden");
-    const groups = ["volume", "gravity", "ph"].map(id => $(`${id}-group`).getBoundingClientRect());
-    check(width === 1280 ? groups.every(r => Math.abs(r.top - groups[0].top) < 2)
-      : groups[0].top < groups[1].top && groups[1].top < groups[2].top, "Reading order/alignment changed");
+    const mash = ["manual:mash_start", "manual:mash_end", "manual:mash"].includes($("context").value);
+    const order = mash ? ["ph", "volume", "gravity"] : ["volume", "gravity", "ph"];
+    const groups = order.map(id => $(`${id}-group`).getBoundingClientRect());
+    check(groups[0].top < groups[1].top && groups[1].top < groups[2].top,
+      "Open additions do not share the phase view with its ordered reading groups");
+    if (width === 1280) {
+      const additions = $("additions-area").getBoundingClientRect();
+      check(Math.abs(additions.top - $("entry-form").getBoundingClientRect().top) < 2 &&
+        additions.right <= $("entry-form").getBoundingClientRect().left,
+        "Water additions are not beside readings in the desktop phase view");
+    }
     if (width > 540 && width <= 1000) {
       for (const [number, unit] of [["volume", "volume-unit"], ["gravity-temperature", "gravity-temperature-unit"], ["ph-temperature", "ph-temperature-unit"]]) {
         check(Math.abs($(number).getBoundingClientRect().top - $(unit).getBoundingClientRect().top) < 2,
@@ -52,7 +60,8 @@ try {
         check(f.top >= b.bottom + 3 && f.bottom <= height, `${buttonId} covers ${fieldId} at ${width}x${height}`);
         check(page.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === button &&
           page.elementFromPoint(f.x + f.width / 2, f.y + f.height / 2) === field, `Wrong hit target while editing ${fieldId} at ${width}x${height}`);
-        if (buttonId !== "save") check($("save").getBoundingClientRect().bottom <= 0, `Wrong Save readings appears during ${fieldId}`);
+        if (buttonId !== "save") check(view.getComputedStyle($("reading-actions")).visibility === "hidden",
+          `Wrong Save readings appears during ${fieldId}`);
         for (const otherId of ["save-addition", "save-hops", "save-note"]) {
           if (otherId === buttonId) continue;
           check(view.getComputedStyle($(otherId).parentElement).position === "static",
