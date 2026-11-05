@@ -1,5 +1,6 @@
 // Fresh browser_runner.py origin only: phase controls and browser-local shortcuts.
 import * as storage from "/storage.js";
+import {chooseWorksheet} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let db, checks = 0, firstDay;
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
@@ -22,7 +23,7 @@ const synced = async () => !(await state()).commands.length &&
   $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
 const find = (container, name) => [...$(container).querySelectorAll("button")].find(button => button.textContent === name);
 async function choose(stage) {
-  input("context", `manual:${stage}`);
+  await chooseWorksheet(stage);
   await wait(() => $("composer").dataset.context === `manual:${stage}`, `Could not choose ${stage}`);
 }
 async function start(name) {

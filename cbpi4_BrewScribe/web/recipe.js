@@ -1,3 +1,5 @@
+import {parseQuantity, QuantityError} from "./math.js";
+
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === "object") {
@@ -52,4 +54,85 @@ export function stageRecipePrompt(recipe, prompts, stage) {
     prompt.recipe_name === recipe.name && !prompt.superseded_by &&
     (prompt.measurement_stage === stage || prompt.followup_stages?.includes(stage)));
   return matches.at(-1);
+}
+
+export function worksheetNavigation(stages, stage, recipe, step) {
+  const index = stages.indexOf(stage);
+  if (index >= 0) return {index, previous: stages[index - 1], next: stages[index + 1]};
+  if (!step) return {index, next: stages[0]};
+  let earlier = "strike_water";
+  if (step.type !== "MashInStep") {
+    const position = recipe?.steps?.findIndex(item => item.id === step.id) ?? -1;
+    for (const prior of recipe?.steps?.slice(0, Math.max(0, position)) || []) {
+      if (prior.type === "MashStep") earlier = "mash_end";
+      else if (prior.type === "BoilStep") earlier = "post_boil";
+    }
+  }
+  const anchor = Math.max(0, stages.indexOf(earlier));
+  return {index, previous: stages[anchor], next: stages[anchor + 1]};
+}
+
+const hopNumber = "(?:\\d+\\s+\\d+\\s*\\/\\s*\\d+|\\d+\\s*\\/\\s*\\d+|(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?)";
+const hopWeight = "(?:ounces?|oz|kilograms?|kg|grams?|g|pounds?|lbs?)";
+const hopTextPattern = new RegExp(`^\\s*(${hopNumber})\\s*(${hopWeight})\\s+(.+?)\\s*$`, "i");
+const anotherHopWeight = new RegExp(`${hopNumber}\\s*${hopWeight}\\b`, "i");
+
+export function parseRecipeHop(text) {
+  const raw = typeof text === "string" ? text.trim() : String(text ?? "");
+  if (raw.length > 4096) {
+    return {text: raw.slice(0, 300) + "…", error: "This instruction is too long to separate safely. The full text remains in the recorded recipe."};
+  }
+  const match = raw.match(hopTextPattern);
+  if (!match || match[3].length > 128 || anotherHopWeight.test(match[3]) || /[.!?]\s+\S/.test(match[3])) {
+    return {text: raw, error: "Read the recipe instruction; a single hop name and explicit weight could not be separated."};
+  }
+  const quantity_input = `${match[1]} ${match[2]}`;
+  try {
+    const quantity = parseQuantity(quantity_input, undefined, {weightOnly: true});
+    return {text: raw, name: match[3], quantity_input, ...quantity};
+  } catch (error) {
+    if (!(error instanceof QuantityError)) throw error;
+    return {text: raw, error: error.message};
+  }
+}
+
+export function recipeHopPlan(recipe) {
+  const result = [];
+  for (const step of recipe?.steps || []) {
+    const add = (field, text, kind, instruction) => {
+      if (text === null || text === undefined || !String(text).trim()) return;
+      result.push({key: `${step.id}:${field}`, step_id: step.id, step_name: step.name,
+        step_type: step.type, kind,
+        instruction: instruction?.length > 500 ? instruction.slice(0, 500) + "…" : instruction,
+        ...parseRecipeHop(text)});
+    };
+    if (step.type === "BoilStep") {
+      if (step.props?.First_Wort === true || /^yes$/i.test(String(step.props?.First_Wort))) {
+        add("First_Wort_text", step.props?.First_Wort_text, "first_wort");
+      }
+      for (const field of Object.keys(step.props || {}).filter(key => /^Hop_\d+_text$/.test(key))
+        .sort((a, b) => Number(a.split("_")[1]) - Number(b.split("_")[1]))) {
+        add(field, step.props[field], "boil");
+      }
+    } else if (step.type === "NotificationStep" && /\bhops?\b/i.test(step.name || "")) {
+      const instruction = step.props?.Notification;
+      if (typeof instruction === "string") {
+        const addition = instruction.match(/\badd\s+(.+)$/i);
+        if (addition) add("Notification", addition[1].trim().replace(/[.!?]$/, ""), "post_boil", instruction);
+      }
+    }
+  }
+  return result;
+}
+
+export function recipeHopsForStage(recipe, stage, stepId) {
+  const plan = recipeHopPlan(recipe);
+  const kind = stage === "boil" ? "boil" : stage === "post_boil" ? "post_boil"
+    : ["first_runnings", "pre_boil"].includes(stage) ? "first_wort" : undefined;
+  if (kind) {
+    const relevant = plan.filter(item => item.kind === kind);
+    const current = relevant.filter(item => item.step_id === stepId);
+    return current.length ? current : relevant;
+  }
+  return !stage && stepId ? plan.filter(item => item.step_id === stepId) : [];
 }

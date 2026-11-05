@@ -1,6 +1,7 @@
 // Fresh private browser_runner.py origin only. No controller or user records.
 import * as storage from "/storage.js";
 import {defaultVessel} from "/vessels.js";
+import {chooseWorksheet, currentStage} from "/__tests__/stages.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -51,12 +52,12 @@ async function host(body, pollOnly = false) {
   }, pollOnly ? "Actual 15-second poll did not refresh the changed fixture" : "Kettle fixture did not refresh");
 }
 async function choose(stage) {
-  input("context", `manual:${stage}`);
+  await chooseWorksheet(stage);
   await wait(() => $("composer").dataset.context?.endsWith(`:${stage}`), `Stage ${stage} did not select`);
 }
 async function explicit(id) {
   input("vessel", id);
-  const stage = $("context").value.slice(7);
+  const stage = currentStage();
   await wait(async () => (await state()).vesselChoices[storage.vesselChoiceKey(dayId, `stage:${stage}`)] === id &&
     $("vessel").value === id, "Explicit stage choice did not persist");
 }
@@ -100,7 +101,7 @@ async function saveRoles(mapping) {
   const protectedSettings = JSON.stringify([before.commands, before.entries, before.instrumentSetup,
     before.preferredGravity, before.preferredVolumeUnit, before.preferredTemperatureUnit, before.vesselChoices, before.selectedContexts]);
   $("equipment-role-form").requestSubmit();
-  const stage = $("context").value.startsWith("manual:") ? $("context").value.slice(7) : undefined;
+  const stage = currentStage() || undefined;
   const expected = defaultVessel({vessels: before.vessels, recipe: before.recipe, stage, roles: mapping});
   await wait(async () => JSON.stringify((await state()).equipmentRoles) === JSON.stringify(mapping) &&
     $("equipment-role-status").textContent.startsWith("Equipment roles saved") && $("vessel").value === expected.id, "Browser role setup did not save/render");

@@ -15,7 +15,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
-from cbpi4_BrewScribe.report import display_timestamp, display_zone, render_report, _duration
+from cbpi4_BrewScribe.report import display_timestamp, display_zone, render_report, _duration, _reading_overview
 from cbpi4_BrewScribe.store import BrewDayStore, Entry
 from cbpi4_BrewScribe.summary import SummaryManager
 from cbpi4_BrewScribe.recipes import recipe_state
@@ -70,6 +70,27 @@ def report_entry(kind, data, sequence=1, **overrides):
 class ReportRenderingTests(unittest.TestCase):
     def primary(self, summary):
         return " ".join(PrimaryContent(render_report(summary, "")).text)
+
+    def test_overview_uses_received_readings_with_actual_context_not_inferred_final_results(self):
+        summary = report_summary([
+            report_entry("volume", {"value": 20, "unit": "l", "vessel": "HLT", "measurement_stage": "strike_water"}, 2),
+            report_entry("volume", {"value": 6.25, "unit": "us_gal", "vessel": "Boil Kettle", "measurement_stage": "pre_boil"}, 8),
+            report_entry("gravity", {"value": 1.05, "scale": "sg", "vessel": "Boil Kettle",
+                                     "temperature": 68, "temperature_unit": "f"}, 9),
+            report_entry("ph", {"value": 5.35, "vessel": "Mash Tun", "measurement_stage": "mash_start",
+                                "temperature": 21, "temperature_unit": "c"}, 10),
+        ])
+        before = copy.deepcopy(summary)
+        value = _reading_overview(summary)
+        self.assertIn("6.25 US gal", value)
+        self.assertNotIn("20 L", value)
+        for expected in ["1.050 SG", "68 °F", "5.35", "21 °C", "Before boil", "Early mash",
+                         "not inferred final results", "Last received reading"]:
+            self.assertIn(expected, value)
+        self.assertEqual(summary, before)
+        empty = _reading_overview(report_summary())
+        self.assertEqual(empty.count("Not recorded"), 3)
+        self.assertNotIn("0 L", empty)
 
     def test_unknown_elapsed_time_is_not_rendered_as_zero_and_typed_tablets_are_retained(self):
         summary = report_summary([
@@ -342,7 +363,11 @@ class ReportRenderingTests(unittest.TestCase):
         for tag in ("script", "iframe", "img", "link", "object", "embed"):
             self.assertNotIn(tag, parsed.tags)
         self.assertIn("default-src 'none'; style-src 'unsafe-inline'", value)
-        self.assertEqual([item for name, item in parsed.attributes if name == "href"], [])
+        links = [item for name, item in parsed.attributes if name == "href"]
+        self.assertEqual(links, ["#reading-overview", "#temperature-history", "#calculations-heading", "#entries-heading"])
+        targets = {item for name, item in parsed.attributes if name == "id"}
+        self.assertTrue(all(link[1:] in targets for link in links))
+        self.assertIn(("data-brewscribe-report", "1"), parsed.attributes)
         for filename in ("summary.json", "events.csv", "temperatures.csv", "clock-observations.json"):
             self.assertIn(f"<code>{filename}</code>", value)
         self.assertFalse(any(name.startswith("on") for name, _ in parsed.attributes))

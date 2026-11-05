@@ -12,6 +12,8 @@ from cbpi4_BrewScribe.__main__ import Handler, DevelopmentServer
 from cbpi4_BrewScribe.assets import Asset, read_asset
 from cbpi4_BrewScribe.service import APIError
 from cbpi4_BrewScribe.store import BrewDayStore
+from cbpi4_BrewScribe.summary import SummaryManager
+from cbpi4_BrewScribe.temperature_logs import TemperatureLogs
 
 
 class BrowserCheckHandler(Handler):
@@ -48,7 +50,7 @@ class BrowserCheckHandler(Handler):
             page = self.dashboard()
             content = page.content.replace(b'="./', b'="/')
             self._send(200, Asset(content, page.content_type))
-        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js", "/__tests__/additions.js"}:
+        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js", "/__tests__/additions.js", "/__tests__/navigation.js", "/__tests__/stages.js", "/__tests__/hops.js", "/__tests__/finished-review.js"}:
             name = {
                 "/__tests__/checks.js": "browser_storage_checks.js",
                 "/__tests__/ui.js": "browser_ui_checks.js",
@@ -56,6 +58,10 @@ class BrowserCheckHandler(Handler):
                 "/__tests__/kettle.js": "browser_kettle_checks.js",
                 "/__tests__/recipe.js": "browser_recipe_checks.js",
                 "/__tests__/additions.js": "browser_additions_checks.js",
+                "/__tests__/navigation.js": "browser_navigation_checks.js",
+                "/__tests__/stages.js": "browser_stage_helpers.js",
+                "/__tests__/hops.js": "browser_hop_checks.js",
+                "/__tests__/finished-review.js": "browser_finished_review_checks.js",
             }[self.path]
             content = Path(__file__).with_name(name).read_bytes()
             self._send(200, Asset(content, "text/javascript; charset=utf-8"))
@@ -63,6 +69,22 @@ class BrowserCheckHandler(Handler):
             super().do_GET()
 
     def do_POST(self):
+        if self.path == "/__tests__/temperatures":
+            try:
+                self._check_origin(True)
+                body = self._body()
+                rows = body.get("rows") if isinstance(body, dict) else None
+                path = getattr(self.server, "temperature_fixture", None)
+                if path is None or not isinstance(rows, list) or len(rows) > 10 or any(
+                    not isinstance(row, str) or "\n" in row or "\r" in row for row in rows
+                ):
+                    raise APIError(400, "Use only the configured private temperature fixture")
+                with path.open("a", encoding="utf-8", newline="") as output:
+                    output.write("".join(row + "\n" for row in rows))
+                self._send(200, {"appended": len(rows)})
+            except APIError as error:
+                self._send(error.status, {"error": str(error)})
+            return
         if self.path != "/__tests__/host":
             return super().do_POST()
         try:
@@ -79,6 +101,7 @@ class BrowserCheckHandler(Handler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--artifacts", type=Path, required=True, help="Private fixture database directory")
+    parser.add_argument("--temperature-fixture", action="store_true")
     args = parser.parse_args()
     args.artifacts.mkdir(parents=True, exist_ok=True)
     fixture = {
@@ -88,12 +111,23 @@ if __name__ == "__main__":
         ],
         "recipe": {"basic": {"name": ""}, "steps": []},
     }
+    store = BrewDayStore(args.artifacts / f"test-{uuid4()}.sqlite3")
+    temperature_path = None
+    summaries = None
+    if args.temperature_fixture:
+        logs = args.artifacts / "synthetic-temperature-logs"
+        logs.mkdir()
+        temperature_path = logs / "sensor_BK.log"
+        temperature_path.write_text("before start,140\n", encoding="utf-8")
+        summaries = SummaryManager(store, args.artifacts / "archives",
+            TemperatureLogs(logs, [{"sensor_id": "BK", "label": "Synthetic boil kettle", "unit": "f"}]))
     with DevelopmentServer(
-        0, BrewDayStore(args.artifacts / f"test-{uuid4()}.sqlite3"),
+        0, store, summaries=summaries,
         vessels=lambda: deepcopy(fixture["vessels"]),
         recipe=lambda: deepcopy(fixture["recipe"]),
     ) as server:
         server.fixture = fixture
+        server.temperature_fixture = temperature_path
         server.RequestHandlerClass = BrowserCheckHandler
         print(f"http://127.0.0.1:{server.server_port}/__tests__/", flush=True)
         print(f"UI checks: open http://127.0.0.1:{server.server_port}/ and import /__tests__/ui.js in the browser console.", flush=True)

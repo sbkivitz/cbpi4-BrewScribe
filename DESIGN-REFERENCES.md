@@ -1,5 +1,32 @@
 # Human-centered design references and BrewScribe decisions
 
+## Navigation and primary-screen simplification (dev28)
+
+The user rejected the duplicated context dropdown and a primary screen filled
+with old recipe observations and Link/Dismiss actions. Read Apple's actual
+HIG Layout and Disclosure controls text via their official Markdown endpoints,
+plus NN/g progressive-disclosure guidance before revising the page:
+
+- https://developer.apple.com/design/human-interface-guidelines/layout.md
+- https://developer.apple.com/design/human-interface-guidelines/disclosure-controls.md
+- https://www.nngroup.com/articles/progressive-disclosure/
+
+Apply their principles of relative importance, grouping related controls and
+deferring rare details—not an imitation of a platform-specific visual material.
+One recording heading and arrow control replace the duplicate selector.
+Recipe history is secondary; current phase fields and their actual Save are
+primary. Critical unit/vessel/connection/context warnings are not hidden.
+The user will see actual private desktop/phone screenshots before publication;
+test results alone are not proof that the design is naturally intuitive.
+
+The combined report keeps last received readings near the top, with recorded
+start/clock quality still visible. Detailed archive/provenance information is
+available on demand; actual warnings are not hidden. Optional report/CSV/backup
+downloads are named from stored metadata, not current recipe or export time.
+Expected hop choices come from explicit recipe fields and remain distinct from
+actual additions. A real user selection is required before values fill, and
+Save is still a separate recording action.
+
 ## Phase-local water additions and learned shortcuts (2026-11-04)
 
 The brewer found the additions form too low, and specifically needed Campden

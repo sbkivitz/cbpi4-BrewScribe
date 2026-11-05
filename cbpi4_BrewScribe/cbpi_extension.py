@@ -9,10 +9,10 @@ from aiohttp import web
 from cbpi.api import CBPiExtension, request_mapping
 
 from .__main__ import MAX_BODY_BYTES, _reject_constant, _unique_keys
-from .assets import CONTENT_SECURITY_POLICY, Asset, read_asset
+from .assets import Asset, read_asset
 from .bridge import CraftBeerPiBridge
 from .service import APIError
-from .summary import Download
+from .summary import Download, download_disposition
 
 logger = logging.getLogger(__name__)
 
@@ -51,20 +51,22 @@ class BrewScribeExtension(CBPiExtension):
             "Referrer-Policy": "no-referrer",
         }
         if isinstance(value, Download):
-            headers["Content-Disposition"] = f'attachment; filename="{value.filename}"'
+            headers["Content-Disposition"] = download_disposition(value.filename)
             headers["Content-Type"] = value.content_type
             return web.FileResponse(value.path, headers=headers)
         if isinstance(value, Asset):
-            headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
-            headers["Cache-Control"] = "no-cache"
+            headers["Content-Security-Policy"] = value.content_security_policy
+            headers["Cache-Control"] = value.cache_control
             headers["Content-Type"] = value.content_type
             return web.Response(body=value.content, status=status, headers=headers)
         if isinstance(value, dict) and isinstance(value.get("summary"), dict):
             summary = value["summary"]
-            if "download_url" in summary:
-                value = {**value, "summary": {
-                    **summary, "download_url": "/brewscribe" + summary["download_url"],
-                }}
+            value = {**value, "summary": {
+                **summary, **{
+                    key: "/brewscribe" + summary[key]
+                    for key in ("download_url", "view_url") if key in summary
+                },
+            }}
         return web.json_response(value, status=status, headers=headers, dumps=lambda item: json.dumps(item, allow_nan=False))
 
     @request_mapping(path="/", auth_required=False)

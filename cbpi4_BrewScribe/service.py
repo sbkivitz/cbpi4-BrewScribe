@@ -351,7 +351,10 @@ class BrewDayService:
                 day = self.summaries.start_day(**body)
                 return 200, {"day": asdict(day)}
             raise APIError(405, "Method not allowed")
-        if len(parts) == 5 and parts[:2] == ["api", "days"] and parts[3:] == ["summary", "download"]:
+        if (
+            len(parts) == 5 and parts[:2] == ["api", "days"]
+            and parts[3] == "summary" and parts[4] in {"download", "view", "temperatures.csv"}
+        ):
             if method != "GET":
                 raise APIError(405, "Method not allowed")
             if set(query) - {"time_zone"} or len(query.get("time_zone", ["UTC"])) != 1:
@@ -359,7 +362,13 @@ class BrewDayService:
             zone = query.get("time_zone", ["UTC"])[0]
             if not isinstance(zone, str) or not zone or len(zone) > 128:
                 raise ValueError("Choose a valid display time zone")
-            return 200, self.summaries.download(parts[2], time_zone=zone)
+            if parts[4] == "view":
+                operation = self.summaries.view
+            elif parts[4] == "temperatures.csv":
+                operation = self.summaries.temperature_csv
+            else:
+                operation = self.summaries.download
+            return 200, operation(parts[2], time_zone=zone)
         if len(parts) not in (3, 4) or parts[:2] != ["api", "days"]:
             raise APIError(404, "Unknown API route")
         day_id = parts[2]

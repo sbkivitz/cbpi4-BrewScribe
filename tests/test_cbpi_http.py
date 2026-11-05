@@ -91,6 +91,10 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 403)
         response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/download")
         self.assertEqual(response.status, 403)
+        response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/view")
+        self.assertEqual(response.status, 403)
+        response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/temperatures.csv")
+        self.assertEqual(response.status, 403)
 
     async def test_authenticated_vessels_use_the_actual_kettle_controller(self):
         await self.login()
@@ -141,6 +145,22 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         with zipfile.ZipFile(io.BytesIO(await response.read())) as bundle:
             self.assertIn(b"150.0", bundle.read("temperatures.csv"))
             self.assertNotIn(b"140.0", bundle.read("temperatures.csv"))
+            expected_report = bundle.read("summary.html")
+            expected_csv = bundle.read("temperatures.csv")
+        self.assertTrue(value["summary"]["view_url"].startswith("/brewscribe/api/"))
+        response = await self.client.get(value["summary"]["view_url"])
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.read(), expected_report)
+        self.assertEqual(response.headers["Content-Type"], "text/html; charset=utf-8")
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertNotIn("Content-Disposition", response.headers)
+        self.assertIn("frame-ancestors 'self'", response.headers["Content-Security-Policy"])
+        response = await self.client.get(f"/brewscribe/api/days/{day_id}/summary/temperatures.csv")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.read(), expected_csv)
+        self.assertEqual(response.headers["Content-Type"], "text/csv; charset=utf-8")
+        self.assertIn("attachment;", response.headers["Content-Disposition"])
+        self.assertIn("BrewScribe%20temperatures.csv", response.headers["Content-Disposition"])
 
     async def test_authenticated_browser_cannot_make_cross_origin_changes(self):
         await self.login()

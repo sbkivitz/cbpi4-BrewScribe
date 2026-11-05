@@ -293,6 +293,29 @@ def _timeline(summary, zone):
     return '<ol class="timeline">' + "".join(cards) + "</ol>" if cards else "<p>No entries received.</p>"
 
 
+def _reading_overview(summary):
+    prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
+    recipe_links = _recipe_links(summary)
+    cards = []
+    for kind, label in (("volume", "Volume"), ("gravity", "Gravity"), ("ph", "pH")):
+        entry = next((entry for entry in reversed(summary["entries"]) if entry["kind"] == kind), None)
+        if entry is None:
+            cards.append(f'<article class="reading-card"><h3>{label}</h3><p>Not recorded</p></article>')
+            continue
+        _, reading, extra = _event_content(entry, prompts)
+        cards.append(
+            f'<article class="reading-card"><h3>{label}</h3><p class="reading">{_escape(reading)}</p>'
+            f'<p class="eyebrow">{_escape(_context(entry, prompts, recipe_links))}</p>'
+            + "".join(f"<p>{_escape(line)}</p>" for line in extra)
+            + f'<p class="event-time">Last received reading · receipt #{_escape(entry["sequence"])}</p></article>'
+        )
+    return (
+        '<section id="reading-overview" aria-labelledby="overview-heading"><h2 id="overview-heading">At a glance</h2>'
+        '<p>Last received readings, with their recorded vessel and stage. These are not inferred final results.</p>'
+        '<div class="reading-overview">' + "".join(cards) + "</div></section>"
+    )
+
+
 def _calculations(summary):
     entries = {entry["entry_id"]: entry for entry in summary["entries"]}
     prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
@@ -464,10 +487,17 @@ dt{font-weight:600}dd{margin:0}.timeline{list-style:none;padding:0}
 aside{border-left:4px solid #8a6413;background:#fff3cd;padding:1rem}aside h2{margin-top:0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.875rem}
 details{margin:1rem 0}summary{cursor:pointer;font-weight:600}
-a{color:#175ba4}a:focus-visible,summary:focus-visible{outline:3px solid #175ba4;outline-offset:3px}
+a{color:#175ba4;display:inline-flex;align-items:center;min-height:44px}a:focus-visible,summary:focus-visible{outline:3px solid #175ba4;outline-offset:3px}
 p,li,dd,h1,h2,h3,a{overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}
 td,th{border:1px solid #ccc;padding:.5rem;text-align:left;overflow-wrap:anywhere}
 footer{border-top:1px solid #d5dbe3;margin-top:2rem;padding-top:1rem}
+.report-navigation{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.5rem 0}
+.report-navigation a{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
+background:white;border:1px solid #d5dbe3;border-radius:8px;text-decoration:none}
+.reading-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
+.reading-card{background:white;border:1px solid #d5dbe3;border-radius:12px;padding:1rem;min-width:0}
+.reading-card .reading{font-size:1.3rem}.reading-card p{overflow-wrap:anywhere}
+@media(max-width:720px){.reading-overview{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){main{margin:1rem auto}dl{grid-template-columns:minmax(0,1fr);gap:.25rem}
 dd{margin-bottom:.75rem}.entry,.calculation,.recipe-reference{padding:.75rem}}
 @media print{body{background:white}main{max-width:none;margin:0}.entry{break-inside:avoid}}
@@ -489,6 +519,7 @@ def render_report(summary, temperature_graphs, zone=None):
         )
 
     warnings = "".join(f"<li>{_escape(warning)}</li>" for warning in summary["warnings"])
+    warning_block = f'<aside aria-label="Record warnings"><ul>{warnings}</ul></aside>' if warnings else ""
     status = {
         "complete": "Complete", "partial": "Partial",
         "unavailable": "Unavailable", "not_configured": "Not configured",
@@ -500,23 +531,31 @@ def render_report(summary, temperature_graphs, zone=None):
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
         f"<title>BrewScribe — {_escape(day['name'])}</title>"
-        f"<style>{STYLES}{GRAPH_STYLES}</style></head><body><main>"
+        f"<style>{STYLES}{GRAPH_STYLES}</style></head><body>"
+        f'<main data-brewscribe-report="1" data-day-id="{_escape(day["day_id"])}">'
         f'<header><p class="eyebrow">BrewScribe · Finished brew log</p><h1>{_escape(day["name"])}</h1>'
+        f'<p>Recorded start: {_escape(day_time("started", "started_at"))}</p></header>'
+        f'{_reading_overview(summary)}'
+        f'{warning_block}'
+        '<details class="report-details"><summary>Times, archive status and record limits</summary>'
         f'<p>Display time zone: <strong>{_escape(summary.get("display_time_zone", "UTC"))}</strong>. '
         "Event times include their UTC offset. Archived temperature timestamps remain exactly as logged.</p>"
         f'<dl><dt>Started</dt><dd>{_escape(day_time("started", "started_at"))}</dd>'
         f'<dt>Closed</dt><dd>{_escape(day_time("finished", "finished_at"))}</dd>'
         f'<dt>Temperature archive</dt><dd>{_escape(status)} · '
-        f'{_escape(summary["temperatures"]["point_count"])} numeric points</dd></dl></header>'
-        f'<aside><h2>Record limits and warnings</h2><p>{_escape(summary["scope"])}</p>'
-        f'<ul>{warnings}</ul><p>Receipt order is upload order, not necessarily event-time order. '
+        f'{_escape(summary["temperatures"]["point_count"])} numeric points</dd></dl>'
+        f'<h2>Record limits and warnings</h2><p>{_escape(summary["scope"])}</p><p>Receipt order is upload order, not necessarily event-time order. '
         "Display values are rounded for reading; saved numeric values, timestamps and clock provenance remain in the data files. "
-        "Typed trailing zeros in readings are not retained.</p></aside>"
+        "Typed trailing zeros in readings are not retained.</p></details>"
+        '<nav class="report-navigation" aria-label="Report sections">'
+        '<a href="#reading-overview">Readings</a><a href="#temperature-history">Temperatures</a>'
+        '<a href="#calculations-heading">Calculations</a><a href="#entries-heading">Brew-day entries</a></nav>'
+        f'<section id="temperature-history">{temperature_graphs}</section>'
         f'{_recipe_references(summary)}'
         '<section aria-labelledby="entries-heading"><h2 id="entries-heading">Brew-day entries in receipt order</h2>'
         f'{_timeline(summary, zone)}</section>'
         '<section aria-labelledby="calculations-heading"><h2 id="calculations-heading">Calculations</h2>'
-        f'{_calculations(summary)}</section>{temperature_graphs}'
+        f'{_calculations(summary)}</section>'
         '<footer><h2>Original data and downloads</h2><p>This report works offline without scripts or network access.</p>'
         '<p>The downloaded ZIP includes <code>summary.json</code> (full summary), '
         '<code>events.csv</code> (entries), <code>temperatures.csv</code> (archived temperatures) '

@@ -154,7 +154,12 @@ class TemperatureGraphTests(unittest.TestCase):
         policy = next(attrs["content"] for tag, attrs in markup.tags
                       if tag == "meta" and attrs.get("http-equiv") == "Content-Security-Policy")
         self.assertIn("default-src 'none'", policy)
-        self.assertEqual(markup.links, ["temperatures.csv"])
+        self.assertEqual([link for link in markup.links if not link.startswith("#")],
+                         ["temperatures.csv"])
+        fragments = [link[1:] for link in markup.links if link.startswith("#")]
+        self.assertEqual(len(fragments), 4)
+        targets = {attributes.get("id") for _, attributes in markup.tags}
+        self.assertTrue(all(fragment and fragment in targets for fragment in fragments))
         for tag, attributes in markup.tags:
             self.assertNotIn(tag, {"script", "iframe", "img", "image", "link", "object"})
             self.assertFalse(any(key.startswith("on") or key == "src" for key in attributes))

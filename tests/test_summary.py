@@ -13,9 +13,11 @@ from uuid import uuid4
 from types import SimpleNamespace
 
 from cbpi4_BrewScribe import __version__
+from cbpi4_BrewScribe.assets import Asset
+from cbpi4_BrewScribe.report import display_zone
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore
-from cbpi4_BrewScribe.summary import SummaryError, SummaryManager
+from cbpi4_BrewScribe.summary import SummaryError, SummaryManager, download_disposition, _download_filename
 from cbpi4_BrewScribe.temperature_logs import TemperatureLogs
 
 
@@ -55,6 +57,170 @@ class SummaryTests(unittest.TestCase):
             values = {name: bundle.read(name) for name in bundle.namelist()}
             dates = [item.date_time for item in bundle.infolist()]
         return values, dates
+
+    def test_finished_report_view_matches_the_archive_without_changing_records(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.close()
+        before = self.store.snapshot(self.day_id, include_clock_observations=True)
+        status, view = self.service.handle(
+            "GET", self.path + "/summary/view?time_zone=America%2FLos_Angeles",
+        )
+        self.assertEqual(status, 200)
+        self.assertIsInstance(view, Asset)
+        self.assertEqual(view.content_type, "text/html; charset=utf-8")
+        self.assertEqual(view.cache_control, "no-store")
+        self.assertIn("frame-ancestors 'self'", view.content_security_policy)
+        self.assertIn("default-src 'none'", view.content_security_policy)
+        download = self.summaries.download(self.day_id, "America/Los_Angeles")
+        with zipfile.ZipFile(download.path) as bundle:
+            self.assertEqual(view.content, bundle.read("summary.html"))
+        self.assertIn(b"America/Los_Angeles", view.content)
+        self.assertNotIn(b"<script", view.content.lower())
+        self.assertEqual(before, self.store.snapshot(self.day_id, include_clock_observations=True))
+
+    def test_report_view_requires_a_finished_day_and_valid_single_time_zone(self):
+        with self.assertRaises(APIError) as active:
+            self.service.handle("GET", self.path + "/summary/view")
+        self.assertEqual(active.exception.status, 409)
+        self.close()
+        for query in ["?time_zone=NoSuch/Zone", "?time_zone=UTC&time_zone=UTC", "?other=UTC"]:
+            with self.subTest(query=query), self.assertRaises(APIError) as invalid:
+                self.service.handle("GET", self.path + "/summary/view" + query)
+            self.assertEqual(invalid.exception.status, 400)
+        with self.assertRaises(APIError) as writing:
+            self.service.handle("POST", self.path + "/summary/view", {})
+        self.assertEqual(writing.exception.status, 405)
+
+    def test_download_filename_uses_recorded_name_and_brew_start_in_requested_zone(self):
+        self.close()
+        original = 'Crème / <Pale> IPA: "A"\r\n'
+        day = self.summaries.start_day(
+            day_id=str(uuid4()), started_at="2026-11-04T17:30:00Z", name=original,
+        )
+        self.summaries.finish_day(day.day_id, "manual")
+        download = self.summaries.download(day.day_id, "America/Los_Angeles")
+        self.assertEqual(download.filename, "Crème Pale IPA A - 2026-11-04 09-30-00 PST - BrewScribe.zip")
+        disposition = download_disposition(download.filename)
+        self.assertIn('filename="Creme Pale IPA A - ', disposition)
+        self.assertIn("filename*=UTF-8''Cr%C3%A8me%20Pale%20IPA%20A", disposition)
+        self.assertNotIn("\r", disposition)
+        self.assertNotIn("\n", disposition)
+        self.assertEqual(self.store.get_day(day.day_id).name, original)
+        self.assertEqual(self.summaries.download(day.day_id, "America/Los_Angeles"), download)
+        utc = self.summaries.download(day.day_id, "UTC")
+        self.assertIn("2026-11-04 17-30-00 UTC", utc.filename)
+
+    def test_download_disposition_rejects_header_and_path_characters(self):
+        for name in ["", "bad\r\nX-Header: yes.zip", 'bad"name.zip', "parent/name.zip", "parent\\name.zip"]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                download_disposition(name)
+
+    def test_extreme_start_filename_uses_labelled_utc_without_changing_archived_records(self):
+        self.close()
+        for started, zone, stamp in [
+            ("0001-01-01T00:00:00Z", "America/Los_Angeles", "0001-01-01 00-00-00 UTC"),
+            ("9999-12-31T23:59:59Z", "Pacific/Kiritimati", "9999-12-31 23-59-59 UTC"),
+        ]:
+            with self.subTest(started=started, zone=zone):
+                day = self.summaries.start_day(
+                    day_id=str(uuid4()), started_at=started, name="Recorded clock limit",
+                )
+                self.summaries.finish_day(day.day_id, "manual")
+                before = self.store.snapshot(day.day_id, include_clock_observations=True)
+                download = self.summaries.download(day.day_id, zone)
+                self.assertEqual(download.filename, f"Recorded clock limit - {stamp} - BrewScribe.zip")
+                original_zip = download.path.read_bytes()
+                with zipfile.ZipFile(download.path) as bundle:
+                    summary = json.loads(bundle.read("summary.json"))
+                    self.assertEqual(summary["day"]["started_at"], day.started_at)
+                    self.assertEqual(summary["display_time_zone"], zone)
+                    original_html = bundle.read("summary.html")
+                self.assertEqual(self.summaries.view(day.day_id, zone).content, original_html)
+                self.assertEqual(download.path.read_bytes(), original_zip)
+                self.assertEqual(before, self.store.snapshot(day.day_id, include_clock_observations=True))
+                self.assertEqual(self.store.get_day(day.day_id).started_at, day.started_at)
+
+    def test_filename_keeps_dst_labels_and_does_not_hide_other_conversion_errors(self):
+        zone = display_zone("America/Los_Angeles")
+        for started, label in [
+            ("2026-11-01T08:30:00Z", "2026-11-01 01-30-00 PDT"),
+            ("2026-11-01T09:30:00Z", "2026-11-01 01-30-00 PST"),
+        ]:
+            with self.subTest(started=started):
+                day = SimpleNamespace(name="DST brew", started_at=started)
+                self.assertEqual(_download_filename(day, zone), f"DST brew - {label} - BrewScribe.zip")
+        with self.assertRaises(TypeError):
+            _download_filename(SimpleNamespace(name="Brew", started_at="2026-11-04T17:30:00Z"), object())
+
+    def test_corrupt_archived_report_view_is_an_explicit_storage_error(self):
+        self.close()
+        download = self.summaries.download(self.day_id)
+        download.path.write_bytes(b"not a ZIP")
+        with self.assertRaises(SummaryError):
+            self.summaries.view(self.day_id)
+
+    def test_temperature_csv_is_the_exact_frozen_archive_with_a_readable_filename(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n1970-01-01 00:01:00.000,151.0\n")
+        self.close()
+        issued = self.summaries.download(self.day_id)
+        with zipfile.ZipFile(issued.path) as bundle:
+            archived = bundle.read("temperatures.csv")
+        original_zip = issued.path.read_bytes()
+        before = self.store.snapshot(self.day_id, include_clock_observations=True)
+        self.append("2026-10-25 14:01:00.000,180.0\n")
+        status, download = self.service.handle(
+            "GET", self.path + "/summary/temperatures.csv?time_zone=America%2FLos_Angeles",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(download.content_type, "text/csv; charset=utf-8")
+        self.assertIn("2026-10-25 12-00-00 PDT", download.filename)
+        self.assertTrue(download.filename.endswith("BrewScribe temperatures.csv"))
+        self.assertEqual(download.path.read_bytes(), archived)
+        self.assertNotIn(b"180.0", archived)
+        self.assertEqual(issued.path.read_bytes(), original_zip)
+        self.assertEqual(before, self.store.snapshot(self.day_id, include_clock_observations=True))
+
+    def test_temperature_csv_uses_unicode_safety_and_the_same_extreme_date_fallback(self):
+        self.close()
+        original = 'Crème / IPA: "A"\r\n'
+        day = self.summaries.start_day(
+            day_id=str(uuid4()), started_at="0001-01-01T00:00:00Z", name=original,
+        )
+        self.append("1970-01-01 00:01:00.000,150.0\n")
+        self.summaries.finish_day(day.day_id, "manual")
+        download = self.summaries.temperature_csv(day.day_id, "America/Los_Angeles")
+        self.assertEqual(download.filename, "Crème IPA A - 0001-01-01 00-00-00 UTC - BrewScribe temperatures.csv")
+        self.assertIn("filename*=UTF-8''Cr%C3%A8me%20IPA%20A", download_disposition(download.filename))
+        self.assertEqual(self.store.get_day(day.day_id).name, original)
+        self.assertEqual(self.store.get_day(day.day_id).started_at, day.started_at)
+
+    def test_temperature_csv_reports_active_missing_and_corrupt_archives_explicitly(self):
+        with self.assertRaises(APIError) as active:
+            self.service.handle("GET", self.path + "/summary/temperatures.csv")
+        self.assertEqual(active.exception.status, 409)
+        self.close()
+        with self.assertRaises(APIError) as empty:
+            self.service.handle("GET", self.path + "/summary/temperatures.csv")
+        self.assertEqual(empty.exception.status, 404)
+        self.assertIn("No archived temperature rows", str(empty.exception))
+        with self.assertRaises(APIError) as missing:
+            self.service.handle("GET", f"/api/days/{uuid4()}/summary/temperatures.csv")
+        self.assertEqual(missing.exception.status, 404)
+        folder = self.summaries._folder(self.day_id)
+        (folder / "temperatures.csv").write_bytes(b"tampered")
+        with self.assertLogs("cbpi4_BrewScribe.service", level="ERROR"), self.assertRaises(APIError) as corrupt:
+            self.service.handle("GET", self.path + "/summary/temperatures.csv")
+        self.assertEqual(corrupt.exception.status, 503)
+
+    def test_temperature_csv_rejects_bad_queries_and_writes(self):
+        self.close()
+        for query in ["?time_zone=NoSuch/Zone", "?time_zone=UTC&time_zone=UTC", "?other=UTC"]:
+            with self.subTest(query=query), self.assertRaises(APIError) as invalid:
+                self.service.handle("GET", self.path + "/summary/temperatures.csv" + query)
+            self.assertEqual(invalid.exception.status, 400)
+        with self.assertRaises(APIError) as writing:
+            self.service.handle("POST", self.path + "/summary/temperatures.csv", {})
+        self.assertEqual(writing.exception.status, 405)
 
     def test_volume_spot_checks_show_actual_change_and_interval_not_a_runoff_rate(self):
         for milliseconds, stages in [(2134, ("post_boil", "transfer")), (2134, ("boil", "boil")), (120000, ("pre_boil", "post_boil"))]:

@@ -5,8 +5,11 @@ import {isDeepStrictEqual} from "node:util";
 
 const args = process.argv.slice(2), reportOnly = args[0] === "--report", kettleOnly = args[0] === "--kettle-defaults", recipeOnly = args[0] === "--recipe-follow";
 const additionsOnly = args[0] === "--additions";
-const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly || additionsOnly ? args.slice(1) : args;
-if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults|--recipe-follow|--additions] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
+const navigationOnly = args[0] === "--navigation";
+const hopsOnly = args[0] === "--hops";
+const finishedReviewOnly = args[0] === "--finished-review";
+const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly || additionsOnly || navigationOnly || hopsOnly || finishedReviewOnly ? args.slice(1) : args;
+if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults|--recipe-follow|--additions|--navigation|--hops|--finished-review] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
 const origin = reportOnly ? null : new URL(fixture).origin;
 if (!reportOnly && !["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("Use a private localhost fixture.");
 if (reportOnly && (!isAbsolute(fixture) || /<script\b/i.test(await readFile(fixture, "utf8")))) throw new Error("Offline report must be an absolute script-free local file.");
@@ -30,6 +33,8 @@ await new Promise((resolve, reject) => {
 });
 let next = 0, session, acceptDialogs = true;
 const pending = new Map(), dialogs = [], requests = [], pageErrors = [];
+const downloads = [], downloadProgress = new Map(), responses = [];
+const pausedRequests = [];
 const call = (method, params = {}, sessionId = session) => new Promise((resolve, reject) => {
   const id = ++next, timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 300000);
   pending.set(id, {resolve: result => { clearTimeout(timer); resolve(result); }, reject: error => { clearTimeout(timer); reject(error); }});
@@ -48,6 +53,10 @@ socket.addEventListener("message", event => {
   else if (message.method === "Runtime.exceptionThrown") {
     pageErrors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
   }
+  else if (message.method === "Browser.downloadWillBegin") downloads.push(message.params);
+  else if (message.method === "Browser.downloadProgress") downloadProgress.set(message.params.guid, message.params);
+  else if (message.method === "Network.responseReceived") responses.push(message.params.response);
+  else if (message.method === "Fetch.requestPaused") pausedRequests.push(message.params);
 });
 socket.addEventListener("close", () => { for (const request of pending.values()) request.reject(new Error("Private browser closed")); pending.clear(); });
 const evaluate = async expression => {
@@ -56,6 +65,9 @@ const evaluate = async expression => {
   return result.result.value;
 };
 const stateExpression = `(async()=>{const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/");try{return await s.localState(db);}finally{db.close();}})()`;
+const stageDriverSource = (await readFile(new URL("./browser_stage_helpers.js", import.meta.url), "utf8"))
+  .replace(/^export /gm, "");
+const chooseByArrows = stage => evaluate(`(async()=>{${stageDriverSource}\nawait chooseWorksheet(${JSON.stringify(stage)});return true;})()`);
 const check = (condition, message) => { if (!condition) throw new Error(message); };
 const shot = async name => {
   if (!output) return;
@@ -94,7 +106,7 @@ try {
   await viewport(1280, 900);
   if (output) {
     await mkdir(join(output, "downloads"), {recursive: true});
-    await call("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: join(output, "downloads")}, undefined);
+    await call("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: join(output, "downloads"), eventsEnabled: true}, undefined);
   } else await call("Browser.setDownloadBehavior", {behavior: "deny"}, undefined);
   if (reportOnly) {
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
@@ -111,6 +123,211 @@ try {
     }
     check(!requests.some(url => /^https?:/.test(url)), "Offline report accessed the network");
     console.log(JSON.stringify({offlineReport: {passed: true, ...report, layouts}}));
+  } else if (finishedReviewOnly) {
+    const waitNative = async (condition, message) => {
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) { if (condition()) return; await sleep(40); }
+      throw new Error(message);
+    };
+    const point = async id => {
+      await evaluate(`document.getElementById(${JSON.stringify(id)}).scrollIntoView({block:"center"});true`);
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      return evaluate(`(()=>{const r=document.getElementById(${JSON.stringify(id)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    };
+    const suite = async name => evaluate(`(async()=>{const s=await import("/__tests__/finished-review.js");return s.runFinishedReviewCase(${JSON.stringify(name)});})()`);
+    await call("Page.navigate", {url: origin + "/"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Finished-review app did not load");
+    let result = await suite("setup");
+    await click(await point("close"));
+    result = await suite("closed");
+    const beforeReviewDownloads = downloads.length;
+    await shot("review-finished-native-target");
+    await click(await point("review-finished"));
+    result = await suite("assert-report");
+    check(downloads.length === beforeReviewDownloads &&
+      !requests.some(url => url.includes("/summary/download")), "Review forced a download or a ZIP request");
+    const htmlResponse = responses.find(response => response.url.includes("/summary/view"));
+    check(htmlResponse?.mimeType === "text/html", "The report view did not return HTML");
+    const header = (response, name) => Object.entries(response.headers).find(([key]) => key.toLowerCase() === name)?.[1] || "";
+    check(header(htmlResponse, "cache-control").includes("no-store") &&
+      header(htmlResponse, "content-security-policy").includes("frame-ancestors 'self'"),
+      "The report view lost its scoped cache/framing policy");
+    const collapsedHeight = await evaluate('document.getElementById("finished-report-frame").clientHeight');
+    await evaluate('document.getElementById("finished-report-frame").contentDocument.querySelector("details").open=true;true');
+    await waitFor(`document.getElementById("finished-report-frame").clientHeight>${collapsedHeight}`,
+      "Expanded report details are clipped by the inline viewer");
+    await evaluate('document.getElementById("finished-report-frame").contentDocument.querySelector("details").open=false;true');
+    const layouts = [];
+    for (const width of [1280, 768, 390, 320]) {
+      await viewport(width, 1000);
+      await evaluate('document.getElementById("finished-report-heading").scrollIntoView({block:"start"});true');
+      await sleep(100);
+      const layout = await evaluate('(()=>{const f=document.getElementById("finished-report-frame"),d=f.contentDocument;return {width:innerWidth,content:document.documentElement.scrollWidth,frameWidth:f.clientWidth,reportWidth:d.documentElement.scrollWidth,frameHeight:f.clientHeight,reportHeight:d.documentElement.scrollHeight,scripts:d.scripts.length};})()');
+      check(layout.content <= width + 1 && layout.reportWidth <= layout.frameWidth + 1 &&
+        layout.frameHeight >= layout.reportHeight - 2 && !layout.scripts, `Report overflow/clipping/scripts at ${width}`);
+      layouts.push(layout); await shot(`inline-report-${width}`);
+    }
+    // Both optional downloads must remain meaningful, while the review itself requested none.
+    await viewport(1280, 900);
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    await evaluate('(()=>{const f=document.getElementById("finished-report-frame"),a=[...f.contentDocument.querySelectorAll("a")].find(a=>a.href.includes("/summary/temperatures.csv"));a.scrollIntoView({block:"center"});return true;})()');
+    await shot("optional-temperature-download-target");
+    const csvPoint = await evaluate('(()=>{const f=document.getElementById("finished-report-frame"),a=[...f.contentDocument.querySelectorAll("a")].find(a=>a.href.includes("/summary/temperatures.csv")),p=f.getBoundingClientRect(),r=a.getBoundingClientRect();return {x:p.x+f.clientLeft+r.x+r.width/2,y:p.y+f.clientTop+r.y+r.height/2};})()');
+    check(await evaluate(`document.elementFromPoint(${csvPoint.x},${csvPoint.y})===document.getElementById("finished-report-frame")`),
+      "The native CSV link moved outside the inline report hit target");
+    await click(csvPoint);
+    await waitNative(() => downloads.some(item => item.suggestedFilename.endsWith(".csv")), "Native CSV link did not download");
+    const csv = downloads.find(item => item.suggestedFilename.endsWith(".csv"));
+    await waitNative(() => downloadProgress.get(csv.guid)?.state === "completed", "CSV download did not finish");
+    check(csv.suggestedFilename.includes(result.name) && csv.suggestedFilename.includes("2025-07-14") &&
+      !csv.suggestedFilename.includes(result.firstId), "CSV filename is not based on the recorded brew/date");
+    await click(await point("download"));
+    await waitNative(() => downloads.some(item => item.suggestedFilename.endsWith(".zip")), "Optional ZIP did not download");
+    const zip = downloads.find(item => item.suggestedFilename.endsWith(".zip"));
+    await waitNative(() => downloadProgress.get(zip.guid)?.state === "completed", "ZIP download did not finish");
+    check(zip.suggestedFilename.includes(result.name) && zip.suggestedFilename.includes("2025-07-14") &&
+      !zip.suggestedFilename.includes(result.firstId), "ZIP filename is not based on the recorded brew/date");
+    await evaluate('document.getElementById("log-tools").open=true;true');
+    await click(await point("backup"));
+    await waitNative(() => downloads.some(item => item.suggestedFilename.endsWith(".json")), "Optional local backup did not download");
+    const backup = downloads.find(item => item.suggestedFilename.endsWith(".json"));
+    await waitNative(() => downloadProgress.get(backup.guid)?.state === "completed", "Local backup did not finish");
+    check(backup.suggestedFilename.includes(result.name) && backup.suggestedFilename.includes("2025-07-14") &&
+      !backup.suggestedFilename.includes(result.firstId), "Local backup filename is still an opaque ID");
+    const downloadedCsv = await readFile(join(output, "downloads", csv.suggestedFilename), "utf8");
+    check(downloadedCsv.includes("1970-01-01 00:01:00") && !downloadedCsv.includes("999"), "CSV changed raw clock text or included a post-finish point");
+    result = await suite("second-day");
+    result = await suite("open-second");
+    result = await suite("open-first");
+    // A genuine failed iframe response must be explicit, not a forever spinner or a forced ZIP.
+    await call("Fetch.enable", {patterns: [{urlPattern: `${origin}/api/days/${result.firstId}/summary/view*`, requestStage: "Request"}]});
+    const pausedBefore = pausedRequests.length;
+    await click(await point("refresh-report"));
+    await waitNative(() => pausedRequests.length > pausedBefore, "Report refresh was not intercepted");
+    await call("Fetch.fulfillRequest", {requestId: pausedRequests.at(-1).requestId, responseCode: 503,
+      responseHeaders: [{name: "Content-Type", value: "text/html"}],
+      body: Buffer.from("<!doctype html><p>Private simulated report failure</p>").toString("base64")});
+    await waitFor('!document.getElementById("finished-report-error").hidden && document.getElementById("review-local").open',
+      "Failed report did not explain the error and retain local entries");
+    await call("Fetch.disable");
+    await click(await point("refresh-report"));
+    await waitFor(`!document.getElementById("finished-report-frame").hidden && document.getElementById("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId===${JSON.stringify(result.firstId)}`,
+      "Report retry did not recover");
+    await call("Fetch.enable", {patterns: [{urlPattern: `${origin}/api/days/${result.firstId}/summary/view*`, requestStage: "Request"}]});
+    const wrongBefore = pausedRequests.length;
+    await click(await point("refresh-report"));
+    await waitNative(() => pausedRequests.length > wrongBefore, "Wrong-report fixture did not intercept");
+    await call("Fetch.fulfillRequest", {requestId: pausedRequests.at(-1).requestId, responseCode: 200,
+      responseHeaders: [{name: "Content-Type", value: "text/html"}],
+      body: Buffer.from(`<!doctype html><main data-brewscribe-report="1" data-day-id="${result.secondId}">Wrong private fixture report</main>`).toString("base64")});
+    await waitFor('document.getElementById("finished-report-frame").hidden && document.getElementById("finished-report-error").textContent.includes("different brew day")',
+      "A wrong-day report was silently displayed");
+    await call("Fetch.disable");
+    await click(await point("refresh-report"));
+    await waitFor(`!document.getElementById("finished-report-frame").hidden && document.getElementById("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId===${JSON.stringify(result.firstId)}`,
+      "Wrong-day rejection did not recover to the selected report");
+    await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("offline"));true');
+    await waitFor('document.getElementById("status").textContent.includes("Offline")', "Report fixture did not go offline");
+    await click(await point("refresh-report"));
+    check(await evaluate('!document.getElementById("finished-report-frame").hidden'), "Offline Refresh discarded an already loaded report");
+    result = await suite("offline-second");
+    await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("online"));true');
+    await waitFor(`!document.getElementById("finished-report-frame").hidden && document.getElementById("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId===${JSON.stringify(result.secondId)}`,
+      "Offline historical review did not reconnect to the correct report");
+    const evidence = {...result, layouts, nativeReviewNoDownload: true, downloads,
+      nativeCsvExactArchive: true, iframeRetry: true, crossLog: true, wrongDayRejected: true,
+      expandingDetailsResize: true, offlineReconnect: true,
+      unrecordedDraftRecovered: true};
+    check(!pageErrors.length, `Unexpected report-viewer exception: ${pageErrors.join("; ")}`);
+    if (output) await writeFile(join(output, "finished-review-evidence.json"), JSON.stringify(evidence, null, 2));
+    console.log(JSON.stringify({finishedReview: {passed: true, checks: result.checks,
+      nativeReviewNoDownload: true, downloads: downloads.map(item => item.suggestedFilename), crossLog: true, offlineReconnect: true}}));
+  } else if (hopsOnly) {
+    await call("Page.navigate", {url: origin + "/"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Hop-plan app did not load");
+    let result;
+    for (const name of ["recipe-plan", "draft-and-whirlpool", "new-definition"]) {
+      result = await evaluate(`(async()=>{const suite=await import("/__tests__/hops.js");return suite.runHopCase(${JSON.stringify(name)});})()`);
+      await evaluate('document.getElementById("hops-area").scrollIntoView({block:"start"});true');
+      await shot(`recipe-hops-${name}`);
+    }
+    await viewport(390, 800);
+    await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await waitFor('document.getElementById("status").textContent.includes("Offline")', "Offline hop fixture did not settle");
+    await evaluate('document.activeElement?.blur();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const option = await evaluate('(()=>{const b=[...document.querySelectorAll("#recipe-hop-choices button")].find(b=>b.textContent.includes("Saaz"));b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+    await shot("recipe-hop-native-choice");
+    const settledOption = await evaluate('(()=>{const b=[...document.querySelectorAll("#recipe-hop-choices button")].find(b=>b.textContent.includes("Saaz")),r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+    check(await evaluate(`document.elementFromPoint(${settledOption.x},${settledOption.y})?.closest("button")?.textContent.includes("Saaz")`),
+      "The native recipe choice is obscured");
+    await click(settledOption);
+    await waitFor('document.getElementById("hop-name").value==="Saaz" && document.getElementById("hop-amount").value==="7.00 g"',
+      "Cached recipe choice did not fill its known name and amount offline");
+    await evaluate('document.getElementById("hop-amount").value="6 g";document.getElementById("hop-amount").dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("hop-amount").focus();document.getElementById("hop-amount").scrollIntoView({block:"start"});true');
+    await shot("recipe-hop-native-save-target");
+    const save = await evaluate('(()=>{const b=document.getElementById("save-hops").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
+    await click(save);
+    await waitFor(`(await ${stateExpression}).entries.some(e=>e.kind==="addition"&&e.pending&&e.data.name==="Saaz"&&e.data.amount===6)`,
+      "Actual offline hop amount was not saved");
+    const pending = (await evaluate(stateExpression)).entries.find(e => e.kind === "addition" && e.pending && e.data.name === "Saaz");
+    check(pending.data.recipe_link_id === result.linkId && pending.data.unit === "g", "Offline actual hop lost its confirmed source or unit");
+    const before = await evaluate("performance.timeOrigin");
+    await call("Page.reload");
+    await waitFor(`performance.timeOrigin!==${before} && [...document.querySelectorAll("#recipe-hop-choices button")].some(b=>b.textContent.includes("Saaz")) && !document.getElementById("recording-fields").disabled`,
+      "Recipe-hop expectations did not reopen from the saved offline recipe");
+    check(await evaluate('document.getElementById("hop-amount").value==="" && document.getElementById("hop-name").value===""'),
+      "Offline reload turned a planned addition into an unsaved actual entry");
+    await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("online"));true');
+    await waitFor(`!(await ${stateExpression}).commands.length && (await ${stateExpression}).entries.some(e=>e.entry_id===${JSON.stringify(pending.entry_id)}&&!e.pending)`,
+      "Offline actual hop did not receive an exact reconnect receipt");
+    const actual = (await evaluate(stateExpression)).entries.filter(e => e.entry_id === pending.entry_id);
+    check(actual.length === 1 && isDeepStrictEqual(actual[0].data, pending.data), "Reconnect changed or duplicated the actual hop");
+    const evidence = {...result, nativeRecipeChoice: true, offlineReload: true, exactReconnect: true,
+      actualOfflineEntry: pending};
+    if (output) await writeFile(join(output, "hop-evidence.json"), JSON.stringify(evidence, null, 2));
+    console.log(JSON.stringify({recipeHops: {passed: true, checks: result.checks, offlineReload: true, exactReconnect: true}}));
+  } else if (navigationOnly) {
+    console.log(JSON.stringify({navigationPhase: "opening-private-fixture"}));
+    await call("Page.navigate", {url: origin + "/"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Navigation app did not load");
+    let result = await evaluate('(async()=>{const suite=await import("/__tests__/navigation.js");return suite.runNavigationCase("already-started");})()');
+    console.log(JSON.stringify({navigationPhase: "started-recipe-navigation-accepted"}));
+    await evaluate('document.getElementById("previous-stage").scrollIntoView({block:"center"});true');
+    await shot("started-recipe-navigation");
+    const previous = await evaluate('(()=>{const b=document.getElementById("previous-stage").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
+    await click(previous);
+    result = await evaluate('(async()=>{const suite=await import("/__tests__/navigation.js");return suite.runNavigationCase("backfill-and-poll");})()');
+    console.log(JSON.stringify({navigationPhase: "earlier-capture-and-real-poll-accepted"}));
+    await shot("earlier-strike-after-live-progress");
+    result = await evaluate('(async()=>{const suite=await import("/__tests__/navigation.js");return suite.runNavigationCase("boundaries-and-copy");})()');
+    console.log(JSON.stringify({navigationPhase: "arrow-boundaries-and-copy-accepted"}));
+    const navigationChecks = result.checks;
+    result = await evaluate('(async()=>{const suite=await import("/__tests__/navigation.js");return suite.runNavigationCase("clutter-preview");})()');
+    const previews = [];
+    for (const [width, height] of [[1280, 900], [390, 1000], [320, 1000]]) {
+      await viewport(width, height);
+      await evaluate('document.getElementById("composer").scrollIntoView({block:"start"});true');
+      const visible = await evaluate('({width:innerWidth,content:document.documentElement.scrollWidth,contextSelector:!!document.getElementById("context"),recipeHistoryVisible:document.getElementById("recipe-work").checkVisibility()})');
+      check(visible.content <= width + 1 && !visible.contextSelector && !visible.recipeHistoryVisible,
+        "The simplified preview overflows or exposes the rejected controls");
+      previews.push(visible);
+      await shot(`simplified-boil-${width}`);
+    }
+    console.log(JSON.stringify({navigationPhase: "simplified-preview-captured"}));
+    await evaluate('(async()=>{const stages=await import("/__tests__/stages.js");await stages.chooseWorksheet("strike_water");return true;})()');
+    const beforeReload = await evaluate("performance.timeOrigin");
+    await call("Page.reload");
+    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("composer")?.dataset.context==="manual:strike_water" && document.getElementById("status").textContent.startsWith("Connected.")`,
+      "Reload returned the manually chosen earlier worksheet to the live recipe");
+    check(await evaluate('document.getElementById("volume").value==="" && document.getElementById("vessel").value==="nav-hlt"'),
+      "Reload invented a saved reading or moved the earlier vessel");
+    const evidence = {...result, checks: navigationChecks + result.checks, previews,
+      nativePrevious: true, actualPollPreservedEarlierDraft: true, earlierStageReload: true};
+    if (output) await writeFile(join(output, "navigation-evidence.json"), JSON.stringify(evidence, null, 2));
+    console.log(JSON.stringify({navigation: evidence}));
   } else if (additionsOnly) {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Additions app did not load");
@@ -126,13 +343,13 @@ try {
       views.push(placement); await shot(`strike-water-primary-${width}`);
     }
     await viewport(1280, 900);
-    await evaluate('document.getElementById("context").value="manual:mash_start";document.getElementById("context").dispatchEvent(new Event("change",{bubbles:true}));true');
+    await evaluate('(async()=>{const s=await import("/__tests__/stages.js");await s.chooseWorksheet("mash_start");return true;})()');
     await waitFor('document.getElementById("composer").dataset.context==="manual:mash_start"', "Mash phase did not select");
     const mash = await evaluate('(()=>{document.getElementById("phase-recording").scrollIntoView({block:"start"});const p=document.getElementById("ph").getBoundingClientRect(),a=document.getElementById("amount").getBoundingClientRect();return {ph:{top:p.top,bottom:p.bottom},amount:{top:a.top,bottom:a.bottom}};})()');
     check(mash.ph.top >= 0 && mash.ph.bottom <= 900 && mash.amount.top >= 0 && mash.amount.bottom <= 900,
       "Mash pH and acid quantity are not visible in the same desktop phase viewport");
     await shot("mash-ph-and-addition");
-    await evaluate('document.getElementById("context").value="manual:strike_water";document.getElementById("context").dispatchEvent(new Event("change",{bubbles:true}));true');
+    await evaluate('(async()=>{const s=await import("/__tests__/stages.js");await s.chooseWorksheet("strike_water");return true;})()');
     await waitFor('document.getElementById("composer").dataset.context==="manual:strike_water"', "Strike phase did not return");
     await viewport(390, 700);
     const campden = await evaluate('(()=>{const b=[...document.getElementById("water-presets").querySelectorAll("button")].find(b=>b.textContent==="Campden tablet");b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
@@ -308,7 +525,7 @@ try {
       await call("Input.dispatchKeyEvent", {type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code});
     };
     // An actual keyboard choice overrides the role; transfer still names the measured vessel.
-    await evaluate('document.getElementById("context").value="manual:transfer";document.getElementById("context").dispatchEvent(new Event("change",{bubbles:true}));true');
+    await chooseByArrows("transfer");
     await waitFor('document.getElementById("composer").dataset.context==="manual:transfer" && document.getElementById("vessel").value==="role-bk"', "Offline transfer lost its source default");
     await evaluate('document.getElementById("vessel").focus();true');
     await key("Home", 36); await key("ArrowDown", 40); await key("ArrowDown", 40);
@@ -387,7 +604,7 @@ try {
     const density = [];
     for (const width of [320,390,1280]) {
       await viewport(width, 1000);
-      density.push(await evaluate(`(()=>{for(const id of ["hops-area","notes-area","additions-area","more-ingredients","earlier-reminders"])document.getElementById(id).open=false;document.getElementById("composer").scrollIntoView({block:"start"});return {width:innerWidth,pageHeight:document.documentElement.scrollHeight,worksheetHeight:Math.round(document.getElementById("composer").getBoundingClientRect().height),recipeWithinWorksheet:document.getElementById("recipe-work").getBoundingClientRect().top-document.getElementById("composer").getBoundingClientRect().top};})()`));
+      density.push(await evaluate(`(()=>{for(const id of ["hops-area","notes-area","additions-area","more-ingredients","earlier-reminders","recipe-details"])document.getElementById(id).open=false;document.getElementById("composer").scrollIntoView({block:"start"});return {width:innerWidth,pageHeight:document.documentElement.scrollHeight,worksheetHeight:Math.round(document.getElementById("composer").getBoundingClientRect().height),recipeDetailsVisible:document.getElementById("recipe-work").checkVisibility()};})()`));
       await shot(`stage-work-${width}`);
     }
     console.log(JSON.stringify({density}));
@@ -398,7 +615,7 @@ try {
       for (const kind of ["readings", "addition", "hops", "note"]) {
         await evaluate(`(async()=>{
           const $=id=>document.getElementById(id),set=(id,v)=>{const n=$(id);n.value=v;n.dispatchEvent(new Event("input",{bubbles:true}));n.dispatchEvent(new Event("change",{bubbles:true}));};
-          set("context","manual:pre_boil");const until=Date.now()+20000;while($("composer").dataset.context!=="manual:pre_boil"){if(Date.now()>until)throw new Error("Native context failed");await new Promise(r=>setTimeout(r,40));}
+          const stages=await import("/__tests__/stages.js");await stages.chooseWorksheet("pre_boil");
           $("clear-readings").click();
           const kind=${JSON.stringify(kind)};
           if(kind==="readings")set("volume","20.125");
@@ -465,10 +682,10 @@ try {
     await waitFor(`performance.timeOrigin!==${beforeMissing} && document.getElementById("recording-context")?.textContent.includes("reminder is missing") && document.getElementById("status").textContent.startsWith("Connected.")`,
       "Stale remembered recipe context was guessed or hidden");
     await evaluate(`(()=>{const n=document.getElementById("note");n.value="Must not use an unavailable recipe link";n.dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("note-form").requestSubmit();return true;})()`);
-    await waitFor('document.getElementById("context").getAttribute("aria-invalid")==="true"', "Stale recipe context accepted an implicitly unlinked entry");
+    await waitFor('document.getElementById("stage-navigation").getAttribute("aria-invalid")==="true"', "Stale recipe context accepted an implicitly unlinked entry");
     await evaluate(`document.getElementById("note").value="";document.getElementById("note").dispatchEvent(new Event("input",{bubbles:true}));true`);
     // Restore the explicit recipe link, then reload: context persists but draft readings do not.
-    const expected = await evaluate(`(async()=>{const $=id=>document.getElementById(id);$("context").value="manual:mash_start";$("context").dispatchEvent(new Event("change",{bubbles:true}));const until=Date.now()+20000;while(!$("composer").dataset.context.startsWith("recipe:")){if(Date.now()>until)throw new Error("Remembered recipe context missing");await new Promise(r=>setTimeout(r,40));}const c=$("composer").dataset.context;$("note").value="Unsaved reload sentinel";$("note").dispatchEvent(new Event("input",{bubbles:true}));return {context:c,vessel:$("vessel").value};})()`);
+    const expected = await evaluate(`(async()=>{const $=id=>document.getElementById(id),s=await import("/__tests__/stages.js");await s.chooseWorksheet("mash_start");const until=Date.now()+20000;while(!$("composer").dataset.context.startsWith("recipe:")){if(Date.now()>until)throw new Error("Remembered recipe context missing");await new Promise(r=>setTimeout(r,40));}const c=$("composer").dataset.context;$("note").value="Unsaved reload sentinel";$("note").dispatchEvent(new Event("input",{bubbles:true}));return {context:c,vessel:$("vessel").value};})()`);
     const firstLoad = await evaluate("performance.timeOrigin");
     await call("Page.reload", {ignoreCache: false});
     await waitFor(`performance.timeOrigin!==${firstLoad} && document.getElementById("composer")?.dataset.context===${JSON.stringify(expected.context)} && document.getElementById("status").textContent.startsWith("Connected.")`, "Reload lost saved stage/recipe context");

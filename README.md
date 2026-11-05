@@ -2,11 +2,11 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev26`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev28`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
-triggers, hydrometer corrections, recipe imports, and calibration workflows remain planned.
+triggers, hydrometer corrections, full external recipe imports, and calibration workflows remain planned.
 The dashboard layout is provisional. There are no hardware-control functions.
 
 A loopback-only development HTTP API is available to exercise the server side
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the dev26 source, tests, and design
+This private repository contains the dev28 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -24,6 +24,63 @@ The design rationale and verified graduate/professional references are in
 keeps Volume, Gravity, and pH visible together, with independent additions
 and notes. The sections below describe the current behavior, limitations,
 local development server, and verification commands.
+
+### One recording stage, with recipe hop expectations (dev28)
+
+Previous and Next are the recording-stage controls; the duplicate context
+dropdown is removed. Opening BrewScribe after an active MashInStep still lets
+Previous return to Strike water. Recording earlier work does not rewind or
+operate CraftBeerPi, does not move an unfinished sample, and stays selected
+during polling/reload until the brewer explicitly follows the live step again.
+Old recipe observations and their advanced controls live behind one closed
+**Recipe details & history** disclosure after recording, not in front of it.
+
+Hop recording can use the confirmed recipe's explicit `Hop_N_text` additions,
+enabled first-wort text, and a named hop notification's unambiguous addition.
+For example, `6.00 oz Willamette` and `3.00 oz Citra` appear as choices beside
+the fields. The separate `Hop_N` timer value is never treated as a weight.
+Choosing a plan fills its name and explicit weight, then the brewer can adjust
+the actual amount and choose Save. It does not record an addition automatically,
+invent a packet alpha acid, infer a due-now alert or change the recipe.
+Replacing unfinished hop fields requires confirmation. Unclear weights remain
+visible as instructions rather than guessed values; source snapshots are unchanged.
+Plans work from the saved offline recipe and do not silently adopt a changed
+live recipe definition.
+
+### Review a finished brew day without downloading (dev28)
+
+**Review finished brew day** opens the report directly inside BrewScribe:
+the last received Volume, Gravity and pH readings with their actual stages,
+vessels and separate sample temperatures; archived temperature charts;
+calculations; and the brew-day entry timeline. These are recorded values,
+not inferred final readings. The report retains clock and completeness
+warnings, and section links let you move directly to the data you want.
+
+**Download summary ZIP** is optional. Its readable filename uses the saved
+brew name and the recorded brew start date/time in the requested display
+time zone, for example
+`West Coast IPA - 2026-11-04 09-30-00 PST - BrewScribe.zip`.
+It does not use today's live recipe or the download time. Names are made
+safe for filenames without changing the saved brew name; Unicode names are
+preserved through the HTTP download header and the browser's Save action.
+
+The report view uses the same archived HTML and original data as the ZIP,
+requires CraftBeerPi authentication when hosted there, permits no scripts
+or external requests, and is not stored in the service-worker cache.
+If disconnected or still sending the finished day's queued changes, the
+page shows the entries saved on this browser and explains why the full
+report is unavailable. Reconnection or **Refresh report** opens the report
+without requiring a ZIP. Reviewing never reopens or modifies the log.
+
+The optional temperature CSV uses the exact archived bytes and its own readable
+recorded-name/date filename. The local JSON backup also has a recorded-name/date
+filename, explicitly labelled UTC. When an extreme recorded instant cannot be
+represented in the requested display zone, filenames use the same instant in
+UTC and say UTC; no record clock is repaired or replaced with the current time.
+Unrecorded tab fields are available separately for copying, not silently included
+in the finished report. An already loaded report stays visible through a lost
+connection, and switching to another offline day shows only that day's cached
+entries until its actual report can load.
 
 ### Water treatment in the phase view and remembered shortcuts (dev26)
 
@@ -999,6 +1056,14 @@ The phase-additions check uses another fresh fixture/profile:
 node .\tests\browser_headless.mjs --additions <private-fixture-url> <private-profile-DevToolsActivePort> <owned-artifact-directory>
 ```
 
+The same fresh-fixture runner also supports `--navigation` for the started-recipe/
+earlier-strike/arrow-boundary proofread and `--hops` for expected versus actual hop
+amounts, changed recipes, unfinished fields and offline capture. For
+`--finished-review`, start `browser_runner.py` with `--temperature-fixture` to
+exercise only synthetic retained log segments. That suite checks actual Review
+without a download/ZIP request, optional Unicode CSV/ZIP/JSON filenames, report
+resizing, exact archived CSV, wrong-day/error rejection and offline recovery.
+
 It measures Campden beside the strike description at 1280/768/390/320 widths,
 mash pH beside acid quantity at 1280x900, native Campden recording, promotion
 from More without unit reinterpretation, the next actual brew day, real
@@ -1079,6 +1144,10 @@ The API currently supports:
 - `GET /api/days/{day_id}/prompts` for shared recipe checkpoints
 - `POST /api/days/{day_id}/prompts` with `prompt_id` to dismiss a reminder
 - `GET /api/days/{day_id}/summary` after close, returning archive status/warnings
+- `GET /api/days/{day_id}/summary/view?time_zone=<IANA>` after close, returning
+  the exact archived script-free HTML with scoped same-origin framing and no-store
+- `GET /api/days/{day_id}/summary/temperatures.csv?time_zone=<IANA>` after close,
+  returning the exact archived CSV as an optional meaningfully named download
 - `GET /api/days/{day_id}/summary/download` after close, returning the ZIP attachment
 
 Each entry carries `entry_id`, `kind`, `occurred_at`, `source_id`, and `data`.

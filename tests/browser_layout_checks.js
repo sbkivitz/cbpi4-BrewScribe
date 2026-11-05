@@ -28,7 +28,7 @@ try {
       check(parseFloat(view.getComputedStyle(control).fontSize) >= 16, `${control.id} text is below 16px at ${width}`);
     }
     check(["volume", "gravity", "ph"].every(id => visible($(id))), "A fixed-purpose reading field was hidden");
-    const mash = ["manual:mash_start", "manual:mash_end", "manual:mash"].includes($("context").value);
+    const mash = ["mash_start", "mash_end", "mash"].includes($("composer").dataset.stage);
     const order = mash ? ["ph", "volume", "gravity"] : ["volume", "gravity", "ph"];
     const groups = order.map(id => $(`${id}-group`).getBoundingClientRect());
     check(groups[0].top < groups[1].top && groups[1].top < groups[2].top,

@@ -13,9 +13,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .service import APIError, BrewDayService
-from .assets import Asset, CONTENT_SECURITY_POLICY
+from .assets import Asset
 from .store import BrewDayStore
-from .summary import Download, SummaryManager
+from .summary import Download, SummaryManager, download_disposition
 from .temperature_logs import TemperatureLogs
 from .host import ReadOnlyCraftBeerPi
 
@@ -91,8 +91,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(status)
             self.send_header("Content-Type", value.content_type)
             self.send_header("Content-Length", str(len(value.content)))
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            self.send_header("Cache-Control", value.cache_control)
+            self.send_header("Content-Security-Policy", value.content_security_policy)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
@@ -109,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(status)
                 self.send_header("Content-Type", value.content_type)
                 self.send_header("Content-Length", str(os.fstat(source.fileno()).st_size))
-                self.send_header("Content-Disposition", f'attachment; filename="{value.filename}"')
+                self.send_header("Content-Disposition", download_disposition(value.filename))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()

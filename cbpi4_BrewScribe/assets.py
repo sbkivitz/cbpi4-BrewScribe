@@ -26,6 +26,8 @@ ASSETS = {
 class Asset:
     content: bytes
     content_type: str
+    content_security_policy: str = CONTENT_SECURITY_POLICY
+    cache_control: str = "no-cache"
 
 
 def read_asset(path: str) -> Optional[Asset]:

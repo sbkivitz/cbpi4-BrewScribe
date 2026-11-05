@@ -1,5 +1,6 @@
 // Fresh private browser_runner.py origin only. Exercises real DOM, API and IndexedDB.
 import * as storage from "/storage.js";
+import {chooseWorksheet, currentStage} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let assertionCount = 0;
 const check = (condition, message) => { assertionCount++; if (!condition) throw new Error(message); };
@@ -60,8 +61,10 @@ try {
   check(!$("start-panel").hidden && $("selected-log").hidden && $("brew-workspace").hidden &&
     $("start-panel").compareDocumentPosition($("log-history")) & Node.DOCUMENT_POSITION_FOLLOWING,
     "A fresh page is headed by a previous brew log instead of the primary new-day action");
-  check($("recipe-work").closest("#composer") && $("recipe-work").compareDocumentPosition($("entry-form")) & Node.DOCUMENT_POSITION_FOLLOWING,
-    "Recipe reminders are not beside stage work");
+  check($("recipe-work").closest("#recipe-details") && !$("recipe-details").open &&
+    !$("entry-form").contains($("recipe-details")) &&
+    $("recipe-work").compareDocumentPosition($("entry-form")) & Node.DOCUMENT_POSITION_PRECEDING,
+    "Recipe history is still ahead of the actual recording work");
   check($("acid-strength-help").textContent.includes("strength unknown") && !$("acid-strength-help").hidden,
     "Acid instructions depend on a clipped placeholder");
   for (const [unit, number] of [["volume-unit", "volume"], ["instrument", "gravity"], ["scale", "gravity"],
@@ -103,8 +106,8 @@ try {
     "Scale confirmation changed actual reading");
   $("clear-readings").click();
   const choose = async stage => {
-    input("context", stage ? `manual:${stage}` : "general");
-    await wait(() => $("context").value === (stage ? `manual:${stage}` : "general") &&
+    await chooseWorksheet(stage);
+    await wait(() => currentStage() === (stage || "") &&
       ($("composer").dataset.context === (stage ? `manual:${stage}` : "general") ||
         (stage && $("composer").dataset.context.startsWith("recipe:") && $("composer").dataset.context.endsWith(`:${stage}`))), `Choose ${stage}`);
   };
@@ -114,7 +117,7 @@ try {
   };
   const navigate = async (direction, stage) => {
     $(`${direction}-stage`).click();
-    await wait(() => $("context").value === `manual:${stage}`, `${direction} did not reach ${stage}`);
+    await wait(() => currentStage() === stage, `${direction} did not reach ${stage}`);
   };
   const preset = async name => {
     $("additions-area").open = true;
@@ -154,8 +157,8 @@ try {
   await choose("strike_water");
   await wait(() => $("vessel").value === "test-hlt" && $("additions-area").open, "Strike water did not open additions or resolve HLT");
   check($("gravity-temperature-unit").value === "f" && $("ph-temperature-unit").value === "f", "Fresh samples do not default to explicit browser F preference");
-  check([...$("context").options].length === 10 && ![...$("context").options].some(o => o.value.startsWith("recipe:")),
-    "The stage choice grows with look-alike recipe options");
+  check(!$("context") && document.querySelectorAll(".stage-actions").length === 1,
+    "A duplicate stage selector still competes with the arrows");
   input("amount", "2.5");
   $("addition-name").focus();
   $("addition-name").value = " Lactic acid (88%)";
@@ -496,7 +499,7 @@ try {
   const reminder = $("recipe-prompts").querySelector(".recipe-reminder").dataset.promptId;
   $("recipe-prompts").querySelector("button").click();
   await wait(() => $("composer").dataset.context.startsWith(`recipe:${reminder}:`), "Reminder link not selected explicitly");
-  check($("context").value === "manual:mash_start", "Recipe link added a duplicate stage option");
+  check(currentStage() === "mash_start" && !$("context"), "Recipe link added a duplicate stage selector");
   const linked = (await save("note", {note: "Actual linked mash observation"}))[0];
   check(linked.data.recipe_prompt_id === reminder &&
     document.querySelector(`[data-prompt-id="${reminder}"]`).dataset.addressed === "true" &&

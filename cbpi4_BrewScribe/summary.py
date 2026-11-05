@@ -10,18 +10,23 @@ import math
 import os
 import tempfile
 import threading
+import re
+import unicodedata
 import zipfile
 from collections import defaultdict
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from uuid import UUID
+from urllib.parse import quote
 
 from . import __version__
+from .assets import Asset
 from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
 from .report import display_zone, render_report
-from .store import BrewDayStore, ConflictError
+from .store import BrewDayStore, ConflictError, NotFoundError
 from .temperature_graphs import render_temperature_graphs
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 
@@ -35,6 +40,29 @@ class Download:
     path: Path
     content_type: str
     filename: str
+
+
+def download_disposition(filename: str) -> str:
+    if not filename or any(ord(char) < 32 or ord(char) == 127 or char in '"\\/' for char in filename):
+        raise ValueError("Invalid summary download filename")
+    fallback = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode("ascii")
+    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
+
+
+def _download_filename(day, zone) -> str:
+    name = "".join(
+        " " if unicodedata.category(char).startswith("C") or char in '<>:"/\\|?*' else char
+        for char in unicodedata.normalize("NFC", day.name)
+    )
+    name = " ".join(name.split()).strip(" .")[:100].rstrip(" .") or "Brew day"
+    recorded_start = datetime.fromisoformat(day.started_at.replace("Z", "+00:00"))
+    try:
+        started = recorded_start.astimezone(zone)
+    except OverflowError:
+        started = recorded_start.astimezone(timezone.utc)
+    stamp = f"{started.year:04d}-{started.month:02d}-{started.day:02d} {started:%H-%M-%S}"
+    zone_name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "-", started.tzname() or "UTC")
+    return f"{name} - {stamp} {zone_name} - BrewScribe.zip"
 
 
 def _sha256(path: Path) -> str:
@@ -221,6 +249,7 @@ class SummaryManager:
             "status": "ready_with_warnings" if manifest["warnings"] else "ready",
             **manifest,
             "download_url": f"/api/days/{day_id}/summary/download",
+            "view_url": f"/api/days/{day_id}/summary/view",
         }
 
     @staticmethod
@@ -365,9 +394,10 @@ class SummaryManager:
             final = folder / (
                 f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}{zone_suffix}.zip"
             )
-            filename = f"brewscribe-{day_id}.zip"
+            filename = _download_filename(snapshot["day"], zone)
             if final.is_file():
                 return Download(final, "application/zip", filename)
+
             try:
                 temperature_graphs = render_temperature_graphs(folder / "temperatures.csv", temperature_manifest)
             except (csv.Error, UnicodeDecodeError, ValueError) as error:
@@ -394,6 +424,38 @@ class SummaryManager:
             finally:
                 temporary.unlink(missing_ok=True)
             return Download(final, "application/zip", filename)
+
+    def view(self, day_id: str, time_zone: str = "UTC") -> Asset:
+        download = self.download(day_id, time_zone)
+        try:
+            with zipfile.ZipFile(download.path) as bundle:
+                content = bundle.read("summary.html")
+        except (zipfile.BadZipFile, KeyError) as error:
+            raise SummaryError("The archived brew-day report could not be read; retry the review.") from error
+        return Asset(
+            content,
+            "text/html; charset=utf-8",
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'self'",
+            "no-store",
+        )
+
+    def temperature_csv(self, day_id: str, time_zone: str = "UTC") -> Download:
+        try:
+            zone = display_zone(time_zone)
+        except RuntimeError as error:
+            raise SummaryError(str(error)) from error
+        with self._lock:
+            manifest = self.prepare(day_id)
+            if not manifest["row_count"]:
+                raise NotFoundError("No archived temperature rows are available for this brew day.")
+            day = self.store.get_day(day_id)
+            filename = _download_filename(day, zone).removesuffix(".zip") + " temperatures.csv"
+            return Download(
+                self._folder(day_id) / "temperatures.csv",
+                "text/csv; charset=utf-8",
+                filename,
+            )
 
     @staticmethod
     def _zip_text(bundle, name: str, text: str):

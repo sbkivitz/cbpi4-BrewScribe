@@ -39,8 +39,8 @@
       <p id="finished-state" role="status"></p>
       <p id="finished-detail" class="muted"></p>
       <div class="actions">
-        <button id="download-finished" class="secondary" type="button" disabled>Download finished-day summary</button>
-        <button id="review-finished" class="secondary" type="button">Review finished brew day</button>
+        <button id="review-finished" type="button">Review finished brew day</button>
+        <button id="download-finished" class="secondary" type="button" disabled>Download summary ZIP (optional)</button>
       </div>
     </div>
   </section>
@@ -63,12 +63,12 @@
         <button id="follow-current-step" class="secondary" type="button" hidden>Follow current recipe step</button>
         <button id="stop-following" class="quiet" type="button" hidden>Stop following recipe</button>
       </div>
-      <p class="muted">Confirm once for this brew day. New entries keep their recipe association. You can choose a different worksheet; unfinished fields and saved records are never moved.</p>
+      <p id="recipe-link-help" class="muted">The recipe is confirmed once for this brew day. New entries keep that association; stage arrows select recording worksheets without operating CraftBeerPi.</p>
     </section>
     <div class="actions">
       <button id="close" class="secondary caution" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
       <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
-      <button id="download" class="secondary" type="button" disabled hidden>Download summary ZIP</button>
+      <button id="download" class="secondary" type="button" disabled hidden aria-label="Download summary ZIP (optional)">Download ZIP</button>
     </div>
     <p id="finish-help" class="muted" hidden>Finishes this log only. It does not stop CraftBeerPi or your equipment.</p>
     <p id="summary-state" class="muted"></p>
@@ -83,6 +83,33 @@
     </details>
   </section>
 
+  <section id="finished-report" class="card finished-report" aria-labelledby="finished-report-heading" hidden>
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">YOUR BREW DAY</p>
+        <h2 id="finished-report-heading" tabindex="-1">Finished brew-day report</h2>
+      </div>
+      <div id="report-actions" class="actions">
+        <button id="refresh-report" class="secondary" type="button" aria-label="Refresh report">Refresh</button>
+      </div>
+    </div>
+    <p id="finished-report-status" role="status">Opening your brew-day report...</p>
+    <p id="finished-report-error" role="alert" hidden></p>
+    <iframe id="finished-report-frame" title="Finished brew-day readings, charts and entries"
+      sandbox="allow-same-origin allow-downloads" referrerpolicy="no-referrer" hidden></iframe>
+    <details id="review-local">
+      <summary>Entries saved on this browser</summary>
+      <p class="muted">These are this browser's saved entries, including any waiting to send.
+        Archived temperature charts need a connection to BrewScribe.</p>
+      <ol id="review-local-entries" class="review-local-entries"></ol>
+    </details>
+    <details id="review-unsaved" hidden>
+      <summary>Unrecorded fields from this tab</summary>
+      <p class="notice">These fields are not in the report. Copy anything you need before refreshing or closing this page.</p>
+      <div id="review-unsaved-fields"></div>
+    </details>
+  </section>
+
   <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
     <h2 id="log-history-title">Saved brew days</h2>
     <label for="days">Choose a brew day to review</label>
@@ -93,18 +120,17 @@
 
   <div id="brew-workspace" class="brew-workspace" hidden>
     <div class="record-column">
-      <section id="composer" class="card composer" aria-labelledby="record-heading" tabindex="-1">
+      <section id="composer" class="card composer" aria-labelledby="stage-title" tabindex="-1">
         <div class="section-heading">
-          <div><h2 id="record-heading">Stage worksheet</h2></div>
-          <a id="jump-history" class="secondary-link" href="#history-heading">Review recent entries</a>
+          <div><h2 id="stage-title" tabindex="-1">General entry</h2></div>
+          <a id="jump-history" class="secondary-link" href="#history-heading">Recent entries</a>
         </div>
         <p id="recording-availability" class="notice">Start a brew log above to record your first entry.</p>
           <fieldset id="recording-fields" disabled>
             <legend class="sr-only">Stage readings, additions and notes</legend>
-            <nav class="stage-navigation" aria-label="Brew-day stage navigation" aria-describedby="stage-navigation-help">
+            <nav id="stage-navigation" class="stage-navigation" aria-label="Brew-day stage navigation" aria-describedby="stage-navigation-help" tabindex="-1">
               <p id="stage-position" class="eyebrow">NO STAGE SELECTED</p>
-              <h3 id="stage-title" tabindex="-1">General entry</h3>
-              <div class="stage-actions">
+              <div id="stage-actions" class="stage-actions">
                 <button id="previous-stage" type="button" class="secondary" disabled>Previous stage</button>
                 <button id="next-stage" type="button" class="secondary">Next stage</button>
               </div>
@@ -121,15 +147,13 @@
               <p id="stage-records" class="muted">Choose a stage to see its recorded entries.</p>
             </nav>
             <div class="context-field">
-              <label for="context">Brew-day stage <span class="optional">(optional)</span></label>
-              <select id="context" aria-describedby="recording-context"><option value="">General entry - no checkpoint</option></select>
-              <div class="context-description">
+              <div id="recipe-context-tools" class="context-description">
                 <p id="recording-context" class="muted" hidden></p>
                 <button id="clear-context" type="button" class="quiet" hidden>Clear checkpoint</button>
               </div>
               <p id="context-status" class="muted" role="status"></p>
               <section id="recipe-work" class="recipe-work" aria-labelledby="recipe-heading">
-                <div class="section-heading"><h3 id="recipe-heading">Recipe reminders</h3><span id="prompt-count" class="badge">0</span></div>
+                <div class="section-heading"><h3 id="recipe-heading">Recipe history</h3><span id="prompt-count" class="badge" hidden>0</span></div>
                 <p id="recipe-status" class="muted"></p>
                 <div id="recipe-prompts"></div>
                 <p id="recipe-reference-summary" class="muted" hidden></p>
@@ -156,7 +180,7 @@
           <div id="phase-recording" class="phase-recording">
           <div id="phase-additions-slot"></div>
           <form id="entry-form" novalidate aria-label="Volume, gravity and pH readings">
-            <p class="muted">Type a reading, use its slider, or adjust with −/+. Save one or several together; nothing is recorded until you choose Save.</p>
+            <p class="muted">Record what you measured. Blank fields are not saved.</p>
             <div id="reading-actions" class="save-row" role="group" aria-label="Reading actions">
               <button id="save" type="submit" disabled aria-describedby="reading-destination">Save readings</button>
               <button id="clear-readings" type="button" class="quiet" aria-label="Clear unsaved readings">Clear</button>
@@ -178,7 +202,9 @@
                 <div id="flow-plot">
                   <div class="flow-graph">
                     <div class="flow-scale" aria-hidden="true"><span id="flow-high"></span><span id="flow-low"></span></div>
-                    <svg id="flow-chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-labelledby="flow-chart-title flow-chart-description"></svg>
+                    <svg id="flow-chart" viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-labelledby="flow-chart-title flow-chart-description">
+                      <title id="flow-chart-title">Volume-change rate</title><desc id="flow-chart-description">No eligible volume intervals are plotted yet.</desc>
+                    </svg>
                   </div>
                   <div class="flow-direction muted" aria-hidden="true"><span>Earlier intervals</span><span>Latest</span></div>
                 </div>
@@ -269,6 +295,12 @@
                   <p id="hops-destination" class="save-destination"></p>
                   <p id="hops-save-status" class="save-status" role="status" aria-live="polite"></p>
                 </div>
+                <section id="recipe-hop-plan" aria-labelledby="recipe-hop-source" hidden>
+                  <p id="recipe-hop-source" class="muted"></p>
+                  <p id="recipe-hop-instruction" class="muted" hidden></p>
+                  <div id="recipe-hop-choices" class="ingredient-presets"></div>
+                  <p id="recipe-hop-status" class="muted" role="status"></p>
+                </section>
                 <label for="hop-name">Hop name</label>
                 <input id="hop-name" maxlength="128" placeholder="e.g. Citra">
                 <label for="hop-amount">Weight <span class="optional">(oz by default)</span></label>
@@ -292,6 +324,7 @@
               </form>
             </details>
           </div>
+          <details id="recipe-details" class="recipe-disclosure"><summary>Recipe details &amp; history</summary></details>
           </fieldset>
         <p id="draft-state" class="draft-state" hidden></p>
       </section>
@@ -325,7 +358,7 @@
         <summary>When to take a reading</summary>
         <div class="details-body">
           <p id="stage-navigation-help">Stages do not control CraftBeerPi or mark work complete. Stage and recipe linkage are remembered for each log. Unfinished fields stay in this tab only; save before reloading.</p>
-          <p>Choose any manual stage in the recording form; no recipe is required. Every stage supports pH, gravity, volume, additions, and notes.</p>
+          <p>Use Previous and Next to revisit a recording worksheet; no recipe is required. They do not advance or rewind CraftBeerPi. Every worksheet supports pH, gravity, volume, additions, and notes.</p>
           <p><strong>Mash:</strong> check pH about 15 minutes after mixing grain and water, and again at the end before mash-out or transfer.</p>
           <p>Reading timestamps show when you press Save. If you enter an earlier sample, put its actual sampling time in Notes; a note does not change the reading's timestamp.</p>
           <p><strong>Runnings:</strong> sample the incoming stream separately from mixed boil-kettle wort. Check last runnings while collection is still in progress.</p>

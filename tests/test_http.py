@@ -159,8 +159,27 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(len(payload), int(headers["Content-Length"]))
         with zipfile.ZipFile(io.BytesIO(payload)) as bundle:
             self.assertIn("summary.html", bundle.namelist())
+            expected_report = bundle.read("summary.html")
+            expected_csv = bundle.read("temperatures.csv")
             rows = list(csv.DictReader(io.StringIO(bundle.read("temperatures.csv").decode())))
             self.assertEqual([float(row["temperature"]) for row in rows], [150, 151])
+        self.assertIn("2026-10-25%2020-00-00%20UTC", headers["Content-Disposition"])
+        status, report, headers = self.request("GET", closed["summary"]["view_url"])
+        self.assertEqual(status, 200)
+        self.assertEqual(report, expected_report)
+        self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn("Content-Disposition", headers)
+        self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
+        self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
+        status, csv_content, headers = self.request("GET", path + "/summary/temperatures.csv")
+        self.assertEqual(status, 200)
+        self.assertEqual(csv_content, expected_csv)
+        self.assertEqual(headers["Content-Type"], "text/csv; charset=utf-8")
+        self.assertIn("attachment;", headers["Content-Disposition"])
+        self.assertIn("BrewScribe%20temperatures.csv", headers["Content-Disposition"])
+        self.assertIn("2026-10-25%2020-00-00%20UTC", headers["Content-Disposition"])
+        self.assertEqual(headers["Cache-Control"], "no-store")
 
     def test_download_open_failure_returns_an_explicit_retryable_response(self):
         from cbpi4_BrewScribe.summary import Download

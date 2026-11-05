@@ -1,5 +1,6 @@
 // Only browser_runner.py's private origin: no controller or user records.
 import * as storage from "/storage.js";
+import {chooseWorksheet, currentStage} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let db, checks = 0, dayId, confirmedId;
 const protectedEntries = [];
@@ -58,7 +59,7 @@ export async function runRecipeCase(name) {
     check(!$("start-recipe-panel").hidden && $("start-use-recipe").checked &&
       $("start-recipe-label").textContent.includes(recipe.basic.name), "Start does not display its one-time recipe confirmation");
     $("start-form").requestSubmit();
-    await wait(async () => $("context").value === "manual:strike_water" && await synced(), "Confirmed idle recipe did not start at strike water");
+    await wait(async () => currentStage() === "strike_water" && await synced(), "Confirmed idle recipe did not start at strike water");
     let saved = await state();
     dayId = saved.selected; confirmedId = saved.recipeLinks[dayId]?.entry_id;
     check(!!confirmedId && !saved.recipeLinks[dayId].pending && saved.days[0].name === recipe.basic.name &&
@@ -78,31 +79,31 @@ export async function runRecipeCase(name) {
     check(!dough.data.measurement_stage && !Object.hasOwn(dough.data, "temperature"),
       "Generic dough-in invented a manual stage or sample temperature");
     recipe.steps[0].status = "D"; recipe.steps[1].status = "A"; await host(recipe);
-    await wait(() => $("context").value === "manual:mash_start", "Recipe progression needed another manual reminder link");
+    await wait(() => currentStage() === "mash_start", "Recipe progression needed another manual reminder link");
     $("gravity-range").closest(".reading-adjustment").querySelectorAll("button")[1].click();
     await save();
     input("addition-name", "Water"); input("amount", "1 L"); await save("addition-form");
     input("ph", "5.32");
     recipe.steps[1].status = "D"; recipe.steps[2].status = "A"; await host(recipe);
-    check($("context").value === "manual:mash_start" && $("ph").value === "5.32" &&
+    check(currentStage() === "mash_start" && $("ph").value === "5.32" &&
       $("vessel").value === "recipe-mash" && $("recipe-link-status").textContent.includes("unfinished"),
       "A recipe poll moved the brewer's unfinished mash sample");
     const mash = (await save())[0];
     check(mash.data.measurement_stage === "mash_start" && !!mash.data.recipe_prompt_id,
       "The old unfinished sample lost its actual reminder/stage");
-    await wait(() => $("context").value === "manual:boil" && $("vessel").value === "recipe-bk",
+    await wait(() => currentStage() === "boil" && $("vessel").value === "recipe-bk",
       "Following did not resume after the unfinished sample was saved");
     const remote = await (await fetch(`/api/days/${dayId}?after_sequence=999999`)).json();
     check(remote.recipe_link.entry_id === confirmedId && !remote.entries.length,
       "Another client cannot recover the confirmation from an incremental snapshot");
   } else if (name === "manual-and-change") {
-    input("context", "manual:first_runnings");
+    await chooseWorksheet("first_runnings");
     await wait(async () => (await state()).selectedContexts[dayId]?.follow_recipe === false, "Manual worksheet override was not remembered");
     recipe.steps[2].status = "D"; recipe.steps[3].status = "A"; await host(recipe);
-    check($("context").value === "manual:first_runnings" && !$("follow-current-step").hidden,
+    check(currentStage() === "first_runnings" && !$("follow-current-step").hidden,
       "Recipe polling overrode an explicit worksheet choice");
     $("follow-current-step").click();
-    await wait(() => $("context").value === "manual:post_boil", "Return to current step did not resume recipe following");
+    await wait(() => currentStage() === "post_boil", "Return to current step did not resume recipe following");
     input("note", "Actual whirlpool observation");
     await save("note-form");
     const changed = {basic: {name: "Replacement recipe"}, steps: [
