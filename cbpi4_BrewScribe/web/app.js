@@ -19,6 +19,7 @@ let connection = connectionUnavailable ? offlineMessage : "Not connected yet.";
 let quantityGuard = "", presetOnlyName = "", restoredDay, contextWarning = "", preferredTemperatureUnit = "";
 let temperatureSettingError = "";
 let nativeReminder, nativeReminderError = "";
+let nativeReminderSignInUrl = "";
 let recordedRecipeHops = new Set();
 let quantityOriginUnit = "";
 let quantityExplicitUnits = {};
@@ -525,8 +526,28 @@ async function api(path, payload) {
       throw error;
     }
     if (response.status === 401 || response.status === 403) {
-      const error = new Error("Sign in to CraftBeerPi, then return to BrewScribe. Saved changes will retry automatically.");
+      const error = new Error(path === "api/reminder"
+        ? "Sign in to CraftBeerPi to verify its native mash pH reminder."
+        : "Sign in to CraftBeerPi, then return to BrewScribe. Saved changes will retry automatically.");
       error.status = response.status;
+      if (path === "api/reminder" && response.headers.get("Content-Type")?.startsWith("application/json")) {
+        let detail;
+        try { detail = await response.json(); }
+        catch (failure) {
+          if (!(failure instanceof SyntaxError)) throw failure;
+          throw new Error("The reminder sign-in response is invalid. No alarm status could be verified.");
+        }
+        if (typeof detail?.sign_in_url === "string") {
+          let url;
+          try { url = new URL(detail.sign_in_url); }
+          catch (failure) { if (!(failure instanceof TypeError)) throw failure; }
+          if (url && ["http:", "https:"].includes(url.protocol) &&
+              ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+              !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) {
+            error.signInUrl = url.href;
+          }
+        }
+      }
       throw error;
     }
     if (!response.headers.get("Content-Type")?.startsWith("application/json")) {
@@ -894,6 +915,10 @@ function updateFields() {
         }[nativeReminder.state] || "CraftBeerPi's automatic pH reminder is disabled. Check pH manually about 15 minutes after mixing.";
   setText("ph-reminder-status", reminderText);
   $("ph-reminder-status").className = reminderUnavailable ? "notice" : "muted";
+  $("reminder-sign-in").hidden = $("ph-reminder-status").hidden || !nativeReminderSignInUrl;
+  if (nativeReminderSignInUrl) $("reminder-sign-in").href = nativeReminderSignInUrl;
+  else $("reminder-sign-in").removeAttribute("href");
+  $("retry-reminder").hidden = $("ph-reminder-status").hidden || !nativeReminderError;
   renderFlowTrend();
   setText("save", saving ? "Saving..." : "Save readings");
   const vessel = vessels.find(item => item.id === $("vessel").value);
@@ -1772,7 +1797,9 @@ async function performSync() {
       }
       nativeReminder = current;
       nativeReminderError = "";
+      nativeReminderSignInUrl = "";
     } catch (error) {
+      nativeReminderSignInUrl = error.signInUrl || "";
       nativeReminderError = error.transport ? "Cannot reach CraftBeerPi to verify its native mash pH reminder."
         : error.status === 401 || error.status === 403 ? "Sign in to CraftBeerPi to verify its native mash pH reminder."
           : error.message;
@@ -2399,6 +2426,7 @@ $("clear-instrument").addEventListener("click", async () => {
   } finally { setSetupBusy(false); }
 });
 $("sync").addEventListener("click", () => run(sync));
+$("retry-reminder").addEventListener("click", () => run(sync));
 $("dilution-form").addEventListener("submit", event => {
   event.preventDefault();
   setText("dilution-result", "");

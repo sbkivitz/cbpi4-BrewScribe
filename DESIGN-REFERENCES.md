@@ -1,5 +1,14 @@
 # Human-centered design references and BrewScribe decisions
 
+## Reminder sign-in recovery (dev31)
+
+The native alarm worked, but the standalone page's unauthenticated GET made
+its status look unavailable. Keep the existing protected host route; forward
+only the browser's own session to the fixed configured local status endpoint.
+When sign-in is missing, show the configured host sign-in action and a nearby
+explicit retry. Neither action discards drafts or changes the timer. Distinguish
+an inability to read status from a claim that the real host alarm is disabled.
+
 ## Native mash pH reminder state (dev30)
 
 The brewer explicitly requested a CraftBeerPi pop-up on every brew, 15 minutes

@@ -157,8 +157,12 @@ try {
     };
     const point = async id => {
       await evaluate(`document.getElementById(${JSON.stringify(id)}).scrollIntoView({block:"center"});true`);
-      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-      return evaluate(`(()=>{const r=document.getElementById(${JSON.stringify(id)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+      return evaluate(`(async()=>{const element=document.getElementById(${JSON.stringify(id)});let previous="",stable=0;
+        for(let i=0;i<100&&stable<6;i++){await new Promise(r=>setTimeout(r,50));const b=element.getBoundingClientRect(),current=JSON.stringify([scrollX,scrollY,b.x,b.y,b.width,b.height]);stable=current===previous?stable+1:0;previous=current;}
+        if(stable<6)throw new Error("Report action layout did not settle: "+element.id);
+        const r=element.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+        if(document.elementFromPoint(x,y)?.closest("button,a")!==element)throw new Error("Report action is not the native hit target: "+element.id);
+        return {x,y};})()`);
     };
     const suite = async name => evaluate(`(async()=>{const s=await import("/__tests__/finished-review.js");return s.runFinishedReviewCase(${JSON.stringify(name)});})()`);
     await call("Page.navigate", {url: origin + "/"});

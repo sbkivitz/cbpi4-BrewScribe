@@ -67,7 +67,8 @@ export async function runReminderChecks() {
     const originalFetch = window.fetch;
     try {
       window.fetch = (url, options) => String(url).endsWith("/api/reminder")
-        ? Promise.resolve(new Response(JSON.stringify({error: "Private sign-in fixture"}), {
+        ? Promise.resolve(new Response(JSON.stringify({error: "Private sign-in fixture",
+          sign_in_url: "http://127.0.0.1:8000/"}), {
           status: 401, headers: {"Content-Type": "application/json"},
         })) : originalFetch(url, options);
       window.dispatchEvent(new Event("online"));
@@ -75,9 +76,21 @@ export async function runReminderChecks() {
         $("ph-reminder-status").textContent.includes("do not assume an alarm"), "Native sign-in failure was hidden or looks armed");
       check(!$("ph-reminder-status").textContent.includes("Saved locally") && $("ph").value === "5.35",
         "Reading reminder status claimed to save an alarm or changed the sample");
+      check(!$("reminder-sign-in").hidden && $("reminder-sign-in").href === "http://127.0.0.1:8000/" &&
+        !$("retry-reminder").hidden && $("reminder-sign-in").rel.includes("noopener"),
+        "Missing login does not provide the configured host sign-in link and explicit retry");
+      window.fetch = (url, options) => String(url).endsWith("/api/reminder")
+        ? Promise.resolve(new Response(JSON.stringify({sign_in_url: "https://unrelated.invalid/"}), {
+          status: 401, headers: {"Content-Type": "application/json"},
+        })) : originalFetch(url, options);
+      $("retry-reminder").click();
+      await wait(() => $("reminder-sign-in").hidden &&
+        !$("reminder-sign-in").hasAttribute("href"), "An untrusted sign-in destination was offered");
     } finally { window.fetch = originalFetch; }
-    window.dispatchEvent(new Event("online"));
+    $("retry-reminder").click();
     await wait(() => $("ph-reminder-status").textContent.includes("scheduled from your mash-in confirmation"), "Native sign-in recovery failed");
+    check($("reminder-sign-in").hidden && $("retry-reminder").hidden && $("ph").value === "5.35",
+      "Successful authentication retry kept a stale link or changed the unsaved sample");
     check($("composer").dataset.stage === "" && (await state()).recipe.steps[0].status === "A",
       "Reminder status advanced the recipe or invented a measurement stage");
     return {passed: true, checks, statusOnlyFixture: true, noMeasurementSaved: true,

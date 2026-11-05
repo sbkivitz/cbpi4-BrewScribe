@@ -13,7 +13,7 @@ from typing import Union
 
 from .clocks import validate_clock_context
 from .assets import Asset, read_asset
-from .host import vessel_list, reminder_status
+from .host import HostSignInRequired, vessel_list, reminder_status
 from .recipes import recipe_definition, recipe_state
 from .store import BrewDayStore, ConflictError, Entry, NotFoundError, _identifier, _same_json
 from .summary import Download, SummaryError, SummaryManager
@@ -23,9 +23,10 @@ _RECIPE_NOT_SUPPLIED = object()
 
 
 class APIError(ValueError):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, *, sign_in_url=None):
         super().__init__(message)
         self.status = status
+        self.sign_in_url = sign_in_url
 
 
 def _object(value, allowed, required=()):
@@ -295,9 +296,10 @@ class BrewDayService:
     def handle(
         self, method: str, target: str, body=None, *,
         recipe_snapshot=_RECIPE_NOT_SUPPLIED,
+        reminder_reader=None,
     ) -> tuple[int, Union[dict, Download, Asset]]:
         try:
-            return self._dispatch(method, target, body, recipe_snapshot)
+            return self._dispatch(method, target, body, recipe_snapshot, reminder_reader)
         except APIError:
             raise
         except ConflictError as error:
@@ -312,7 +314,7 @@ class BrewDayService:
         except (ValueError, TypeError) as error:
             raise APIError(400, str(error)) from error
 
-    def _dispatch(self, method: str, target: str, body, recipe_snapshot) -> tuple[int, Union[dict, Download, Asset]]:
+    def _dispatch(self, method: str, target: str, body, recipe_snapshot, reminder_reader) -> tuple[int, Union[dict, Download, Asset]]:
         url = urlsplit(target)
         if method == "GET":
             asset = read_asset(url.path)
@@ -342,10 +344,13 @@ class BrewDayService:
                 raise APIError(405, "Method not allowed")
             if query:
                 raise ValueError("The native reminder status route does not accept query parameters")
-            if self.reminder is None:
+            reader = reminder_reader if reminder_reader is not None else self.reminder
+            if reader is None:
                 raise APIError(503, "Native mash pH reminders require BrewScribe running inside a supported CraftBeerPi host.")
             try:
-                return 200, reminder_status(self.reminder())
+                return 200, reminder_status(reader())
+            except HostSignInRequired as error:
+                raise APIError(401, str(error), sign_in_url=error.sign_in_url) from error
             except APIError:
                 raise
             except (OSError, ValueError, TypeError) as error:
