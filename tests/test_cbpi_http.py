@@ -2,14 +2,19 @@
 
 import io
 import asyncio
+import http.client
 import json
 import os
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
+from cbpi4_BrewScribe.__main__ import DevelopmentServer
+from cbpi4_BrewScribe.host import ReadOnlyCraftBeerPi
+from cbpi4_BrewScribe.store import BrewDayStore
 
 try:
     from aiohttp import web, CookieJar
@@ -135,6 +140,59 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/brewscribe/api/reminder", json={"confirmed_at": 123})
         self.assertEqual(response.status, 405)
         self.assertEqual(self.reminder_registrations, 1)
+
+    async def test_standalone_session_authorizes_the_real_host_middleware_without_public_access(self):
+        root = Path(self.temp.name)
+        proxy = DevelopmentServer(
+            0, BrewDayStore(root / "independent-proxy.sqlite3"),
+            reminder_client=ReadOnlyCraftBeerPi(str(self.client.make_url("/"))),
+        )
+        thread = threading.Thread(target=proxy.serve_forever)
+        thread.start()
+
+        async def stop():
+            await asyncio.to_thread(proxy.shutdown)
+            await asyncio.to_thread(thread.join, 10)
+            proxy.server_close()
+            self.assertFalse(thread.is_alive())
+
+        self.addAsyncCleanup(stop)
+
+        def request(cookie=None):
+            connection = http.client.HTTPConnection("127.0.0.1", proxy.server_port, timeout=5)
+            try:
+                connection.request("GET", "/api/reminder",
+                                   headers={"Cookie": cookie} if cookie else {})
+                response = connection.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                connection.close()
+
+        status, _ = await asyncio.to_thread(request)
+        self.assertEqual(status, 401)
+        await self.login()
+        cookies = self.client.session.cookie_jar.filter_cookies(self.client.make_url("/"))
+        self.assertIn("AIOHTTP_SESSION", cookies)
+        cookie = cookies["AIOHTTP_SESSION"].OutputString(attrs=[])
+        status, value = await asyncio.to_thread(request, cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(value, {"enabled": True, "state": "waiting_for_mash_in"})
+        self.assertEqual((await asyncio.to_thread(request))[0], 401)
+        self.assertEqual(self.reminder_registrations, 1)
+        self.assertEqual(proxy.service.store.list_days(), [])
+        self.assertEqual(self.extension.bridge.service.store.list_days(), [])
+        # A separate raw request avoids accidentally reusing the signed-in test client's cookie jar.
+        def protected_without_cookie():
+            host_url = self.client.make_url("/")
+            connection = http.client.HTTPConnection(host_url.host, host_url.port, timeout=5)
+            try:
+                connection.request("GET", "/brewscribe/api/reminder")
+                response = connection.getresponse()
+                response.read()
+                return response.status
+            finally:
+                connection.close()
+        self.assertEqual(await asyncio.to_thread(protected_without_cookie), 403)
 
     async def test_host_records_recipe_activity_with_no_browser_requests_and_exposes_shared_ph_checkpoints(self):
         from cbpi.api.dataclasses import Step, Props
