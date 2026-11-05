@@ -1,5 +1,18 @@
 # Human-centered design references and BrewScribe decisions
 
+## Native mash pH reminder state (dev30)
+
+The brewer explicitly requested a CraftBeerPi pop-up on every brew, 15 minutes
+after confirmed mash-in. Keep the actual timing and retained question in the
+host, using its acknowledgement event and brewing clock. Do not add a competing
+browser timer, another mixing-time question, a pH auto-save, or equipment
+controls. Show one contextual status near mash guidance; make unavailable or
+disabled support explicit rather than implying an alarm is armed.
+Waiting, pending, shown and acknowledged status must not overwrite readings,
+move their vessel, or change recipe progress. A status-only browser fixture
+is not proof of actual native pop-up delivery; verify the installed host
+integration separately.
+
 ## Reading hierarchy and direct recording (dev29)
 
 Revisited the MIT 6.831 lecture index, Georgia Tech CS 6750 overview,

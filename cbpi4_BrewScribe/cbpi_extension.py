@@ -29,6 +29,7 @@ class BrewScribeExtension(CBPiExtension):
         logger.info("BrewScribe dashboard: /brewscribe/ (no equipment controls)")
 
     async def _start_recipe_observer(self, app):
+        self.bridge.enable_native_reminder()
         self._recipe_task = asyncio.create_task(self._observe_recipe())
 
     async def _observe_recipe(self):

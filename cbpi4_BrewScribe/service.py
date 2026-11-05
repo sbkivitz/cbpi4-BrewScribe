@@ -13,7 +13,7 @@ from typing import Union
 
 from .clocks import validate_clock_context
 from .assets import Asset, read_asset
-from .host import vessel_list
+from .host import vessel_list, reminder_status
 from .recipes import recipe_definition, recipe_state
 from .store import BrewDayStore, ConflictError, Entry, NotFoundError, _identifier, _same_json
 from .summary import Download, SummaryError, SummaryManager
@@ -227,11 +227,12 @@ def _temperature(data):
 
 
 class BrewDayService:
-    def __init__(self, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None):
+    def __init__(self, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None, reminder=None):
         self.store = store
         self.vessels = vessels
         self.recipe = recipe
         self.settings = settings
+        self.reminder = reminder
         self.recipe_error = None
         self._recipe_lock = threading.Lock()
         self.summaries = summaries if summaries is not None else SummaryManager(
@@ -336,6 +337,20 @@ class BrewDayService:
             except (OSError, ValueError, TypeError) as error:
                 logger.exception("Could not read CraftBeerPi's temperature setting")
                 raise APIError(503, "Could not read CraftBeerPi's temperature setting; no unit was guessed.") from error
+        if parts == ["api", "reminder"]:
+            if method != "GET":
+                raise APIError(405, "Method not allowed")
+            if query:
+                raise ValueError("The native reminder status route does not accept query parameters")
+            if self.reminder is None:
+                raise APIError(503, "Native mash pH reminders require BrewScribe running inside a supported CraftBeerPi host.")
+            try:
+                return 200, reminder_status(self.reminder())
+            except APIError:
+                raise
+            except (OSError, ValueError, TypeError) as error:
+                logger.exception("Could not read CraftBeerPi's native mash pH reminder status")
+                raise APIError(503, "Could not verify the native mash pH reminder. Check CraftBeerPi; do not assume an alarm is set.") from error
         if parts == ["api", "vessels"]:
             if method != "GET":
                 raise APIError(405, "Method not allowed")

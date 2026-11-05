@@ -98,6 +98,19 @@ class RecipeLinkTests(unittest.TestCase):
             self.assert_api_error(400, {"entries": [changed]},
                                   target=self.target + "/entries")
 
+    def test_native_reminder_runtime_metadata_does_not_change_the_confirmed_recipe(self):
+        link = self.confirm()["recipe_link"]
+        before = self.service.observe_recipe()["recipe"]
+        entries = self.store.entries(self.day.day_id)
+        self.raw["basic"]["_mash_ph_reminder"] = {
+            "state": "pending", "run_id": "native-run", "step_id": "mash",
+            "confirmed_at": 10000, "due_at": 10900,
+        }
+        self.assertEqual(self.service.observe_recipe()["recipe"], before)
+        self.assertEqual(self.store.entries(self.day.day_id), entries)
+        snapshot = self.service.handle("GET", self.target)[1]
+        self.assertEqual(snapshot["recipe_link"]["entry_id"], link["entry_id"])
+
     def test_confirm_is_one_trusted_server_intent_without_completed_steps_or_readings(self):
         before = self.store.entries(self.day.day_id)
         body = self.intent()

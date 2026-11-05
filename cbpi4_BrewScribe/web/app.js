@@ -18,6 +18,7 @@ let connectionUnavailable = navigator.onLine === false, waterUnitDefault = "g";
 let connection = connectionUnavailable ? offlineMessage : "Not connected yet.";
 let quantityGuard = "", presetOnlyName = "", restoredDay, contextWarning = "", preferredTemperatureUnit = "";
 let temperatureSettingError = "";
+let nativeReminder, nativeReminderError = "";
 let recordedRecipeHops = new Set();
 let quantityOriginUnit = "";
 let quantityExplicitUnits = {};
@@ -874,6 +875,25 @@ function updateFields() {
   const guidance = stage?.guidance && !isRunnings() ? stage.guidance : "";
   setText("stage-guidance", guidance);
   $("stage-guidance").hidden = !guidance;
+  const mashContext = isMash() || followingStep?.type === "MashInStep" ||
+    recipeForFollowing?.steps?.find(item => item.id === recordingPrompt?.step_id)?.type === "MashInStep";
+  $("ph-reminder-status").hidden = !canRecord || !mashContext;
+  const reminderUnavailable = !!nativeReminderError || !nativeReminder?.enabled || nativeReminder.state === "disabled";
+  const reminderText = nativeReminderError
+    ? /\bcheck pH manually\b/i.test(nativeReminderError) ? nativeReminderError
+      : `${nativeReminderError} Check pH manually about 15 minutes after mixing; do not assume an alarm is set.`
+    : connectionUnavailable && nativeReminder?.enabled
+      ? "CraftBeerPi owns the reminder, but this page is offline. Open or reconnect CraftBeerPi to see its current reminder; the status here is not live."
+    : !nativeReminder ? "Checking CraftBeerPi's native pH reminder status..."
+      : !nativeReminder.enabled ? "CraftBeerPi's automatic pH reminder is disabled. Check pH manually about 15 minutes after mixing."
+        : {
+          waiting_for_mash_in: "CraftBeerPi will remind you 15 brewing minutes after you confirm mash-in, not when heating starts.",
+          pending: "Mash pH reminder scheduled from your mash-in confirmation. CraftBeerPi owns the countdown; you do not need to keep BrewScribe open.",
+          shown: "Your mash pH reminder is waiting in CraftBeerPi. Acknowledging it does not save a measurement.",
+          acknowledged: "Mash pH reminder acknowledged in CraftBeerPi. Record your measured pH here.",
+        }[nativeReminder.state] || "CraftBeerPi's automatic pH reminder is disabled. Check pH manually about 15 minutes after mixing.";
+  setText("ph-reminder-status", reminderText);
+  $("ph-reminder-status").className = reminderUnavailable ? "notice" : "muted";
   renderFlowTrend();
   setText("save", saving ? "Saving..." : "Save readings");
   const vessel = vessels.find(item => item.id === $("vessel").value);
@@ -1743,6 +1763,19 @@ async function performSync() {
       temperatureSettingError = "";
     } catch (error) {
       temperatureSettingError = error.message;
+    }
+    try {
+      const current = await api("api/reminder");
+      if (typeof current.enabled !== "boolean" ||
+          !["disabled", "waiting_for_mash_in", "pending", "shown", "acknowledged"].includes(current.state)) {
+        throw new Error("CraftBeerPi returned an invalid native pH reminder status.");
+      }
+      nativeReminder = current;
+      nativeReminderError = "";
+    } catch (error) {
+      nativeReminderError = error.transport ? "Cannot reach CraftBeerPi to verify its native mash pH reminder."
+        : error.status === 401 || error.status === 403 ? "Sign in to CraftBeerPi to verify its native mash pH reminder."
+          : error.message;
     }
     try {
       const configured = await api("api/vessels");

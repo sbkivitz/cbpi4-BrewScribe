@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev29`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev30`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the dev29 source, tests, and design
+This private repository contains the dev30 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -47,8 +47,39 @@ Defaults remain local to the addition: salts use g, acids mL, Campden tablets,
 and hops oz unless an explicit recipe amount says otherwise. Entering `1 oz`
 for a salt records exactly that amount/unit without changing later g defaults.
 
-A timed native mash-pH pop-up requires the separate CraftBeerPi support still
-being developed. The existing early-mash guidance is not itself a timed alarm.
+The early-mash guidance is separate from the native timed reminder below;
+choosing a worksheet or reading that guidance does not start a timer.
+
+### Automatic native mash pH reminder (dev30)
+
+With BrewScribe normally installed in a supported CraftBeerPi host, plugin
+startup enables its native mash-pH reminder. No brew log or BrewScribe page
+needs to be open. The countdown begins only when the brewer genuinely confirms
+the built-in MashIn step after adding grain, not at heating start or because
+BrewScribe observed an active or completed step.
+
+CraftBeerPi owns the **900 brewing seconds** and shows **Check mash pH** in its
+normal notification interface. It uses the host brewing clock, including
+accelerated simulations. Acknowledging the pop-up does not save a pH reading,
+advance or pause a recipe, or operate equipment. Core owns restart/stop/resume
+timing, per-run duplicate prevention, cancellation on reset/import/completion,
+and retained questions for late or reconnecting pages.
+
+The adapter calls the synchronous, idempotent
+`cbpi.step.enable_mash_ph_reminder()` once at startup and reads
+`cbpi.step.mash_ph_reminder_status()`. These are capability-checked; unsupported
+hosts or failed registration are logged explicitly and shown as unavailable,
+not silently replaced with a browser timer or a guessed mixing timestamp.
+Manual recording remains available. Enabling after an earlier unrecorded
+confirmation cannot reconstruct it; wait for the next genuine confirmation.
+
+During mash recording, BrewScribe shows the host's waiting, scheduled, shown
+or acknowledged state without changing the log or its unfinished fields.
+`GET /api/reminder` is status-only; POST and supplied confirmation times are
+rejected. The standalone development server proxies the installed adapter's
+status with GET only. Starting that server does **not** install the plugin,
+enable a remote reminder, or change CraftBeerPi configuration. Install and
+start the supported adapter normally in the isolated simulator first.
 
 ### One recording stage, with recipe hop expectations
 

@@ -50,7 +50,7 @@ class BrowserCheckHandler(Handler):
             page = self.dashboard()
             content = page.content.replace(b'="./', b'="/')
             self._send(200, Asset(content, page.content_type))
-        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js", "/__tests__/additions.js", "/__tests__/navigation.js", "/__tests__/stages.js", "/__tests__/hops.js", "/__tests__/finished-review.js"}:
+        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js", "/__tests__/additions.js", "/__tests__/navigation.js", "/__tests__/stages.js", "/__tests__/hops.js", "/__tests__/finished-review.js", "/__tests__/reminder.js"}:
             name = {
                 "/__tests__/checks.js": "browser_storage_checks.js",
                 "/__tests__/ui.js": "browser_ui_checks.js",
@@ -62,6 +62,7 @@ class BrowserCheckHandler(Handler):
                 "/__tests__/stages.js": "browser_stage_helpers.js",
                 "/__tests__/hops.js": "browser_hop_checks.js",
                 "/__tests__/finished-review.js": "browser_finished_review_checks.js",
+                "/__tests__/reminder.js": "browser_reminder_checks.js",
             }[self.path]
             content = Path(__file__).with_name(name).read_bytes()
             self._send(200, Asset(content, "text/javascript; charset=utf-8"))
@@ -90,7 +91,7 @@ class BrowserCheckHandler(Handler):
         try:
             self._check_origin(True)
             body = self._body()
-            if not isinstance(body, dict) or set(body) - {"vessels", "recipe", "temperature_unit"}:
+            if not isinstance(body, dict) or set(body) - {"vessels", "recipe", "temperature_unit", "reminder"}:
                 raise APIError(400, "Only the isolated test vessel and recipe fixtures can be changed")
             self.server.fixture.update(body)
             self._send(200, {"updated": True})
@@ -111,6 +112,7 @@ if __name__ == "__main__":
         ],
         "recipe": {"basic": {"name": ""}, "steps": []},
         "temperature_unit": "f",
+        "reminder": {"enabled": True, "state": "waiting_for_mash_in"},
     }
     store = BrewDayStore(args.artifacts / f"test-{uuid4()}.sqlite3")
     temperature_path = None
@@ -127,6 +129,7 @@ if __name__ == "__main__":
         vessels=lambda: deepcopy(fixture["vessels"]),
         recipe=lambda: deepcopy(fixture["recipe"]),
         settings=lambda: {"temperature_unit": fixture["temperature_unit"]},
+        reminder=lambda: deepcopy(fixture["reminder"]),
     ) as server:
         server.fixture = fixture
         server.temperature_fixture = temperature_path

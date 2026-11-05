@@ -1,6 +1,7 @@
-"""Read-only CraftBeerPi configuration for the adapter and local demo."""
+"""Read-only CraftBeerPi configuration and native reminder status."""
 
 import json
+import math
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -8,6 +9,32 @@ from urllib.request import HTTPRedirectHandler, build_opener
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, url):
         raise ValueError("The read-only CraftBeerPi connection does not follow redirects")
+
+
+def reminder_status(value):
+    states = {"disabled", "waiting_for_mash_in", "pending", "shown", "acknowledged"}
+    if (not isinstance(value, dict) or type(value.get("enabled")) is not bool
+            or not isinstance(value.get("state"), str) or value["state"] not in states):
+        raise ValueError("CraftBeerPi did not return a valid native mash pH reminder status")
+    result = {"enabled": value["enabled"], "state": value["state"]}
+    for key in ("run_id", "step_id"):
+        if key in value:
+            if not isinstance(value[key], str) or not value[key] or len(value[key]) > 128:
+                raise ValueError("CraftBeerPi returned an invalid reminder identity")
+            result[key] = value[key]
+    for key in ("confirmed_at", "due_at", "remaining_seconds"):
+        if key in value:
+            number = value[key]
+            if isinstance(number, bool) or not isinstance(number, (int, float)):
+                raise ValueError("CraftBeerPi returned an invalid reminder time")
+            try:
+                finite = math.isfinite(number)
+            except OverflowError as error:
+                raise ValueError("CraftBeerPi reminder time is outside the supported range") from error
+            if not finite or (key == "remaining_seconds" and number < 0):
+                raise ValueError("CraftBeerPi returned an invalid reminder time")
+            result[key] = number
+    return result
 
 
 def vessel_list(items):
@@ -70,3 +97,6 @@ class ReadOnlyCraftBeerPi:
         if not isinstance(setting, dict) or setting.get("value") not in {"C", "F"}:
             raise ValueError("CraftBeerPi's TEMP_UNIT setting is unavailable or invalid")
         return {"temperature_unit": setting["value"].lower()}
+
+    def reminder(self):
+        return self.get("/brewscribe/api/reminder")

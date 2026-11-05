@@ -59,12 +59,22 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         async def flush(sensor_id):
             pass
 
+        self.native_reminder = {"enabled": False, "state": "disabled"}
+        self.reminder_registrations = 0
+
+        def enable_reminder():
+            self.reminder_registrations += 1
+            self.native_reminder.update(enabled=True, state="waiting_for_mash_in")
+            return dict(self.native_reminder)
+
         cbpi = SimpleNamespace(
             app=app,
             config_folder=SimpleNamespace(configFolderPath=str(root)),
             config={"TEMP_UNIT": "F"},
             kettle=SimpleNamespace(data=[SimpleNamespace(id="boil-id", name="Boil Kettle")]),
-            step=SimpleNamespace(basic_data={"name": "Test recipe"}, profile=[]),
+            step=SimpleNamespace(basic_data={"name": "Test recipe"}, profile=[],
+                                 enable_mash_ph_reminder=enable_reminder,
+                                 mash_ph_reminder_status=lambda: dict(self.native_reminder)),
             log=SimpleNamespace(logsFolderPath=str(root), _flush_datalogger=flush),
             register=register,
         )
@@ -89,6 +99,8 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 403)
         response = await self.client.get("/brewscribe/api/settings")
         self.assertEqual(response.status, 403)
+        response = await self.client.get("/brewscribe/api/reminder")
+        self.assertEqual(response.status, 403)
         response = await self.client.post("/brewscribe/api/days", json={})
         self.assertEqual(response.status, 403)
         response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/download")
@@ -109,6 +121,20 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.extension.cbpi.config["TEMP_UNIT"] = "C"
         response = await self.client.get("/brewscribe/api/settings")
         self.assertEqual(await response.json(), {"temperature_unit": "c"})
+
+    async def test_startup_enables_native_reminder_once_without_a_brew_log_or_browser_trigger(self):
+        self.assertEqual(self.reminder_registrations, 1)
+        self.assertEqual(self.extension.bridge.service.store.list_days(), [])
+        await self.login()
+        for state in ("waiting_for_mash_in", "pending", "shown", "acknowledged"):
+            self.native_reminder["state"] = state
+            response = await self.client.get("/brewscribe/api/reminder")
+            self.assertEqual(response.status, 200)
+            self.assertEqual(await response.json(), {"enabled": True, "state": state})
+        self.assertEqual(self.reminder_registrations, 1)
+        response = await self.client.post("/brewscribe/api/reminder", json={"confirmed_at": 123})
+        self.assertEqual(response.status, 405)
+        self.assertEqual(self.reminder_registrations, 1)
 
     async def test_host_records_recipe_activity_with_no_browser_requests_and_exposes_shared_ph_checkpoints(self):
         from cbpi.api.dataclasses import Step, Props

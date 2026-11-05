@@ -8,7 +8,8 @@ const additionsOnly = args[0] === "--additions";
 const navigationOnly = args[0] === "--navigation";
 const hopsOnly = args[0] === "--hops";
 const finishedReviewOnly = args[0] === "--finished-review";
-const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly || additionsOnly || navigationOnly || hopsOnly || finishedReviewOnly ? args.slice(1) : args;
+const reminderOnly = args[0] === "--reminder";
+const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly || additionsOnly || navigationOnly || hopsOnly || finishedReviewOnly || reminderOnly ? args.slice(1) : args;
 if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults|--recipe-follow|--additions|--navigation|--hops|--finished-review] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
 const origin = reportOnly ? null : new URL(fixture).origin;
 if (!reportOnly && !["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("Use a private localhost fixture.");
@@ -123,6 +124,31 @@ try {
     }
     check(!requests.some(url => /^https?:/.test(url)), "Offline report accessed the network");
     console.log(JSON.stringify({offlineReport: {passed: true, ...report, layouts}}));
+  } else if (reminderOnly) {
+    await call("Page.navigate", {url: origin + "/"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Reminder-status app did not load");
+    const result = await evaluate('(async()=>{const s=await import("/__tests__/reminder.js");return s.runReminderChecks();})()');
+    await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("offline"));true');
+    await waitFor('document.getElementById("ph-reminder-status").textContent.includes("status here is not live")',
+      "Offline native reminder status still looks live");
+    check(await evaluate('document.getElementById("ph").value==="5.35" && !document.getElementById("ph-reminder-status").textContent.includes("Saved locally")'),
+      "Offline reminder status rewrote a sample or claimed a saved alarm");
+    await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("online"));true');
+    await waitFor('document.getElementById("ph-reminder-status").textContent.includes("scheduled from your mash-in confirmation")',
+      "Native reminder status did not reconnect");
+    const views = [];
+    for (const width of [1280, 390, 320]) {
+      await viewport(width, 900);
+      await evaluate('document.getElementById("composer").scrollIntoView({block:"start"});true');
+      const current = await evaluate('({width:innerWidth,content:document.documentElement.scrollWidth})');
+      check(current.content <= width + 1, `Reminder status overflows at ${width}`);
+      views.push(current);
+      await shot(`native-reminder-status-${width}`);
+    }
+    if (output) await writeFile(join(output, "reminder-status-evidence.json"), JSON.stringify({...result, views}, null, 2));
+    console.log(JSON.stringify({nativeReminderStatus: {...result, views}}));
   } else if (finishedReviewOnly) {
     const waitNative = async (condition, message) => {
       const deadline = Date.now() + 20000;

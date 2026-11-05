@@ -11,6 +11,7 @@ from .service import APIError, BrewDayService
 from .store import BrewDayStore
 from .summary import SummaryManager
 from .temperature_logs import TemperatureLogs
+from .host import reminder_status
 
 logger = logging.getLogger(__name__)
 
@@ -40,13 +41,46 @@ class CraftBeerPiBridge:
             sensors.append({"unit": unit, **selected})
         temperatures = TemperatureLogs(Path(cbpi.log.logsFolderPath), sensors)
         store = BrewDayStore(root / "brewscribe" / "brewday.sqlite3")
+        self.reminder_error = None
+        self.reminder_registered = False
         self.service = BrewDayService(
             store, SummaryManager(store, store.path.with_suffix(".archives"), temperatures),
             vessels=self._vessels,
             recipe=self._recipe,
             settings=self._settings,
+            reminder=self._reminder,
         )
         self.lock = asyncio.Lock()
+
+    def enable_native_reminder(self):
+        if self.reminder_registered:
+            return
+        controller = getattr(self.cbpi, "step", None)
+        enable = getattr(controller, "enable_mash_ph_reminder", None)
+        status = getattr(controller, "mash_ph_reminder_status", None)
+        if not callable(enable) or not callable(status):
+            self.reminder_error = "This CraftBeerPi host does not support automatic mash pH reminders. Check pH manually about 15 minutes after mixing."
+            logger.warning(self.reminder_error)
+            return
+        try:
+            enable()
+            if not reminder_status(status())["enabled"]:
+                raise ValueError("CraftBeerPi did not enable the mash pH reminder")
+        except (OSError, ValueError, TypeError):
+            self.reminder_error = "The native mash pH reminder could not start. Check CraftBeerPi and check pH manually; do not assume an alarm is set."
+            logger.exception(self.reminder_error)
+            return
+        self.reminder_registered = True
+        self.reminder_error = None
+        logger.info("Native mash pH reminder enabled: 15 brewing minutes after confirmed mash-in")
+
+    def _reminder(self):
+        if self.reminder_error:
+            raise APIError(503, self.reminder_error)
+        status = getattr(getattr(self.cbpi, "step", None), "mash_ph_reminder_status", None)
+        if not callable(status):
+            raise APIError(503, "This CraftBeerPi host does not provide native mash pH reminder status.")
+        return reminder_status(status())
 
     def _settings(self):
         return {"temperature_unit": str(self.cbpi.config.get("TEMP_UNIT", "")).lower()}

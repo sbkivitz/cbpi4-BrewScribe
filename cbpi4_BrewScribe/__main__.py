@@ -40,8 +40,8 @@ def _unique_keys(pairs):
 class DevelopmentServer(ThreadingHTTPServer):
     daemon_threads = False
 
-    def __init__(self, port: int, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None):
-        self.service = BrewDayService(store, summaries=summaries, vessels=vessels, recipe=recipe, settings=settings)
+    def __init__(self, port: int, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None, reminder=None):
+        self.service = BrewDayService(store, summaries=summaries, vessels=vessels, recipe=recipe, settings=settings, reminder=reminder)
         self._stop_recipe = threading.Event()
         self._recipe_thread = None
         super().__init__(("127.0.0.1", port), Handler)
@@ -206,6 +206,7 @@ def main():
         vessels=host.vessels if host else None,
         recipe=host.recipe if host else None,
         settings=host.settings if host else None,
+        reminder=host.reminder if host else None,
     ) as server:
         logger.info("BrewScribe development API: http://127.0.0.1:%s/api/health", server.server_port)
         try:
