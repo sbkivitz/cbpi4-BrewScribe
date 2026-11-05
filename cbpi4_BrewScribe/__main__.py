@@ -40,9 +40,8 @@ def _unique_keys(pairs):
 class DevelopmentServer(ThreadingHTTPServer):
     daemon_threads = False
 
-    def __init__(self, port: int, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None, reminder=None, reminder_client=None):
+    def __init__(self, port: int, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None, reminder=None):
         self.service = BrewDayService(store, summaries=summaries, vessels=vessels, recipe=recipe, settings=settings, reminder=reminder)
-        self.reminder_client = reminder_client
         self._stop_recipe = threading.Event()
         self._recipe_thread = None
         super().__init__(("127.0.0.1", port), Handler)
@@ -124,8 +123,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        if getattr(self, "_renewed_session_cookie", None):
-            self.send_header("Set-Cookie", self._renewed_session_cookie)
         self.end_headers()
         self.wfile.write(data)
 
@@ -158,28 +155,16 @@ class Handler(BaseHTTPRequestHandler):
             raise APIError(400, "Request body must be valid JSON with unique keys and finite numbers") from error
 
     def _handle(self, writing: bool):
-        self._renewed_session_cookie = None
         try:
             self._check_origin(writing)
             body = self._body() if writing else None
-            reader = None
-            client = self.server.reminder_client
-            if client is not None and self.command == "GET" and urlsplit(self.path).path == "/api/reminder":
-                browser_host = urlsplit("http://" + self.headers["Host"]).hostname
-                cookie = self.headers.get("Cookie") if browser_host == urlsplit(client.url).hostname else None
-                reader = lambda: client.reminder(cookie, on_session_cookie=self._renew_session)
-            status, value = self.server.service.handle(self.command, self.path, body, reminder_reader=reader)
+            status, value = self.server.service.handle(self.command, self.path, body)
         except APIError as error:
             status, value = error.status, {"error": str(error)}
-            if error.sign_in_url:
-                value["sign_in_url"] = error.sign_in_url
         except sqlite3.Error:
             logger.exception("BrewScribe could not access its local database")
             status, value = 500, {"error": "The local brew-day database could not be accessed"}
         self._send(status, value)
-
-    def _renew_session(self, cookie):
-        self._renewed_session_cookie = cookie
 
     def do_GET(self):
         self._handle(False)
@@ -221,7 +206,7 @@ def main():
         vessels=host.vessels if host else None,
         recipe=host.recipe if host else None,
         settings=host.settings if host else None,
-        reminder_client=host,
+        reminder=host.reminder if host else None,
     ) as server:
         logger.info("BrewScribe development API: http://127.0.0.1:%s/api/health", server.server_port)
         try:

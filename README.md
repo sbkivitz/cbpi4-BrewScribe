@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev31`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev32`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the dev31 source, tests, and design
+This private repository contains the dev32 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -81,27 +81,24 @@ status with GET only. Starting that server does **not** install the plugin,
 enable a remote reminder, or change CraftBeerPi configuration. Install and
 start the supported adapter normally in the isolated simulator first.
 
-#### Standalone reminder sign-in (dev31)
+#### Read-only reminder state without sign-in (dev32)
 
-The installed `/brewscribe/api/reminder` remains protected by CraftBeerPi's
-normal sign-in. The local recording server forwards only the requesting
-browser's existing `AIOHTTP_SESSION` cookie, only to the configured localhost
-reminder GET, and only when both pages use the same hostname. It does not
-save passwords, keep a shared login, reuse one browser's session for another,
-or make the protected host route public. A renewed session cookie is returned
-to that same browser so ordinary session refresh still works.
+CraftBeerPi's interface has no brewer-facing sign-in page, so requiring its
+short-lived API session for a reminder indicator was not a usable workflow.
+The installed adapter now has a separate public
+`GET /brewscribe/status/reminder`, returning **exactly** `enabled` and `state`.
+It exposes no run/step IDs, timestamps, remaining time, recipe or brew names,
+readings, or equipment details. It is `no-store`; queries are rejected and
+POST is not supported. Reading it cannot enable, acknowledge or change a timer.
 
-Open both pages as `127.0.0.1`, or both as `localhost`; cookies are not shared
-between those names. Missing or expired sign-in returns an explicit 401 with
-a **Sign in to CraftBeerPi** link and **Retry reminder status**, not a generic
-503. Signing in and retrying does not arm a new timer or change unfinished
-readings. A failed status request does not mean the host's alarm stopped.
-The host still starts it from actual mash-in confirmation.
-
-Redirects, unrelated cookies and caller-supplied host destinations are not
-forwarded. The standalone harness is still loopback-only; for an HTTPS host
-whose session cookie is Secure, use the installed same-origin dashboard
-rather than weakening that cookie to reach an HTTP development harness.
+The existing detailed `/brewscribe/api/reminder` and every brew-record API
+keep their existing authentication requirements. They are not made public.
+The standalone recorder gets only the new minimal state over its configured
+localhost read-only connection. No sign-in page, password, cookie forwarding
+or shared session jar is needed; the superseded dev31 sign-in link is removed.
+If the connection fails, **Retry reminder status** preserves unfinished
+readings. An inability to read status does not mean the host's alarm stopped.
+The host still starts the reminder only from actual mash-in confirmation.
 
 ### One recording stage, with recipe hop expectations
 

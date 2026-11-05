@@ -141,11 +141,29 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 405)
         self.assertEqual(self.reminder_registrations, 1)
 
-    async def test_standalone_session_authorizes_the_real_host_middleware_without_public_access(self):
+    async def test_public_reminder_state_excludes_private_data_and_has_no_write_surface(self):
+        self.native_reminder.update(state="pending", run_id="private-run", step_id="private-step",
+                                    confirmed_at=10000, due_at=10900, remaining_seconds=900)
+        response = await self.client.get("/brewscribe/status/reminder")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.json(), {"enabled": True, "state": "pending"})
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(self.reminder_registrations, 1)
+        self.assertEqual(self.extension.bridge.service.store.list_days(), [])
+        for path in ("/brewscribe/api/reminder", "/brewscribe/api/days"):
+            self.assertEqual((await self.client.get(path)).status, 403)
+        self.assertEqual((await self.client.post("/brewscribe/status/reminder", json={})).status, 405)
+        self.assertEqual((await self.client.get("/brewscribe/status/reminder?confirmed_at=1000")).status, 400)
+        await self.login()
+        detailed = await self.client.get("/brewscribe/api/reminder")
+        self.assertEqual(detailed.status, 200)
+        self.assertEqual((await detailed.json())["run_id"], "private-run")
+
+    async def test_standalone_reads_minimal_state_without_sign_in_and_details_stay_protected(self):
         root = Path(self.temp.name)
         proxy = DevelopmentServer(
             0, BrewDayStore(root / "independent-proxy.sqlite3"),
-            reminder_client=ReadOnlyCraftBeerPi(str(self.client.make_url("/"))),
+            reminder=ReadOnlyCraftBeerPi(str(self.client.make_url("/"))).reminder,
         )
         thread = threading.Thread(target=proxy.serve_forever)
         thread.start()
@@ -158,30 +176,21 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
 
         self.addAsyncCleanup(stop)
 
-        def request(cookie=None):
+        def request():
             connection = http.client.HTTPConnection("127.0.0.1", proxy.server_port, timeout=5)
             try:
-                connection.request("GET", "/api/reminder",
-                                   headers={"Cookie": cookie} if cookie else {})
+                connection.request("GET", "/api/reminder")
                 response = connection.getresponse()
                 return response.status, json.loads(response.read())
             finally:
                 connection.close()
 
         status, _ = await asyncio.to_thread(request)
-        self.assertEqual(status, 401)
-        await self.login()
-        cookies = self.client.session.cookie_jar.filter_cookies(self.client.make_url("/"))
-        self.assertIn("AIOHTTP_SESSION", cookies)
-        cookie = cookies["AIOHTTP_SESSION"].OutputString(attrs=[])
-        status, value = await asyncio.to_thread(request, cookie)
         self.assertEqual(status, 200)
-        self.assertEqual(value, {"enabled": True, "state": "waiting_for_mash_in"})
-        self.assertEqual((await asyncio.to_thread(request))[0], 401)
+        self.assertEqual((await asyncio.to_thread(request))[1], {"enabled": True, "state": "waiting_for_mash_in"})
         self.assertEqual(self.reminder_registrations, 1)
         self.assertEqual(proxy.service.store.list_days(), [])
         self.assertEqual(self.extension.bridge.service.store.list_days(), [])
-        # A separate raw request avoids accidentally reusing the signed-in test client's cookie jar.
         def protected_without_cookie():
             host_url = self.client.make_url("/")
             connection = http.client.HTTPConnection(host_url.host, host_url.port, timeout=5)

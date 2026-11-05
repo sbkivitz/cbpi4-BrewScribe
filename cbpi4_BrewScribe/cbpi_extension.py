@@ -74,6 +74,19 @@ class BrewScribeExtension(CBPiExtension):
     async def dashboard(self, request):
         return self._response(200, read_asset("/"))
 
+    @request_mapping(path="/status/reminder", auth_required=False)
+    async def public_reminder_status(self, request):
+        if request.query_string:
+            return self._response(400, {"error": "Reminder status does not accept query parameters"})
+        try:
+            status = self.bridge._reminder()
+        except APIError as error:
+            return self._response(error.status, {"error": str(error)})
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not read the public native reminder state")
+            return self._response(503, {"error": "Native reminder state is unavailable; check pH manually."})
+        return self._response(200, {key: status[key] for key in ("enabled", "state")})
+
     @request_mapping(path="/{asset}", auth_required=False)
     async def asset(self, request):
         value = read_asset("/" + request.match_info["asset"])

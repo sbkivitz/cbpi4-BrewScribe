@@ -2,34 +2,8 @@
 
 import json
 import math
-from http.cookies import CookieError, SimpleCookie
-from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
-
-SESSION_COOKIE = "AIOHTTP_SESSION"
-
-
-class HostSignInRequired(ValueError):
-    def __init__(self, sign_in_url):
-        super().__init__("Sign in to CraftBeerPi in this browser, then retry. Use the same hostname for CraftBeerPi and BrewScribe.")
-        self.sign_in_url = sign_in_url
-
-
-def session_cookie(header):
-    if not isinstance(header, str) or not header or len(header) > 16384:
-        return None
-    if "\r" in header or "\n" in header:
-        return None
-    if sum(part.strip().split("=", 1)[0] == SESSION_COOKIE for part in header.split(";")) != 1:
-        return None
-    cookies = SimpleCookie()
-    try:
-        cookies.load(header)
-    except CookieError:
-        return None
-    cookie = cookies.get(SESSION_COOKIE)
-    return cookie.OutputString(attrs=[]) if cookie and cookie.value else None
+from urllib.request import HTTPRedirectHandler, build_opener
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -97,9 +71,8 @@ class ReadOnlyCraftBeerPi:
             raise ValueError("--craftbeerpi-url must be a localhost HTTP(S) origin without credentials")
         self.url = url.rstrip("/")
 
-    def get(self, path, *, cookie=None, on_session_cookie=None):
-        request = Request(self.url + path, headers={"Cookie": cookie} if cookie else {})
-        with build_opener(_NoRedirect()).open(request, timeout=3) as response:
+    def get(self, path):
+        with build_opener(_NoRedirect()).open(self.url + path, timeout=3) as response:
             if response.headers.get_content_type() != "application/json":
                 raise ValueError("CraftBeerPi did not return JSON")
             raw = response.read(1024 * 1024 + 1)
@@ -108,12 +81,6 @@ class ReadOnlyCraftBeerPi:
             value = json.loads(raw)
             if not isinstance(value, dict):
                 raise ValueError("CraftBeerPi did not return a configuration object")
-            if on_session_cookie is not None:
-                for header in response.headers.get_all("Set-Cookie", []):
-                    selected = session_cookie(header)
-                    if selected:
-                        on_session_cookie(selected + "; Path=/; HttpOnly; SameSite=Lax" +
-                                          ("; Secure" if urlsplit(self.url).scheme == "https" else ""))
             return value
 
     def vessels(self):
@@ -131,14 +98,6 @@ class ReadOnlyCraftBeerPi:
             raise ValueError("CraftBeerPi's TEMP_UNIT setting is unavailable or invalid")
         return {"temperature_unit": setting["value"].lower()}
 
-    def reminder(self, cookie_header=None, *, on_session_cookie=None):
-        cookie = session_cookie(cookie_header)
-        if not cookie:
-            raise HostSignInRequired(self.url + "/")
-        try:
-            return self.get("/brewscribe/api/reminder", cookie=cookie,
-                            on_session_cookie=on_session_cookie)
-        except HTTPError as error:
-            if error.code not in {401, 403}:
-                raise
-            raise HostSignInRequired(self.url + "/") from error
+    def reminder(self):
+        value = reminder_status(self.get("/brewscribe/status/reminder"))
+        return {key: value[key] for key in ("enabled", "state")}

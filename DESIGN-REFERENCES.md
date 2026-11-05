@@ -1,13 +1,15 @@
 # Human-centered design references and BrewScribe decisions
 
-## Reminder sign-in recovery (dev31)
+## Minimal reminder state, not an unavailable sign-in page (dev32)
 
-The native alarm worked, but the standalone page's unauthenticated GET made
-its status look unavailable. Keep the existing protected host route; forward
-only the browser's own session to the fixed configured local status endpoint.
-When sign-in is missing, show the configured host sign-in action and a nearby
-explicit retry. Neither action discards drafts or changes the timer. Distinguish
-an inability to read status from a claim that the real host alarm is disabled.
+The dev31 session-forwarding path worked technically, but Brett confirmed
+that CraftBeerPi has no human sign-in page and its API tickets last 60 seconds.
+Replace that dead-end action with a separate read-only minimal public state:
+enabled/state only, no identifiers, clocks, recipe names, measurements or
+equipment data. Preserve authentication on detailed reminder and record APIs.
+No new password/session configuration, timer, or acknowledgement action is
+introduced. Keep an explicit retry for connection failures without clearing
+drafts or claiming that the host's alarm stopped.
 
 ## Native mash pH reminder state (dev30)
 

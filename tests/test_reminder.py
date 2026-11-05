@@ -125,9 +125,8 @@ class ReminderTests(unittest.TestCase):
         host = ReadOnlyCraftBeerPi("http://127.0.0.1:8000")
         value = {"enabled": True, "state": "pending", "remaining_seconds": 899}
         with patch.object(host, "get", return_value=value) as get:
-            self.assertEqual(host.reminder("AIOHTTP_SESSION=fake-session; unrelated=not-forwarded"), value)
-        get.assert_called_once_with("/brewscribe/api/reminder",
-                                   cookie="AIOHTTP_SESSION=fake-session", on_session_cookie=None)
+            self.assertEqual(host.reminder(), {"enabled": True, "state": "pending"})
+        get.assert_called_once_with("/brewscribe/status/reminder")
 
 
 if __name__ == "__main__":
