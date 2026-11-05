@@ -53,7 +53,7 @@ try {
   check($("recording-fields").disabled && !$("kind") && !document.querySelector('[name="entry-kind"],[role="tablist"],form form'),
     "Initial capture state or fixed-purpose forms are incorrect");
   check(!$("water-form") && document.querySelectorAll("#addition-form").length === 1 &&
-    $("additions-area").querySelector("summary").textContent === "Water & other additions",
+    $("additions-area").querySelector("summary").textContent === "Treatments & additions",
     "Water and Other still offer two conflicting routes");
   for (const control of document.querySelectorAll("input,select,textarea")) check(control.labels?.length || control.getAttribute("aria-label"), `Unlabelled ${control.id}`);
   check(["start", "close", "days", "open-log", "download"].every(id => !$(id).closest("details")) && $("sync").hidden,
@@ -65,8 +65,10 @@ try {
     !$("entry-form").contains($("recipe-details")) &&
     $("recipe-work").compareDocumentPosition($("entry-form")) & Node.DOCUMENT_POSITION_PRECEDING,
     "Recipe history is still ahead of the actual recording work");
-  check($("acid-strength-help").textContent.includes("strength unknown") && !$("acid-strength-help").hidden,
-    "Acid instructions depend on a clipped placeholder");
+  check($("acid-strength-help").textContent.includes("strength unknown") && $("acid-strength-help").hidden,
+    "Irrelevant acid instructions are shown before an acid is selected");
+  check(!document.querySelector('select[id$="temperature-unit"],select#calibration-unit') &&
+    !$("preferred-temperature-unit"), "Temperature units still ask for a second preference");
   for (const [unit, number] of [["volume-unit", "volume"], ["instrument", "gravity"], ["scale", "gravity"],
     ["gravity-temperature-unit", "gravity-temperature"], ["ph-temperature-unit", "ph-temperature"]]) {
     check(!!($(unit).compareDocumentPosition($(number)) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -121,7 +123,7 @@ try {
   };
   const preset = async name => {
     $("additions-area").open = true;
-    const button = [...document.querySelectorAll(".ingredient-presets button")].find(b => b.textContent === name);
+    const button = [...document.querySelectorAll(".ingredient-presets button")].find(b => b.textContent === (name === "Water" ? "Extra water" : name));
     check(button, `Missing ${name} shortcut`);
     if (button.closest("#more-ingredients")) $("more-ingredients").open = true;
     button.click();
@@ -378,7 +380,7 @@ try {
   check($("draft-state").textContent.includes("Reloading or closing it loses them"),
     "Draft notice implies persistence across reloads");
   $("clear-readings").click();
-  // Typed samples keep their stage's own unit and warning; blank samples use the preference.
+  // Typed samples keep their unit and warning; blank samples follow the host.
   input("ph", "5.4"); input("ph-temperature-unit", "c"); input("ph-temperature", "21"); input("ph-temperature-unit", "f");
   await choose("mash_end");
   check($("ph-temperature-unit").value === "f" && $("gravity-temperature-unit").value === "f" &&
@@ -389,10 +391,14 @@ try {
     "Stage draft lost its typed unit warning or its blank independent sample ignored the saved preference");
   $("clear-readings").click();
   input("ph-temperature-unit", "f"); input("ph-temperature", "72");
+  await host({temperature_unit: "c"});
+  refresh();
+  await wait(async () => (await state()).hostTemperatureUnit === "c" &&
+    $("gravity-temperature-unit").value === "c" && await synced(), "CraftBeerPi's Celsius setting was not followed");
   $("open-instrument-settings").click();
-  input("preferred-temperature-unit", "c");
   input("wort-factor", "1.04"); input("refractometer-atc", "yes");
-  input("calibration-temperature", "20"); input("calibration-unit", "c");
+  input("calibration-temperature", "20");
+  check($("calibration-unit").value === "c", "Calibration setup did not follow CraftBeerPi");
   $("instrument-form").requestSubmit();
   await wait(() => !$("instrument-dialog").open, "Setup save failed");
   check($("ph-temperature").value === "72" && $("ph-temperature-unit").value === "f" &&

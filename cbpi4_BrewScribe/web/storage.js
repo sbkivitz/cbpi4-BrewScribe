@@ -71,6 +71,7 @@ export async function localState(db) {
     equipmentRoles: (await requestResult(tx.objectStore("settings").get("equipment-roles")))?.value ?? {},
     instrumentSetup: (await requestResult(tx.objectStore("settings").get("refractometer-setup")))?.value || null,
     preferredTemperatureUnit: (await requestResult(tx.objectStore("settings").get("preferred-temperature-unit")))?.value || "f",
+    hostTemperatureUnit: (await requestResult(tx.objectStore("settings").get("host-temperature-unit")))?.value,
     preferredVolumeUnit: (await requestResult(tx.objectStore("settings").get("preferred-volume-unit")))?.value || "us_gal",
     preferredGravity: (await requestResult(tx.objectStore("settings").get("preferred-gravity")))?.value || {instrument: "refractometer", scale: "brix"},
     ingredientShortcuts: (await requestResult(tx.objectStore("settings").get("ingredient-shortcuts")))?.value || [],
@@ -135,6 +136,12 @@ export async function savePreferredTemperatureUnit(db, value) {
   if (!["f", "c"].includes(value)) throw new Error("Choose Fahrenheit or Celsius for fresh stage samples.");
   return transact(db, ["settings"], "readwrite", tx =>
     tx.objectStore("settings").put({id: "preferred-temperature-unit", value}));
+}
+
+export async function cacheTemperatureUnit(db, value) {
+  if (!["f", "c"].includes(value)) throw new Error("CraftBeerPi did not supply a valid temperature unit.");
+  return transact(db, ["settings"], "readwrite", tx =>
+    tx.objectStore("settings").put({id: "host-temperature-unit", value}));
 }
 
 export async function savePreferredVolumeUnit(db, value) {
@@ -210,18 +217,19 @@ export async function saveEquipmentRoles(db, roles) {
 
 export async function saveInstrumentSetup(db, setup) {
   if (setup !== null) {
+    const hasUnit = !!setup?.calibration_temperature_unit;
     if (!setup || !["unknown", "yes", "no"].includes(setup.temperature_compensation) ||
-        !["f", "c"].includes(setup.calibration_temperature_unit) ||
+        (hasUnit && !["f", "c"].includes(setup.calibration_temperature_unit)) ||
         (setup.wort_correction_factor !== undefined &&
           (!Number.isFinite(setup.wort_correction_factor) || setup.wort_correction_factor <= 0)) ||
         (setup.calibration_temperature !== undefined &&
-          (!Number.isFinite(setup.calibration_temperature) ||
+          (!hasUnit || !Number.isFinite(setup.calibration_temperature) ||
             setup.calibration_temperature < (setup.calibration_temperature_unit === "c" ? -273.15 : -459.67)))) {
       throw new Error("Use a positive measured wort factor, valid ATC capability, and a valid calibration temperature and unit.");
     }
     setup = {
       temperature_compensation: setup.temperature_compensation,
-      calibration_temperature_unit: setup.calibration_temperature_unit,
+      ...(hasUnit ? {calibration_temperature_unit: setup.calibration_temperature_unit} : {}),
       ...(setup.wort_correction_factor !== undefined ? {wort_correction_factor: setup.wort_correction_factor} : {}),
       ...(setup.calibration_temperature !== undefined ? {calibration_temperature: setup.calibration_temperature} : {}),
     };

@@ -30,11 +30,14 @@ export function recipeVessel({vessels, recipe, stage, prompt}) {
     applicable = (firstMash < 0 ? [] : steps.slice(0, firstMash)).filter(step => step.type === "HeatStep");
     if (linked) applicable = applicable.filter(step => step.id === linked.id);
     description = "strike-water heating step before mash";
+  } else if (stage === "post_boil" && linked?.props?.Kettle) {
+    applicable = [linked];
+    description = "linked after-boil step";
   } else {
     const role = stageRole(stage);
     const type = role === "mash" ? "MashStep" : role === "boil" ? "BoilStep" : undefined;
     applicable = type ? steps.filter(step => step.type === type) : linked ? [linked] : [];
-    if (linked && !["first_runnings", "last_runnings", "transfer"].includes(stage)) {
+    if (linked && !["first_runnings", "last_runnings", "post_boil", "transfer"].includes(stage)) {
       applicable = applicable.filter(step => step.id === linked.id);
     }
     description = ["first_runnings", "last_runnings"].includes(stage) ? "boil step (receiving kettle)"

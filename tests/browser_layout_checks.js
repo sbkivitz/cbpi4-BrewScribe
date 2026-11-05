@@ -18,7 +18,7 @@ try {
     ![...page.querySelectorAll("details:not([open])")].some(d => d.contains(node) && !d.querySelector("summary").contains(node));
   for (const width of [320, 390, 768, 1280]) {
     frame.width = width; frame.style.width = `${width}px`;
-    for (const id of ["hops-area", "additions-area", "notes-area"]) $(id).open = true;
+    for (const id of ["hops-area", "other-hops", "additions-area", "notes-area"]) $(id).open = true;
     await settle();
     check(page.documentElement.scrollWidth <= width + 1, `Horizontal overflow at ${width}`);
     for (const control of page.querySelectorAll("button,select,input:not([type=checkbox]),textarea,summary,a.secondary-link")) {
@@ -40,10 +40,20 @@ try {
         "Water additions are not beside readings in the desktop phase view");
     }
     if (width > 540 && width <= 1000) {
-      for (const [number, unit] of [["volume", "volume-unit"], ["gravity-temperature", "gravity-temperature-unit"], ["ph-temperature", "ph-temperature-unit"]]) {
+      for (const [number, unit] of [["volume", "volume-unit"]]) {
         check(Math.abs($(number).getBoundingClientRect().top - $(unit).getBoundingClientRect().top) < 2,
           `${unit} is separated from its number by the adjustment controls at ${width}`);
       }
+      for (const kind of ["gravity", "ph"]) {
+        const reading = $(kind), sample = $(`${kind}-temperature`);
+        check(reading.closest(".reading-pair") === sample.closest(".reading-pair"),
+          `${kind} sample temperature is separated from its reading`);
+        const first = reading.getBoundingClientRect(), second = sample.getBoundingClientRect();
+        check(Math.abs(first.top - second.top) < 70 || second.top - first.bottom < 180,
+          `${kind} sample temperature is too far from its reading at ${width}`);
+      }
+      check(parseFloat(view.getComputedStyle($("stage-title")).fontSize) >= 28,
+        `Current step is not prominent at ${width}`);
     }
     const placements = [];
     for (const height of width < 400 ? [1000, 480] : [1000]) {

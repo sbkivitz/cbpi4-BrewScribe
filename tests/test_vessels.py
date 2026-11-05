@@ -32,6 +32,42 @@ class VesselTests(unittest.TestCase):
         self.configured.clear()
         self.assertEqual(self.service.handle("GET", "/api/vessels")[1], {"vessels": []})
 
+    def test_temperature_setting_is_host_owned_minimal_and_never_guessed(self):
+        supplied = {"temperature_unit": "f", "unrelated": "not-exposed"}
+        self.service.settings = lambda: supplied
+        self.assertEqual(self.service.handle("GET", "/api/settings"),
+                         (200, {"temperature_unit": "f"}))
+        supplied["temperature_unit"] = "c"
+        self.assertEqual(self.service.handle("GET", "/api/settings")[1],
+                         {"temperature_unit": "c"})
+        for invalid in (None, {}, {"temperature_unit": "F"}, {"temperature_unit": "unknown"}):
+            self.service.settings = lambda: invalid
+            with self.assertLogs("cbpi4_BrewScribe.service", level="ERROR"):
+                with self.assertRaises(APIError) as caught:
+                    self.service.handle("GET", "/api/settings")
+            self.assertEqual(caught.exception.status, 503)
+        self.service.settings = None
+        for method, route, status in (
+            ("GET", "/api/settings", 503), ("POST", "/api/settings", 405),
+            ("GET", "/api/settings?unit=f", 400),
+        ):
+            with self.assertRaises(APIError) as caught:
+                self.service.handle(method, route)
+            self.assertEqual(caught.exception.status, status)
+
+    def test_local_harness_reads_host_units_with_get_and_does_not_expose_config(self):
+        host = ReadOnlyCraftBeerPi("http://127.0.0.1:8000")
+        for unit in ("F", "C"):
+            with patch.object(host, "get", return_value={
+                "TEMP_UNIT": {"value": unit}, "unrelated": {"value": "not-exposed"},
+            }) as get:
+                self.assertEqual(host.settings(), {"temperature_unit": unit.lower()})
+            get.assert_called_once_with("/config/")
+        for setting in (None, "F", {}, {"value": "unknown"}):
+            with patch.object(host, "get", return_value={"TEMP_UNIT": setting}):
+                with self.assertRaises(ValueError):
+                    host.settings()
+
     def test_missing_connection_or_invalid_configuration_is_not_a_fake_default_list(self):
         with self.assertRaises(APIError) as caught:
             BrewDayService(self.store).handle("GET", "/api/vessels")

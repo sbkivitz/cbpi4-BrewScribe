@@ -175,7 +175,7 @@ def validate_manual_entry(value: dict) -> Entry:
     elif kind == "addition":
         _object(data, {
             "vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "name", "amount", "unit",
-            "addition_type", "alpha_acid_percent", "quantity_input",
+            "addition_type", "alpha_acid_percent", "quantity_input", "recipe_hop_key",
         }, {"vessel", "name", "amount", "unit"})
         for field in ("vessel", "name", "unit"):
             _text(data[field], field)
@@ -187,6 +187,10 @@ def validate_manual_entry(value: dict) -> Entry:
             raise ValueError("Choose a supported addition type")
         if data.get("addition_type") == "hops" and data["unit"].casefold() not in ("oz", "g", "lb", "kg"):
             raise ValueError("Hop additions need a weight unit: oz, g, lb, or kg")
+        if "recipe_hop_key" in data:
+            _text(data["recipe_hop_key"], "Recipe hop slot", 256)
+            if data.get("addition_type") != "hops" or "recipe_link_id" not in data:
+                raise ValueError("A recipe hop slot requires hops and a confirmed recipe link")
         if "alpha_acid_percent" in data:
             if data.get("addition_type") != "hops":
                 raise ValueError("Alpha acid percentage is only supported for hop additions")
@@ -223,10 +227,11 @@ def _temperature(data):
 
 
 class BrewDayService:
-    def __init__(self, store: BrewDayStore, summaries=None, vessels=None, recipe=None):
+    def __init__(self, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None):
         self.store = store
         self.vessels = vessels
         self.recipe = recipe
+        self.settings = settings
         self.recipe_error = None
         self._recipe_lock = threading.Lock()
         self.summaries = summaries if summaries is not None else SummaryManager(
@@ -316,6 +321,21 @@ class BrewDayService:
         query = parse_qs(url.query, keep_blank_values=True)
         if parts == ["api", "health"] and method == "GET":
             return 200, {"status": "ok", "development_harness": True}
+        if parts == ["api", "settings"]:
+            if method != "GET":
+                raise APIError(405, "Method not allowed")
+            if query:
+                raise ValueError("The CraftBeerPi settings route does not accept query parameters")
+            if self.settings is None:
+                raise APIError(503, "CraftBeerPi temperature settings are unavailable; connect to CraftBeerPi.")
+            try:
+                supplied = self.settings()
+                if not isinstance(supplied, dict) or supplied.get("temperature_unit") not in {"c", "f"}:
+                    raise ValueError("CraftBeerPi must supply its Celsius or Fahrenheit setting")
+                return 200, {"temperature_unit": supplied["temperature_unit"]}
+            except (OSError, ValueError, TypeError) as error:
+                logger.exception("Could not read CraftBeerPi's temperature setting")
+                raise APIError(503, "Could not read CraftBeerPi's temperature setting; no unit was guessed.") from error
         if parts == ["api", "vessels"]:
             if method != "GET":
                 raise APIError(405, "Method not allowed")

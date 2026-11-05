@@ -16,7 +16,7 @@ export function waterShortcutNames(stage, remembered = []) {
   return [...new Set([
     ...(stage === "strike_water" ? ["Campden tablet"] : []),
     ...remembered,
-    "Calcium chloride", "Gypsum", "Water", "Lactic acid",
+    "Calcium chloride", "Gypsum", "Lactic acid",
   ])];
 }
 

@@ -4,6 +4,8 @@ import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, parseQuan
 
 test("strike water exposes Campden and remembered ingredients stay in primary shortcuts", () => {
   assert.equal(waterShortcutNames("strike_water")[0], "Campden tablet");
+  assert.ok(!waterShortcutNames("strike_water").includes("Water"));
+  assert.ok(waterShortcutNames("strike_water", ["Water"]).includes("Water"));
   assert.ok(!waterShortcutNames("mash").includes("Campden tablet"));
   const remembered = ["Phosphoric acid", "Epsom salt", "Phosphoric acid"];
   const original = [...remembered];

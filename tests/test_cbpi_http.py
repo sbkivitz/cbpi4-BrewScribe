@@ -87,6 +87,8 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 403)
         response = await self.client.get("/brewscribe/api/recipe")
         self.assertEqual(response.status, 403)
+        response = await self.client.get("/brewscribe/api/settings")
+        self.assertEqual(response.status, 403)
         response = await self.client.post("/brewscribe/api/days", json={})
         self.assertEqual(response.status, 403)
         response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/download")
@@ -101,6 +103,12 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/brewscribe/api/vessels")
         self.assertEqual(response.status, 200)
         self.assertEqual(await response.json(), {"vessels": [{"id": "boil-id", "name": "Boil Kettle"}]})
+        response = await self.client.get("/brewscribe/api/settings")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(await response.json(), {"temperature_unit": "f"})
+        self.extension.cbpi.config["TEMP_UNIT"] = "C"
+        response = await self.client.get("/brewscribe/api/settings")
+        self.assertEqual(await response.json(), {"temperature_unit": "c"})
 
     async def test_host_records_recipe_activity_with_no_browser_requests_and_exposes_shared_ph_checkpoints(self):
         from cbpi.api.dataclasses import Step, Props

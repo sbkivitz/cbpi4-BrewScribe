@@ -64,3 +64,9 @@ class ReadOnlyCraftBeerPi:
 
     def recipe(self):
         return self.get("/step2/")
+
+    def settings(self):
+        setting = self.get("/config/").get("TEMP_UNIT")
+        if not isinstance(setting, dict) or setting.get("value") not in {"C", "F"}:
+            raise ValueError("CraftBeerPi's TEMP_UNIT setting is unavailable or invalid")
+        return {"temperature_unit": setting["value"].lower()}

@@ -69,3 +69,27 @@ test("ambiguous or removed recipe targets block lower-tier fallback, missing tar
   assert.equal(resolve("boil", {recipe: {steps: [step("b1", "BoilStep", undefined)]}}).id, "b");
   assert.equal(recipeVessel({vessels, recipe: {steps: []}, stage: "mash"}), undefined);
 });
+
+test("after-boil hop notification without a kettle uses the unambiguous recipe boil vessel", () => {
+  const recipe = {name: "Whirlpool", steps: [step("boil", "BoilStep", "h"),
+    {id: "hops", type: "NotificationStep", props: {Notification: "Add 1.50 oz Calypso"}}]};
+  const prompt = {recipe_name: "Whirlpool", step_id: "hops"};
+  const result = resolve("post_boil", {recipe, prompt, roles: {boil: "b"}});
+  assert.equal(result.id, "h");
+  assert.equal(result.source, "recipe");
+  for (const kettle of ["b", "gone", undefined]) {
+    const changed = structuredClone(recipe);
+    changed.steps.splice(1, 0, step("second-boil", "BoilStep", kettle));
+    assert.equal(resolve("post_boil", {recipe: changed, prompt}).id, "");
+  }
+  assert.equal(resolve("post_boil", {recipe, prompt: {...prompt, recipe_name: "Old"}}).id, "");
+});
+
+test("explicit whirlpool stand kettle precedes boil target; stale targets never silently rebind", () => {
+  const recipe = {name: "Whirlpool", steps: [step("boil", "BoilStep", "b"),
+    step("stand", "WhirlpoolStandStep", "h")]};
+  const prompt = {recipe_name: "Whirlpool", step_id: "stand"};
+  assert.equal(resolve("post_boil", {recipe, prompt}).id, "h");
+  recipe.steps[1].props.Kettle = "gone";
+  assert.equal(resolve("post_boil", {recipe, prompt, roles: {boil: "b"}}).id, "");
+});

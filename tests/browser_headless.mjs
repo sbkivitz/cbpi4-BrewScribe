@@ -171,10 +171,13 @@ try {
     await viewport(1280, 900);
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
     await evaluate('(()=>{const f=document.getElementById("finished-report-frame"),a=[...f.contentDocument.querySelectorAll("a")].find(a=>a.href.includes("/summary/temperatures.csv"));a.scrollIntoView({block:"center"});return true;})()');
+    await evaluate(`(async()=>{let previous="",stable=0;for(let i=0;i<100&&stable<6;i++){await new Promise(r=>setTimeout(r,50));const f=document.getElementById("finished-report-frame"),a=[...f.contentDocument.querySelectorAll("a")].find(a=>a.href.includes("/summary/temperatures.csv")),p=f.getBoundingClientRect(),b=a.getBoundingClientRect(),current=JSON.stringify([scrollY,p.x,p.y,p.height,b.x,b.y,b.width,b.height]);stable=current===previous?stable+1:0;previous=current;}if(stable<6)throw new Error("CSV link layout did not settle");return true;})()`);
     await shot("optional-temperature-download-target");
     const csvPoint = await evaluate('(()=>{const f=document.getElementById("finished-report-frame"),a=[...f.contentDocument.querySelectorAll("a")].find(a=>a.href.includes("/summary/temperatures.csv")),p=f.getBoundingClientRect(),r=a.getBoundingClientRect();return {x:p.x+f.clientLeft+r.x+r.width/2,y:p.y+f.clientTop+r.y+r.height/2};})()');
     check(await evaluate(`document.elementFromPoint(${csvPoint.x},${csvPoint.y})===document.getElementById("finished-report-frame")`),
       "The native CSV link moved outside the inline report hit target");
+    check(await evaluate(`(()=>{const f=document.getElementById("finished-report-frame"),p=f.getBoundingClientRect();return f.contentDocument.elementFromPoint(${csvPoint.x}-p.x-f.clientLeft,${csvPoint.y}-p.y-f.clientTop)?.closest("a")?.href.includes("/summary/temperatures.csv");})()`),
+      "The native CSV coordinates do not hit the actual CSV link inside the frame");
     await click(csvPoint);
     await waitNative(() => downloads.some(item => item.suggestedFilename.endsWith(".csv")), "Native CSV link did not download");
     const csv = downloads.find(item => item.suggestedFilename.endsWith(".csv"));
@@ -257,25 +260,40 @@ try {
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await waitFor('document.getElementById("status").textContent.includes("Offline")', "Offline hop fixture did not settle");
     await evaluate('document.activeElement?.blur();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-    const option = await evaluate('(()=>{const b=[...document.querySelectorAll("#recipe-hop-choices button")].find(b=>b.textContent.includes("Saaz"));b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+    const option = await evaluate('(()=>{const b=[...document.querySelectorAll("#recipe-hop-choices button")].find(b=>b.textContent.includes("Mandarina"));b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
     await shot("recipe-hop-native-choice");
-    const settledOption = await evaluate('(()=>{const b=[...document.querySelectorAll("#recipe-hop-choices button")].find(b=>b.textContent.includes("Saaz")),r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
-    check(await evaluate(`document.elementFromPoint(${settledOption.x},${settledOption.y})?.closest("button")?.textContent.includes("Saaz")`),
+    const settledOption = await evaluate('(()=>{const b=[...document.querySelectorAll("#recipe-hop-choices button")].find(b=>b.textContent.includes("Mandarina")),r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+    check(await evaluate(`document.elementFromPoint(${settledOption.x},${settledOption.y})?.closest("button")?.textContent.includes("Mandarina")`),
       "The native recipe choice is obscured");
     await click(settledOption);
-    await waitFor('document.getElementById("hop-name").value==="Saaz" && document.getElementById("hop-amount").value==="7.00 g"',
-      "Cached recipe choice did not fill its known name and amount offline");
-    await evaluate('document.getElementById("hop-amount").value="6 g";document.getElementById("hop-amount").dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("hop-amount").focus();document.getElementById("hop-amount").scrollIntoView({block:"start"});true');
-    await shot("recipe-hop-native-save-target");
-    const save = await evaluate('(()=>{const b=document.getElementById("save-hops").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
-    await click(save);
-    await waitFor(`(await ${stateExpression}).entries.some(e=>e.kind==="addition"&&e.pending&&e.data.name==="Saaz"&&e.data.amount===6)`,
-      "Actual offline hop amount was not saved");
-    const pending = (await evaluate(stateExpression)).entries.find(e => e.kind === "addition" && e.pending && e.data.name === "Saaz");
-    check(pending.data.recipe_link_id === result.linkId && pending.data.unit === "g", "Offline actual hop lost its confirmed source or unit");
+    await waitFor(`(await ${stateExpression}).entries.some(e=>e.kind==="addition"&&e.pending&&e.data.name==="Mandarina"&&e.data.amount===2)`,
+      "Native one-click recipe dose was not recorded offline without Save");
+    const pending = (await evaluate(stateExpression)).entries.find(e => e.kind === "addition" && e.pending && e.data.name === "Mandarina");
+    check(pending.data.recipe_link_id === result.linkId && pending.data.unit === "oz" &&
+      pending.data.recipe_hop_key === "boil:Hop_2_text", "Offline actual hop lost its confirmed source, slot or unit");
+    check(await evaluate('document.getElementById("hop-name").value==="" && document.getElementById("hop-amount").value==="" && !document.getElementById("other-hops").open'),
+      "One-click recording required or populated manual fields");
+    const other = await evaluate('(()=>{const s=document.querySelector("#other-hops > summary");s.scrollIntoView({block:"center"});const b=s.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
+    await click(other);
+    await waitFor('document.getElementById("other-hops").open && document.getElementById("hop-name").checkVisibility()',
+      "Other did not expose manual hop entry");
+    await evaluate('document.getElementById("hop-name").focus();true');
+    await call("Input.insertText", {text: "Manual offline hop"});
+    await evaluate('document.getElementById("hop-amount").focus();true');
+    await call("Input.insertText", {text: "28 g"});
+    await evaluate('document.getElementById("hop-amount").scrollIntoView({block:"start"});new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const otherSave = await evaluate('(()=>{const b=document.getElementById("save-hops").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
+    check(await evaluate(`document.elementFromPoint(${otherSave.x},${otherSave.y})?.closest("button")===document.getElementById("save-hops")`),
+      "Other's manual Save is obscured");
+    await click(otherSave);
+    await waitFor(`(await ${stateExpression}).entries.some(e=>e.pending&&e.data.name==="Manual offline hop"&&e.data.amount===28)`,
+      "Other did not require and accept an explicit manual Save");
+    const otherPending = (await evaluate(stateExpression)).entries.find(e => e.pending && e.data.name === "Manual offline hop");
+    check(otherPending.data.unit === "g" && !otherPending.data.recipe_hop_key,
+      "Manual Other was confused with a planned dose or lost its explicit grams");
     const before = await evaluate("performance.timeOrigin");
     await call("Page.reload");
-    await waitFor(`performance.timeOrigin!==${before} && [...document.querySelectorAll("#recipe-hop-choices button")].some(b=>b.textContent.includes("Saaz")) && !document.getElementById("recording-fields").disabled`,
+    await waitFor(`performance.timeOrigin!==${before} && [...document.querySelectorAll("#recipe-hop-choices button")].some(b=>b.textContent.includes("Mandarina")&&b.disabled&&b.textContent.startsWith("Recorded:")) && !document.getElementById("recording-fields").disabled`,
       "Recipe-hop expectations did not reopen from the saved offline recipe");
     check(await evaluate('document.getElementById("hop-amount").value==="" && document.getElementById("hop-name").value===""'),
       "Offline reload turned a planned addition into an unsaved actual entry");
@@ -285,7 +303,10 @@ try {
       "Offline actual hop did not receive an exact reconnect receipt");
     const actual = (await evaluate(stateExpression)).entries.filter(e => e.entry_id === pending.entry_id);
     check(actual.length === 1 && isDeepStrictEqual(actual[0].data, pending.data), "Reconnect changed or duplicated the actual hop");
-    const evidence = {...result, nativeRecipeChoice: true, offlineReload: true, exactReconnect: true,
+    const otherActual = (await evaluate(stateExpression)).entries.filter(e => e.entry_id === otherPending.entry_id);
+    check(otherActual.length === 1 && !otherActual[0].pending && isDeepStrictEqual(otherActual[0].data, otherPending.data),
+      "Reconnect changed or duplicated the manual Other dose");
+    const evidence = {...result, nativeRecipeChoice: true, nativeOneClickWithoutSave: true, nativeOtherManualSave: true, offlineReload: true, exactReconnect: true,
       actualOfflineEntry: pending};
     if (output) await writeFile(join(output, "hop-evidence.json"), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({recipeHops: {passed: true, checks: result.checks, offlineReload: true, exactReconnect: true}}));
@@ -332,6 +353,7 @@ try {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Additions app did not load");
     let result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("phase-and-favorites");})()');
+    result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("water-and-mixed-units");})()');
     const views = [];
     for (const width of [1280, 768, 390, 320]) {
       await viewport(width, 700);
@@ -801,7 +823,8 @@ try {
   }
 } catch (error) {
   await shot("failure").catch(() => {});
-  const diagnostic = await evaluate(`({phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents})`).catch(() => null);
+  const diagnostic = await evaluate(`(async()=>{const f=document.getElementById("finished-report-frame"),s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);db.close();return {phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents,selected:state.selected,logTitle:document.getElementById("log-title")?.textContent,logChoice:document.getElementById("days")?.value,frame:f?{src:f.src,url:f.contentDocument?.URL,hidden:f.hidden,day:f.contentDocument?.querySelector("main[data-day-id]")?.dataset.dayId,error:document.getElementById("finished-report-error")?.textContent}:null};})()`).catch(() => null);
+  if (diagnostic) diagnostic.reportResponses = responses.filter(response => response.url.includes("/summary/view")).map(({url,status,mimeType}) => ({url,status,mimeType}));
   if (output && diagnostic) await writeFile(join(output, "failure.json"), JSON.stringify(diagnostic, null, 2));
   if (diagnostic) console.error(JSON.stringify(diagnostic));
   if (pageErrors.length) console.error(JSON.stringify({pageErrors}));

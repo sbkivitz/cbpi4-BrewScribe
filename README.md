@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev28`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev29`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the dev28 source, tests, and design
+This private repository contains the dev29 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -25,7 +25,32 @@ keeps Volume, Gravity, and pH visible together, with independent additions
 and notes. The sections below describe the current behavior, limitations,
 local development server, and verification commands.
 
-### One recording stage, with recipe hop expectations (dev28)
+### Clear readings and one-click recipe additions (dev29)
+
+The current step is the largest heading in the recording area. Gravity and pH
+each keep their own optional sample temperature directly with the reading,
+before instrument details. Temperature units come from CraftBeerPi's
+`TEMP_UNIT`, not a second browser preference or a unit question at each sample.
+Offline, the last verified host setting is used. Without a known host setting,
+sample-temperature entry is unavailable with an explanation; no unit is guessed.
+If the host setting changes, unfinished samples keep their displayed original
+unit and number, while blank samples follow the new setting.
+
+**Total volume** means the measured liquid in the selected vessel, including
+initial strike water. **Treatments & additions / Amount added** records later
+additions. Optional **Extra water** is under More unless explicitly remembered;
+it retains the original canonical ingredient name `Water`. Recording a top-up
+does not derive or change a total-volume measurement. Acid-strength guidance
+appears only for acid products.
+
+Defaults remain local to the addition: salts use g, acids mL, Campden tablets,
+and hops oz unless an explicit recipe amount says otherwise. Entering `1 oz`
+for a salt records exactly that amount/unit without changing later g defaults.
+
+A timed native mash-pH pop-up requires the separate CraftBeerPi support still
+being developed. The existing early-mash guidance is not itself a timed alarm.
+
+### One recording stage, with recipe hop expectations
 
 Previous and Next are the recording-stage controls; the duplicate context
 dropdown is removed. Opening BrewScribe after an active MashInStep still lets
@@ -39,10 +64,15 @@ Hop recording can use the confirmed recipe's explicit `Hop_N_text` additions,
 enabled first-wort text, and a named hop notification's unambiguous addition.
 For example, `6.00 oz Willamette` and `3.00 oz Citra` appear as choices beside
 the fields. The separate `Hop_N` timer value is never treated as a weight.
-Choosing a plan fills its name and explicit weight, then the brewer can adjust
-the actual amount and choose Save. It does not record an addition automatically,
-invent a packet alpha acid, infer a due-now alert or change the recipe.
-Replacing unfinished hop fields requires confirmation. Unclear weights remain
+**Record Calypso · 1.50 oz**, for example, records that actual addition in one
+click, with an explicit receipt and a disabled **Recorded** button afterward.
+Use **Other** for changed quantities, different hops, packet alpha acid, or an
+additional dose; those manual fields still require Save hops. A recipe button
+never borrows alpha acid from, or overwrites, an unfinished manual entry.
+After-boil hop notifications without a kettle use the recipe's unambiguous boil
+vessel; a whirlpool stand's explicit kettle takes priority. Stale or ambiguous
+targets still require an actual vessel choice. No equipment is operated.
+Unclear weights remain
 visible as instructions rather than guessed values; source snapshots are unchanged.
 Plans work from the saved offline recipe and do not silently adopt a changed
 live recipe definition.
@@ -87,7 +117,7 @@ entries until its actual report can load.
 Strike-water guidance now includes visible **Campden tablet** and other
 water-treatment shortcuts, not a Campden button hidden in More. The same
 shortcut row stays beside the mash guidance when mash adjustments are relevant.
-The actual Water & other additions form appears before the full reading
+The actual Treatments & additions form appears before the full reading
 worksheet on phones, and beside readings on desktop while open. Mash pH is
 the first reading group during mash; all Volume, Gravity and pH fields remain
 available. The Additions link takes you directly to its actual entry fields.
@@ -250,8 +280,8 @@ and exact atomic acknowledgements are unchanged.
   quantity to the displayed default. Include the measured unit, or clear the
   quantity before using that default. The guard follows a stage draft;
   original typed text is retained in a saved entry.
-- Saving a preferred sample-temperature unit updates empty fields, including
-  the current and returning stages. **Clear** also uses that preference.
+- Since dev29, CraftBeerPi's temperature setting updates empty fields, including
+  the current and returning stages. **Clear** also uses that setting.
   Temperatures already typed keep their own units and confirmation checks;
   no sample is converted or relabeled.
 - At tablet widths, unit choices line up with their numeric fields rather
@@ -302,11 +332,11 @@ offline queue identities, historical snapshots and archive cutoffs are unchanged
   says so and offers **Retry connection**. Startup still probes the server,
   and automatic upload and exact acknowledgements are unchanged.
 
-Sample-temperature units still use the explicitly saved browser preference
-on fresh stages; changing one sample's unit does not change that preference.
+Since dev29, sample-temperature units follow CraftBeerPi on fresh stages;
+unfinished samples retain their original explicit unit.
 Volume units retain their documented last-choice behavior. Plausible numbers
 cannot establish a person's intended unit; check the visible unit, and use
-**Instrument & preferred units** to change the temperature default.
+CraftBeerPi's temperature setting to change the default.
 No historical values or implicit recipe links are changed.
 
 ### Study 6 corrections (dev16)
@@ -361,7 +391,7 @@ transfer vessels and original typed pH trailing-zero precision are not supported
   quantity: supply its explicit unit or clear it first.
 - Changing an entered reading's unit clears the old unit-specific error,
   but still requires confirmation of the number's new meaning. No conversion
-  or automatic assumption is made. The explicit browser preference still
+  or automatic assumption is made. Since dev29, CraftBeerPi's setting
   controls sample-temperature units on fresh stages.
 - Hop quantity errors use weight examples (`1 oz` or `28 g`). `0z` is flagged
   as a possible `oz` typo, not silently corrected.
@@ -521,7 +551,7 @@ The selected volume unit is remembered on this browser across reloads and
 fresh stages; returning drafts keep their own unit. This adds a setting,
 not a new storage schema or a reinterpretation of old entries.
 
-**Water & other additions** is one fixed-purpose form, not two competing
+**Treatments & additions** is one fixed-purpose form, not two competing
 routes with different unit defaults. It opens naturally for Strike water
 and mash; unused post-mash entry can collapse, preserving explicit choices
 and drafts. Ingredient shortcuts
@@ -553,6 +583,8 @@ No tablet mass, chemical hydration state or acid concentration is guessed.
 
 Hops, other additions, and notes have their own fixed-purpose areas and
 Save actions; saving readings does not record an unfinished addition or note.
+Recipe hop buttons are explicitly labelled Record and save their stated dose
+in one click. The manual **Other** path keeps its separate Save action.
 In **Hops**, weight defaults to **oz**
 unless you have an unfinished amount with a different unit; typed amounts
 are not silently converted. The optional **Alpha acid (%)** field retains
@@ -561,7 +593,7 @@ cleared after saving so the next hop variety does not inherit it. Other
 additions do not show or save hop-only fields. Hop weights also support
 g, lb, and kg. This records the actual addition; it does not calculate IBU.
 
-For mash stages, **Water & other additions** shows the configured mash
+For mash stages, **Treatments & additions** shows the configured mash
 target. The ingredient determines a consistent usual unit: Gypsum uses g
 and lactic/phosphoric acid use mL at every stage, without converting an
 existing typed quantity. Include acid identity and bottle strength in its name, such
@@ -585,9 +617,9 @@ again; missing temperatures remain optional. The summary flags out-of-range
 actual sample temperatures without replacing them, including older entries.
 Unknown setup still allows raw Brix capture, but not corrected dilution
 advice. This profile is browser-local, not a cross-device settings service.
-Browser setup also saves the preferred sample-temperature unit (F by
-default). A fresh stage uses that preference, not another stage's ad-hoc
-C selection; a returning draft keeps its own explicit unit and warning.
+Fresh samples use CraftBeerPi's temperature setting. The previous browser
+preference is no longer used by the interface; old stored preferences and
+historical samples are not rewritten. A returning draft keeps its own unit.
 Readable gravity history includes the actual sample temperature, and
 dilution SG is shown to four decimals while its unrounded estimate remains
 available to the calculation.

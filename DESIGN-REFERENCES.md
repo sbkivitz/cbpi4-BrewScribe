@@ -1,5 +1,31 @@
 # Human-centered design references and BrewScribe decisions
 
+## Reading hierarchy and direct recording (dev29)
+
+Revisited the MIT 6.831 lecture index, Georgia Tech CS 6750 overview,
+Norman's *Design of Everyday Things* overview, and Interaction Design companion
+resources before this design change. Applied these focused references:
+
+- https://www.nngroup.com/articles/visual-hierarchy-ux-definition/
+- https://www.w3.org/WAI/tutorials/forms/grouping/
+
+The user could not distinguish MashIn from surrounding text. Increase the
+single current-step heading to 28.8-40px rather than adding another banner or
+selector. Put each actual sample-temperature field with its gravity/pH entry,
+before secondary instrument information. Use the existing CraftBeerPi unit
+setting, retain units with unfinished values, and explain unavailable settings
+instead of introducing another choice or guessing Fahrenheit.
+
+Distinguish total vessel volume from a top-up amount in labels and contextual
+help. Extra water remains available without competing with initial strike
+volume; hide acid-strength guidance when it does not apply.
+
+The user explicitly changed the recipe-hop action from fill-then-Save to
+one-click recording. Label buttons Record, show a durable Recorded state,
+preserve unrelated drafts, and put the less common manual path under Other.
+These are real saved additions, not an automatic claim that a recipe instruction
+was followed. Validate their actual configured vessel before committing.
+
 ## Navigation and primary-screen simplification (dev28)
 
 The user rejected the duplicated context dropdown and a primary screen filled
@@ -24,8 +50,8 @@ start/clock quality still visible. Detailed archive/provenance information is
 available on demand; actual warnings are not hidden. Optional report/CSV/backup
 downloads are named from stored metadata, not current recipe or export time.
 Expected hop choices come from explicit recipe fields and remain distinct from
-actual additions. A real user selection is required before values fill, and
-Save is still a separate recording action.
+actual additions. As explicitly changed by the user in dev29, Record buttons
+now save the stated dose in one click; Other retains manual entry and Save.
 
 ## Phase-local water additions and learned shortcuts (2026-11-04)
 

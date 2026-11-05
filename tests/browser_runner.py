@@ -90,7 +90,7 @@ class BrowserCheckHandler(Handler):
         try:
             self._check_origin(True)
             body = self._body()
-            if not isinstance(body, dict) or set(body) - {"vessels", "recipe"}:
+            if not isinstance(body, dict) or set(body) - {"vessels", "recipe", "temperature_unit"}:
                 raise APIError(400, "Only the isolated test vessel and recipe fixtures can be changed")
             self.server.fixture.update(body)
             self._send(200, {"updated": True})
@@ -110,6 +110,7 @@ if __name__ == "__main__":
             {"id": "test-mash", "name": "Mash Tun"},
         ],
         "recipe": {"basic": {"name": ""}, "steps": []},
+        "temperature_unit": "f",
     }
     store = BrewDayStore(args.artifacts / f"test-{uuid4()}.sqlite3")
     temperature_path = None
@@ -125,6 +126,7 @@ if __name__ == "__main__":
         0, store, summaries=summaries,
         vessels=lambda: deepcopy(fixture["vessels"]),
         recipe=lambda: deepcopy(fixture["recipe"]),
+        settings=lambda: {"temperature_unit": fixture["temperature_unit"]},
     ) as server:
         server.fixture = fixture
         server.temperature_fixture = temperature_path

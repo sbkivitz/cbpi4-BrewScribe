@@ -44,8 +44,12 @@ class CraftBeerPiBridge:
             store, SummaryManager(store, store.path.with_suffix(".archives"), temperatures),
             vessels=self._vessels,
             recipe=self._recipe,
+            settings=self._settings,
         )
         self.lock = asyncio.Lock()
+
+    def _settings(self):
+        return {"temperature_unit": str(self.cbpi.config.get("TEMP_UNIT", "")).lower()}
 
     def _vessels(self):
         controller = getattr(self.cbpi, "kettle", None)

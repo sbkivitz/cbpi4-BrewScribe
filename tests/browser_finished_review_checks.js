@@ -30,6 +30,7 @@ const synced = async () => !(await state()).commands.length &&
   $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
 async function open(dayId) {
   input("days", dayId);
+  await wait(() => $("days").value === dayId && !$("open-log").disabled, "Historical Open action is not ready");
   $("open-log").click();
   await wait(async () => (await state()).selected === dayId &&
     $("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId === dayId &&

@@ -53,6 +53,7 @@ p { margin: .75rem 0; }
 .support-column { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1rem; align-items: start; }
 .support-column > :first-child { grid-column: 1 / -1; }
 .composer .section-heading { margin-bottom: 1rem; }
+.composer #stage-title { font-size: clamp(1.8rem, 3.5vw, 2.5rem); line-height: 1.15; font-weight: 750; }
 .composer #jump-history { border-color: transparent; padding-inline: 0; text-decoration: underline; background: transparent; }
 fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
 label, legend { display: block; font-size: 1rem; font-weight: 600; margin-bottom: .4rem; }
@@ -90,6 +91,12 @@ input:disabled, select:disabled, textarea:disabled { background: #f1f3f0; color:
 #stage-guidance { margin-top: .25rem; }
 .reading-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: stretch; margin-top: 1.25rem; }
 .reading-group { border: 1px solid var(--line); border-radius: 12px; padding: 1rem; min-width: 0; }
+.reading-group { container-type: inline-size; }
+.reading-pair { display: grid; gap: .75rem; }
+.reading-pair > div { min-width: 0; }
+@container (min-width: 340px) {
+  .reading-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .reading-group > legend { padding-inline: .35rem; margin-inline: -.35rem; font-size: 1.2rem; }
 .reading-group > label:first-of-type { margin-top: .25rem; }
 .reading-group .field-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
@@ -113,7 +120,8 @@ input:disabled, select:disabled, textarea:disabled { background: #f1f3f0; color:
 #vessel-status { margin: .4rem 0 0; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin: .75rem 0; align-items: end; }
 .field-grid label { margin: 0; }
-.sample-fields { margin-top: 1.25rem; }
+.sample-fields { margin-top: .65rem; }
+.sample-fields > div { width: 100%; }
 .sample-fields .optional { display: inline; }
 .reading-adjustment { display: flex; align-items: center; gap: .55rem; margin-top: .5rem; }
 .reading-adjustment .nudge { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; font-size: 1.35rem; }

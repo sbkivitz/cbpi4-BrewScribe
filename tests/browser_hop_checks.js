@@ -9,7 +9,7 @@ const recipe = {basic: {name: "Planned hop test brew"}, steps: [
     Hop_2: 5, Hop_2_text: "3.00 oz Citra", First_Wort: "No",
   }},
   {id: "whirlpool", name: "Whirlpool Hop", type: "NotificationStep", status: "I", props: {
-    Kettle: "hop-bk", Notification: "Cool down to 176 F. Then add 1.50 oz Calypso.",
+    Notification: "Cool down to 176 F. Then add 1.50 oz Calypso.",
   }},
 ]};
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
@@ -45,6 +45,16 @@ async function save() {
   await wait(async () => (await manual()).some(entry => !before.has(entry.entry_id)) && await synced(), "Actual hop entry was not acknowledged");
   return (await manual()).find(entry => !before.has(entry.entry_id));
 }
+async function recordPlan(name) {
+  const before = new Set((await manual()).map(entry => entry.entry_id));
+  const button = option(name);
+  button.click(); button.click();
+  await wait(async () => (await manual()).some(entry => !before.has(entry.entry_id)) && await synced(), `One-click ${name} was not acknowledged`);
+  const fresh = (await manual()).filter(entry => !before.has(entry.entry_id));
+  check(fresh.length === 1 && option(name).disabled && option(name).textContent.startsWith("Recorded:"),
+    "One-click addition was duplicated by a rapid second click or was not marked recorded");
+  return fresh[0];
+}
 export async function runHopCase(name) {
   db ||= await storage.openDatabase("brewscribe:/");
   if (name === "recipe-plan") {
@@ -57,42 +67,50 @@ export async function runHopCase(name) {
     dayId = (await state()).selected; linkId = (await state()).recipeLinks[dayId].entry_id;
     check(option("Willamette").textContent.includes("6.00 oz") && option("Citra").textContent.includes("3.00 oz") &&
       !$("hop-name").value && !$("hop-amount").value && !(await manual()).length, "Plan amounts were confused with timers or recorded automatically");
-    option("Willamette").click();
-    check($("hop-name").value === "Willamette" && $("hop-amount").value === "6.00 oz" &&
-      !$("alpha-acid").value && !(await manual()).length, "Using a planned addition invented an actual save or packet percentage");
+    const planned = await recordPlan("Willamette");
+    check(planned.data.name === "Willamette" && planned.data.amount === 6 && planned.data.unit === "oz" &&
+      planned.data.recipe_hop_key === "boil:Hop_1_text" && planned.data.recipe_link_id === linkId &&
+      planned.data.alpha_acid_percent === undefined && !$("other-hops").open &&
+      !$("hop-name").value && !$("hop-amount").value,
+      "Recipe button did not directly record exactly the stated dose or required manual fields");
+    $("other-hops").open = true;
+    input("hop-name", "Willamette");
     input("hop-amount", "5.75 oz");
     const actual = await save();
     check(actual.data.amount === 5.75 && actual.data.name === "Willamette" &&
       actual.data.recipe_link_id === linkId && actual.data.measurement_stage === "boil" &&
-      actual.data.quantity_input === "5.75 oz", "Actual amount was replaced by the planned amount");
+      actual.data.quantity_input === "5.75 oz" && actual.data.recipe_hop_key === undefined,
+      "Other could not record a changed actual amount independently of the recipe button");
     const snapshot = await (await fetch(`/api/days/${dayId}`)).json();
     check(snapshot.recipe_link.recipe.steps[0].props.Hop_1_text === "6.00 oz Willamette", "Recording an actual amount rewrote the recipe plan");
   } else if (name === "draft-and-whirlpool") {
+    $("other-hops").open = true;
     input("hop-name", "Own blend"); input("hop-amount", "2 oz"); input("alpha-acid", "10.5");
-    const original = window.confirm;
-    try { window.confirm = () => false; option("Citra").click(); }
-    finally { window.confirm = original; }
+    const citra = await recordPlan("Citra");
     check($("hop-name").value === "Own blend" && $("hop-amount").value === "2 oz" &&
-      $("alpha-acid").value === "10.5", "Cancelling a plan replacement changed unfinished fields");
-    try { window.confirm = () => true; option("Citra").click(); }
-    finally { window.confirm = original; }
-    check($("hop-name").value === "Citra" && $("hop-amount").value === "3.00 oz" && !$("alpha-acid").value,
-      "Explicit plan replacement retained another packet's alpha acid");
+      $("alpha-acid").value === "10.5" && citra.data.alpha_acid_percent === undefined &&
+      citra.data.amount === 3, "Recipe recording overwrote a manual draft or borrowed its packet percentage");
     recipe.steps[0].status = "D"; recipe.steps[1].status = "A";
     await host({recipe});
     await wait(async () => (await state()).recipe.steps[1].status === "A", "Whirlpool did not become current");
-    check($("composer").dataset.stage === "boil" && $("hop-name").value === "Citra" &&
-      $("hop-amount").value === "3.00 oz", "Recipe progress moved an unfinished hop entry");
+    check($("composer").dataset.stage === "boil" && $("hop-name").value === "Own blend" &&
+      $("hop-amount").value === "2 oz", "Recipe progress moved an unfinished hop entry");
     await save();
     await wait(() => !!option("Calypso") && $("composer").dataset.stage === "post_boil", "Whirlpool's planned addition did not follow its actual recipe instruction");
     check(option("Calypso").textContent.includes("1.50 oz") && $("recipe-hop-instruction").textContent.includes("176 F") &&
       !$("alpha-acid").value && !$("gravity-temperature").value &&
       $("phase-additions-slot").contains($("hops-area")), "Whirlpool plan lost its cooling instruction or invented readings");
+    check($("vessel").value === "hop-bk", "Whirlpool notification without Kettle did not inherit the unique recipe boil kettle");
+    const calypso = await recordPlan("Calypso");
+    check(calypso.data.name === "Calypso" && calypso.data.amount === 1.5 && calypso.data.unit === "oz" &&
+      calypso.data.vessel_id === "hop-bk" && calypso.data.measurement_stage === "post_boil" &&
+      calypso.data.recipe_hop_key === "whirlpool:Notification",
+      "Calypso did not save in one click with its actual recipe vessel and context");
   } else if (name === "new-definition") {
     await chooseWorksheet("boil");
     const changed = structuredClone(recipe);
     changed.steps[0].status = "A"; changed.steps[1].status = "I";
-    changed.steps[0].props.Hop_1_text = "7.00 g Saaz"; changed.steps[0].props.Hop_2_text = "";
+    changed.steps[0].props.Hop_1_text = "7.00 g Saaz"; changed.steps[0].props.Hop_2_text = "2.00 oz Mandarina";
     await host({recipe: changed});
     await wait(() => !$("confirm-recipe").hidden, "Changed recipe was silently adopted");
     check(!!option("Willamette") && !option("Saaz"), "Unconfirmed live recipe replaced the confirmed plan");
@@ -100,8 +118,7 @@ export async function runHopCase(name) {
     await wait(async () => !!option("Saaz") && await synced(), "New confirmed recipe plan did not appear");
     const newLink = (await state()).recipeLinks[dayId].entry_id;
     check(newLink !== linkId, "A new recipe definition reused its old confirmation");
-    option("Saaz").click();
-    const actual = await save();
+    const actual = await recordPlan("Saaz");
     check(actual.data.name === "Saaz" && actual.data.amount === 7 && actual.data.unit === "g" &&
       actual.data.recipe_link_id === newLink, "New plan amount or confirmation was not used for the prospective entry");
     linkId = newLink;

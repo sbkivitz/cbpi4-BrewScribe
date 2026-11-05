@@ -181,6 +181,7 @@
           <div id="phase-additions-slot"></div>
           <form id="entry-form" novalidate aria-label="Volume, gravity and pH readings">
             <p class="muted">Record what you measured. Blank fields are not saved.</p>
+            <p id="temperature-setting-status" class="notice" role="status" hidden></p>
             <div id="reading-actions" class="save-row" role="group" aria-label="Reading actions">
               <button id="save" type="submit" disabled aria-describedby="reading-destination">Save readings</button>
               <button id="clear-readings" type="button" class="quiet" aria-label="Clear unsaved readings">Clear</button>
@@ -190,12 +191,12 @@
             <div id="reading-errors" class="field-error" role="alert" hidden></div>
             <div class="reading-groups">
             <fieldset id="volume-group" class="reading-group">
-              <legend>Volume</legend>
+              <legend>Total volume</legend>
               <div class="field-grid">
               <label for="volume-unit">Volume unit<select id="volume-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
-              <div><label for="volume">Volume</label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
+              <div><label for="volume">Total volume in this vessel</label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
               </div>
-              <p class="muted">Your volume unit is remembered on this browser for fresh stages and reloads. Returning drafts keep their own unit.</p>
+              <p class="muted">The measured total, including your initial strike water. Record a later top-up separately as Extra water under additions; it does not change this reading automatically.</p>
               <p id="flow" class="calculation" hidden></p>
               <section id="flow-trend" class="flow-trend" aria-labelledby="flow-heading" hidden>
                 <div class="section-heading"><h3 id="flow-heading">Net volume-change rate</h3><span id="flow-rate-unit" class="muted"></span></div>
@@ -223,8 +224,17 @@
                 <label for="scale">Scale<select id="scale"><option value="brix">Brix</option><option value="sg">Specific gravity</option></select></label>
               </div>
               <p class="muted">Your gravity instrument and scale are remembered on this browser for fresh stages and reloads. Existing stage drafts keep their own choices.</p>
-              <label for="gravity">Gravity reading</label>
-              <input id="gravity" type="number" inputmode="decimal" step="any" placeholder="e.g. 12 Brix" aria-describedby="gravity-conversion">
+              <div class="reading-pair">
+                <div>
+                  <label for="gravity">Gravity reading</label>
+                  <input id="gravity" type="number" inputmode="decimal" step="any" placeholder="e.g. 12 Brix" aria-describedby="gravity-conversion">
+                </div>
+                <div>
+                  <label for="gravity-temperature">Gravity sample temperature <span id="gravity-temperature-unit-label"></span> <span class="optional">(optional)</span></label>
+                  <input id="gravity-temperature-unit" type="hidden" value="" aria-label="Gravity sample unit from CraftBeerPi">
+                  <input id="gravity-temperature" type="number" inputmode="decimal" step="any">
+                </div>
+              </div>
               <div id="refractometer-fields" hidden>
                 <details class="instrument-summary"><summary>Refractometer setup &amp; estimate details</summary>
                   <p id="instrument-summary" class="muted">No refractometer setup saved on this browser. You can save raw Brix; corrected dilution advice needs your instrument setup.</p>
@@ -238,18 +248,19 @@
                 </details>
               </div>
               <p id="hydrometer-help" class="muted" hidden>Original readings are retained. Hydrometer temperature correction is not yet implemented.</p>
-              <div class="field-grid sample-fields">
-                <label for="gravity-temperature-unit">Gravity temperature unit<select id="gravity-temperature-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select></label>
-                <div><label for="gravity-temperature">Gravity sample temperature <span class="optional">(optional)</span></label><input id="gravity-temperature" type="number" inputmode="decimal" step="any"></div>
-              </div>
             </fieldset>
             <fieldset id="ph-group" class="reading-group">
               <legend>pH</legend>
-              <label for="ph">pH reading</label>
-              <input id="ph" type="number" inputmode="decimal" min="0" max="14" step="any" placeholder="e.g. 5.35" aria-describedby="ph-help">
-              <div class="field-grid sample-fields">
-                <label for="ph-temperature-unit">pH temperature unit<select id="ph-temperature-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select></label>
-                <div><label for="ph-temperature">pH sample temperature <span class="optional">(optional)</span></label><input id="ph-temperature" type="number" inputmode="decimal" step="any"></div>
+              <div class="reading-pair">
+                <div>
+                  <label for="ph">pH reading</label>
+                  <input id="ph" type="number" inputmode="decimal" min="0" max="14" step="any" placeholder="e.g. 5.35" aria-describedby="ph-help">
+                </div>
+                <div>
+                  <label for="ph-temperature">pH sample temperature <span id="ph-temperature-unit-label"></span> <span class="optional">(optional)</span></label>
+                  <input id="ph-temperature-unit" type="hidden" value="" aria-label="pH sample unit from CraftBeerPi">
+                  <input id="ph-temperature" type="number" inputmode="decimal" step="any">
+                </div>
               </div>
               <p id="runnings-guidance" class="notice" hidden>Sample the incoming wort stream before it mixes into the receiving kettle, not the mixed kettle. Cool the sample to 68-77 F (20-25 C) and record its actual temperature. A runoff pH approaching 6.0 is a risk indicator: review whether to continue collection, along with falling gravity, grain-bed temperature, and sparge-water alkalinity. It is not an automatic stop or proof of astringency. BrewScribe never stops a pump or changes the recipe.</p>
               <p id="ph-help" class="muted">Cool a separate sample to 68-77 F (20-25 C), then let the reading stabilize. Record its actual temperature; no universal pH correction is applied. This may be a different sample from your gravity reading.</p>
@@ -263,7 +274,7 @@
           </div>
           <div class="secondary-areas">
             <details id="additions-area">
-              <summary>Water &amp; other additions</summary>
+              <summary>Treatments &amp; additions</summary>
               <form id="addition-form" novalidate aria-label="Actual water or other addition">
                 <div class="save-row" id="addition-actions">
                   <button id="save-addition" type="submit" class="secondary" disabled aria-describedby="addition-destination">Save addition</button>
@@ -279,9 +290,9 @@
                 </details>
                 <p id="ingredient-shortcut-status" class="muted" role="status">Choices from More stay in your shortcuts on this browser for later brew days. Amounts and bottle strengths are not remembered.</p>
                 <label for="addition-name">Ingredient or product</label>
-                <input id="addition-name" maxlength="128" placeholder="Water, DME, lactic acid (88%)...">
-                <p id="acid-strength-help" class="muted">For acid, include the bottle strength in the product name if known (for example, lactic acid 88%). If unknown, say “strength unknown”. BrewScribe never guesses strength or a dose.</p>
-                <label for="amount">Quantity <span id="addition-unit-hint" class="optional">(g by default)</span></label>
+                <input id="addition-name" maxlength="128" placeholder="Gypsum, DME, lactic acid (88%)...">
+                <p id="acid-strength-help" class="muted" hidden>For acid, include the bottle strength in the product name if known (for example, lactic acid 88%). If unknown, say “strength unknown”. BrewScribe never guesses strength or a dose.</p>
+                <label for="amount">Amount added <span id="addition-unit-hint" class="optional">(g by default)</span></label>
                 <input id="amount" type="text" maxlength="128" placeholder="e.g. 3 g" autocomplete="off" spellcheck="false" aria-describedby="addition-quantity-preview">
                 <p id="addition-quantity-preview" class="muted" role="status" hidden></p>
                 <label id="custom-unit-label" class="checkbox-label" hidden><input id="custom-unit" type="checkbox"><span id="custom-unit-text"></span></label>
@@ -290,17 +301,19 @@
             <details id="hops-area">
               <summary>Hops</summary>
               <form id="hops-form" novalidate aria-label="Actual hop addition">
-                <div class="save-row" id="hops-actions">
-                  <button id="save-hops" type="submit" class="secondary" disabled aria-describedby="hops-destination">Save hops</button>
-                  <p id="hops-destination" class="save-destination"></p>
-                  <p id="hops-save-status" class="save-status" role="status" aria-live="polite"></p>
-                </div>
                 <section id="recipe-hop-plan" aria-labelledby="recipe-hop-source" hidden>
                   <p id="recipe-hop-source" class="muted"></p>
                   <p id="recipe-hop-instruction" class="muted" hidden></p>
                   <div id="recipe-hop-choices" class="ingredient-presets"></div>
                   <p id="recipe-hop-status" class="muted" role="status"></p>
                 </section>
+                <p id="hops-destination" class="save-destination"></p>
+                <p id="hops-save-status" class="save-status" role="status" aria-live="polite"></p>
+                <details id="other-hops" open>
+                <summary>Other</summary>
+                <div class="save-row" id="hops-actions">
+                  <button id="save-hops" type="submit" class="secondary" disabled aria-describedby="hops-destination">Save hops</button>
+                </div>
                 <label for="hop-name">Hop name</label>
                 <input id="hop-name" maxlength="128" placeholder="e.g. Citra">
                 <label for="hop-amount">Weight <span class="optional">(oz by default)</span></label>
@@ -309,6 +322,7 @@
                 <label for="alpha-acid">Alpha acid (%) <span class="optional">(optional)</span></label>
                 <input id="alpha-acid" type="number" inputmode="decimal" min="0" max="100" step="any" aria-describedby="hop-help">
                 <p id="hop-help" class="muted">Use the percentage on this hop packet, or leave it blank if unknown. Ounces are weight ounces, not fluid ounces. Records actual additions, not an IBU calculation.</p>
+                </details>
               </form>
             </details>
             <details id="notes-area">
@@ -403,7 +417,7 @@
       <section class="card" aria-labelledby="instrument-heading">
         <h2 id="instrument-heading">Browser setup</h2>
         <p class="muted">Set up your refractometer once on this browser. Readings keep their own copy of the settings you used.</p>
-        <button id="open-instrument-settings" type="button" class="secondary">Instrument &amp; preferred units</button>
+        <button id="open-instrument-settings" type="button" class="secondary">Refractometer setup</button>
         <details id="equipment-setup">
           <summary>Equipment roles (optional)</summary>
           <form id="equipment-role-form" aria-describedby="equipment-role-scope">
@@ -425,20 +439,18 @@
   </div>
 </main>
 <dialog id="instrument-dialog" aria-labelledby="instrument-title" aria-describedby="instrument-scope">
-  <h2 id="instrument-title">Instrument &amp; preferred units</h2>
+  <h2 id="instrument-title">Refractometer setup</h2>
   <p id="instrument-scope" class="muted">Saved only in this browser, across brew logs. These are instrument settings, not sample readings. Changing them does not rewrite previous entries.</p>
   <form id="instrument-form">
-    <label for="preferred-temperature-unit">Preferred sample-temperature unit</label>
-    <select id="preferred-temperature-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select>
-    <p class="muted">For fresh stage worksheets only. Existing stage drafts keep their own units and numbers. Default: Fahrenheit. Changing a sample's unit does not change this preference.</p>
+    <p class="muted">Temperature units follow CraftBeerPi. Unfinished samples keep the unit in which you entered them; saved readings never change.</p>
     <label for="wort-factor">Wort correction factor, if measured</label>
     <input id="wort-factor" type="number" inputmode="decimal" min="0" step="any" placeholder="Leave blank if unknown">
     <p class="muted">Displayed Brix divided by reference Brix. BrewScribe divides by your measured factor; no default is guessed.</p>
     <label for="refractometer-atc">Automatic temperature compensation (ATC) capability</label>
     <select id="refractometer-atc"><option value="unknown">Not confirmed</option><option value="yes">Yes, this meter has ATC</option><option value="no">No ATC</option></select>
     <div class="field-grid">
-      <label for="calibration-temperature">Calibration temperature <span class="optional">(if known)</span><input id="calibration-temperature" type="number" inputmode="decimal" step="any"></label>
-      <label for="calibration-unit">Calibration unit<select id="calibration-unit"><option value="f">Fahrenheit</option><option value="c">Celsius</option></select></label>
+      <label for="calibration-temperature">Calibration temperature <span id="calibration-unit-label"></span> <span class="optional">(if known)</span><input id="calibration-temperature" type="number" inputmode="decimal" step="any"></label>
+      <input id="calibration-unit" type="hidden" value="" aria-label="Calibration temperature unit from CraftBeerPi">
     </div>
     <p class="muted">Use your meter's documentation. ATC range and sample/prism equilibration must still be confirmed for each reading. Sample temperature belongs with the reading, not here.</p>
     <p id="instrument-error" role="alert" hidden></p>

@@ -76,6 +76,28 @@ class RecipeLinkTests(unittest.TestCase):
             "source_id": "offline-browser", "data": data,
         }
 
+    def test_one_click_hop_slot_preserves_recipe_actual_quantity_and_retry_identity(self):
+        link = self.confirm()["recipe_link"]
+        entry = self.manual("addition", link["entry_id"])
+        entry["data"].update(name="Calypso", amount=1.5, unit="oz",
+                             addition_type="hops", quantity_input="1.50 oz",
+                             recipe_hop_key="whirlpool:Notification")
+        body = {"entries": [entry]}
+        first = self.service.handle("POST", self.target + "/entries", body)
+        self.assertEqual(first[1]["entries"][0]["data"], entry["data"])
+        self.assertEqual(self.service.handle("POST", self.target + "/entries", body), first)
+        self.assertEqual(len([item for item in self.store.entries(self.day.day_id)
+                              if item.kind == "addition"]), 1)
+        for invalid in (
+            {"recipe_link_id": None}, {"addition_type": "water"},
+            {"recipe_hop_key": ""}, {"recipe_hop_key": "x" * 257},
+        ):
+            changed = copy.deepcopy(entry)
+            changed["entry_id"] = str(uuid4())
+            changed["data"].update(invalid)
+            self.assert_api_error(400, {"entries": [changed]},
+                                  target=self.target + "/entries")
+
     def test_confirm_is_one_trusted_server_intent_without_completed_steps_or_readings(self):
         before = self.store.entries(self.day.day_id)
         body = self.intent()

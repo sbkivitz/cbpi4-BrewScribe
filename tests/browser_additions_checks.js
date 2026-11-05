@@ -50,6 +50,11 @@ export async function runAdditionsCase(name) {
     const campden = find("water-presets", "Campden tablet");
     check(!!campden && $("phase-water-shortcuts").contains(campden) &&
       $("stage-guidance").textContent.includes("Campden"), "Campden is still hidden away from the strike description");
+    check($("volume-group").querySelector("legend").textContent === "Total volume" &&
+      $("amount").labels[0].textContent.includes("Amount added") &&
+      !find("water-presets", "Water") && !find("water-presets", "Extra water") &&
+      !!find("extra-presets", "Extra water") && $("acid-strength-help").hidden,
+      "Total vessel volume and optional extra water are still presented as duplicate inputs");
     find("water-presets", "Gypsum").click();
     input("amount", "2");
     const before = await state();
@@ -61,6 +66,7 @@ export async function runAdditionsCase(name) {
     check(!find("extra-presets", "Phosphoric acid") && $("amount").value === "2" &&
       $("addition-name").value === "Phosphoric acid" && $("addition-quantity-preview").textContent.includes("explicit unit"),
       "Promotion duplicated the shortcut, invented a strength, or reinterpreted the existing bare quantity");
+    check(!$("acid-strength-help").hidden, "Acid-specific bottle strength help did not appear on selection");
     const after = await state();
     check(JSON.stringify(after.commands) === JSON.stringify(before.commands) &&
       JSON.stringify(after.entries) === JSON.stringify(before.entries), "A shortcut preference saved an actual addition");
@@ -78,11 +84,42 @@ export async function runAdditionsCase(name) {
       "Refreshing shortcuts/phase layout changed native focus, values or vessel");
     $("clear-readings").click(); input("amount", ""); input("addition-name", "");
     await choose("strike_water");
+  } else if (name === "water-and-mixed-units") {
+    const entries = async () => (await state()).entries.filter(entry => entry.day_id === firstDay);
+    const save = async (form, data) => {
+      for (const [id, value] of Object.entries(data)) input(id, value);
+      const before = new Set((await entries()).map(entry => entry.entry_id));
+      $(form).requestSubmit();
+      await wait(async () => (await entries()).some(entry => !before.has(entry.entry_id)) && await synced(), "Mixed-unit water case did not save");
+      return (await entries()).filter(entry => !before.has(entry.entry_id));
+    };
+    const total = (await save("entry-form", {volume: "20"}))[0];
+    $("more-ingredients").open = true; find("extra-presets", "Extra water").click();
+    await wait(async () => !!find("water-presets", "Extra water") && (await state()).ingredientShortcuts.includes("Water"),
+      "Extra water could not be selected and remembered without renaming stored ingredients");
+    check($("acid-strength-help").hidden && $("addition-context").textContent.includes("top-up"),
+      "Extra water still shows irrelevant acid help or lacks its distinction from total volume");
+    const extra = (await save("addition-form", {amount: "1 US gal"}))[0];
+    check(extra.kind === "addition" && extra.data.name === "Water" && extra.data.amount === 1 &&
+      extra.data.unit === "us_gal" && (await entries()).filter(entry => entry.kind === "volume").length === 1 &&
+      JSON.stringify((await entries()).find(entry => entry.entry_id === total.entry_id).data) === JSON.stringify(total.data),
+      "An added-water entry changed, derived or duplicated the measured total volume");
+    const expected = [["Gypsum", "3", "g"], ["Epsom salt", "1 oz", "oz"], ["Calcium chloride", "2", "g"]];
+    for (const [name, amount, unit] of expected) {
+      $("more-ingredients").open = true;
+      (find("water-presets", name) || find("extra-presets", name)).click();
+      await wait(() => $("addition-name").value === name, `Could not choose ${name}`);
+      const entry = (await save("addition-form", {amount}))[0];
+      check(entry.data.name === name && entry.data.unit === unit &&
+        entry.data.amount === Number.parseFloat(amount), "An explicit ounce entry changed later gram defaults or converted the original amount");
+    }
+    input("addition-name", ""); input("amount", "");
+    await choose("strike_water");
   } else if (name === "next-day") {
     const recorded = (await state()).entries.filter(entry => entry.day_id === firstDay && entry.kind === "addition");
-    check(recorded.length === 1 && recorded[0].data.name === "Campden tablet" &&
-      recorded[0].data.amount === .5 && recorded[0].data.unit === "tablet" &&
-      recorded[0].data.vessel_id === "water-hlt" && recorded[0].data.measurement_stage === "strike_water",
+    const campden = recorded.filter(entry => entry.data.name === "Campden tablet");
+    check(campden.length === 1 && campden[0].data.amount === .5 && campden[0].data.unit === "tablet" &&
+      campden[0].data.vessel_id === "water-hlt" && campden[0].data.measurement_stage === "strike_water",
       "Native Campden recording lost its actual quantity, unit, vessel or phase");
     $("close").click();
     await wait(async () => !$("start-panel").hidden && await synced(), "Private water day did not finish");

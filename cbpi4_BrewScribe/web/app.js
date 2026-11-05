@@ -1,7 +1,7 @@
 import {
   openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay, initializeBrewDayNavigation,
   acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
-  rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, savePreferredTemperatureUnit, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
+  rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, cacheTemperatureUnit, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
   confirmRecipeLink,
   rememberIngredientShortcut, resetIngredientShortcuts,
 } from "./storage.js";
@@ -16,7 +16,9 @@ let db, device, selected, syncPromise, logChoice;
 const offlineMessage = "Offline or connection interrupted. Sending will retry automatically.";
 let connectionUnavailable = navigator.onLine === false, waterUnitDefault = "g";
 let connection = connectionUnavailable ? offlineMessage : "Not connected yet.";
-let quantityGuard = "", presetOnlyName = "", restoredDay, contextWarning = "", preferredTemperatureUnit = "f";
+let quantityGuard = "", presetOnlyName = "", restoredDay, contextWarning = "", preferredTemperatureUnit = "";
+let temperatureSettingError = "";
+let recordedRecipeHops = new Set();
 let quantityOriginUnit = "";
 let quantityExplicitUnits = {};
 let preferredVolumeUnit = "us_gal";
@@ -134,7 +136,7 @@ function renderIngredientShortcuts(state) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "secondary";
-        button.textContent = name;
+        button.textContent = name === "Water" ? "Extra water" : name;
         button.addEventListener("click", () => run(async () => {
           const target = vesselChoiceKey(selected, contextId());
           setWaterIngredient(name);
@@ -159,15 +161,19 @@ function renderIngredientShortcuts(state) {
   $("reset-ingredient-shortcuts").hidden = !state.ingredientShortcuts.length;
 }
 
-function renderExpectedHops() {
+function renderExpectedHops(entries) {
+  recordedRecipeHops = new Set(entries.filter(entry => entry.data.recipe_link_id === contextRecipeLinkId)
+    .map(entry => entry.data.recipe_hop_key).filter(Boolean));
   $("recipe-hop-plan").hidden = !expectedHops.length;
   setText("recipe-hop-source", expectedHops.some(item => !item.error)
-    ? "Recipe plan — choose an addition" : "Recipe hop instruction");
+    ? "Record recipe addition — one click" : "Recipe hop instruction");
   const instructions = [...new Set(expectedHops.map(item => item.instruction).filter(Boolean))];
   setText("recipe-hop-instruction", instructions.join(" "));
   $("recipe-hop-instruction").hidden = !instructions.length;
-  if (!$("hop-name").value && !$("hop-amount").value) setText("recipe-hop-status", "");
-  paint("recipe-hop-choices", expectedHops, container => {
+  setText("recipe-hop-status", expectedHops.some(item => !item.error)
+    ? "Click when you have added these hops. For a different amount, another hop, or packet details, use Other."
+    : "Use Other to record the actual addition.");
+  paint("recipe-hop-choices", [expectedHops, [...recordedRecipeHops], canRecord, saving], container => {
     for (const item of expectedHops) {
       if (item.error) {
         const note = document.createElement("p");
@@ -182,21 +188,12 @@ function renderExpectedHops() {
       const repeated = expectedHops.filter(other => other.name === item.name &&
         other.quantity_input === item.quantity_input).length > 1;
       const slot = item.key.split(":").at(-1).replace(/^Hop_(\d+)_text$/, "Hop $1");
-      button.textContent = `${item.name} · ${item.quantity_input}${repeated ? ` (${slot})` : ""}`;
-      button.title = `From ${item.step_name}. Fills fields only; nothing is recorded yet.`;
-      button.addEventListener("click", () => run(() => {
-        const filled = ["hop-name", "hop-amount", "alpha-acid"].some(id => $(id).value || $(id).validity.badInput);
-        if (filled && !confirm(`Replace the unsaved hop fields with ${item.quantity_input} ${item.name}? The packet's alpha acid will be cleared. Saved additions are unchanged.`)) return;
-        $("hop-name").value = item.name;
-        $("hop-amount").value = item.quantity_input;
-        $("alpha-acid").value = "";
-        for (const id of ["hop-name", "hop-amount", "alpha-acid"]) {
-          $(id).dispatchEvent(new Event("input", {bubbles: true}));
-        }
-        stashDraft(false);
-        setText("recipe-hop-status", "Recipe values filled. Check the actual quantity, then Save hops.");
-        focusReading($("hop-amount"));
-      }, $("hops-form")));
+      const recorded = recordedRecipeHops.has(item.key);
+      button.textContent = `${recorded ? "Recorded: " : "Record "}${item.name} · ${item.quantity_input}${repeated ? ` (${slot})` : ""}`;
+      button.disabled = !canRecord || saving || recorded;
+      button.title = recorded ? "This recipe addition is already recorded. Use Other for an additional dose."
+        : `Record ${item.quantity_input} ${item.name} now, from ${item.step_name}.`;
+      button.addEventListener("click", () => run(() => saveEntries(["hops"], item), $("hops-form")));
       container.append(button);
     }
   });
@@ -230,7 +227,7 @@ function stashDraft(validate = true) {
     unitWarnings: Object.fromEntries([...readingControls].map(([id, control]) => [id, !!control.unitChanged])),
     readingOrigins: Object.fromEntries([...readingControls].map(([id, control]) => [id, control.originUnit])),
     sampleConfirmations: Object.fromEntries([...readingControls].map(([id, control]) => [id, control.sampleConfirmed])),
-    disclosures: Object.fromEntries(["additions-area", "hops-area", "notes-area"].map(id => [id, $(id).open])),
+    disclosures: Object.fromEntries(["additions-area", "hops-area", "other-hops", "notes-area"].map(id => [id, $(id).open])),
   };
   // A poll may rename a vessel, but must never move an unfinished reading to another one.
   if (draftHasVesselValues(draft)) draft.vesselId = previous?.vesselId ?? $("vessel").value;
@@ -261,6 +258,7 @@ function restoreDraft() {
   for (const [id, open] of Object.entries({
     "additions-area": !!waterTreatmentPhase() || !!($("addition-name").value || $("amount").value),
     "hops-area": (recordingPrompt?.measurement_stage || manualStage?.id) === "boil" || !!($("hop-name").value || $("hop-amount").value || $("alpha-acid").value),
+    "other-hops": !expectedHops.some(item => !item.error) || !!($("hop-name").value || $("hop-amount").value || $("alpha-acid").value),
     "notes-area": !!$("note").value,
   })) $(id).open = draft?.disclosures?.[id] ?? open;
   $("confirm-mash-target").checked = false;
@@ -617,6 +615,7 @@ function setWaterIngredient(name) {
   waterUnitDefault = next;
   $("addition-name").value = name;
   updateQuantityPreviews();
+  updateAdditionContext();
   stashDraft(false);
 }
 function updateQuantityGuard(raw, next = waterUnitDefault) {
@@ -699,7 +698,12 @@ function syncReadingControls() {
     control.range.step = String(step);
     control.range.value = valid ? input.value : String(config.anchor);
     control.range.setAttribute("aria-label", `${config.label} quick adjustment`);
-    control.range.disabled = control.minus.disabled = control.plus.disabled = entered && !valid;
+    const unknownTemperatureUnit = id.endsWith("-temperature") && !["c", "f"].includes($(`${id}-unit`).value);
+    if (id.endsWith("-temperature")) {
+      input.disabled = unknownTemperatureUnit;
+      setText(`${id}-unit-label`, unknownTemperatureUnit ? "(unit unavailable)" : `(\u00b0${$(`${id}-unit`).value.toUpperCase()})`);
+    }
+    control.range.disabled = control.minus.disabled = control.plus.disabled = unknownTemperatureUnit || entered && !valid;
     control.range.setAttribute("aria-valuetext", !entered ? "No reading entered. Use this slider or the fine-adjustment buttons to choose a value."
       : input.validity.badInput ? "Incomplete number. Finish typing or clear the reading."
       : valid ? `${input.value} ${config.label}` : `Typed value ${input.value} is outside the supported range`);
@@ -808,6 +812,9 @@ function setupReadingControls() {
       });
     }
     $(id).addEventListener("input", () => {
+      if (id.endsWith("-temperature") && !$(id).value && !$(id).validity.badInput) {
+        $(`${id}-unit`).value = preferredTemperatureUnit;
+      }
       control.originUnit = readingRange(id).label;
       control.sampleConfirmed = undefined;
       clearFormFeedback($(id).form);
@@ -852,6 +859,7 @@ function describe(entry) {
 }
 
 function updateFields() {
+  syncReadingControls();
   updatePhaseLayout();
   $("vessel").disabled = !vessels.length;
   const transfer = (recordingPrompt?.measurement_stage || manualStage?.id) === "transfer";
@@ -890,10 +898,14 @@ function updateAdditionContext() {
   additionTargetSignature = signature;
   setText("addition-target", `Target: ${chosen ? chosen.name : "Choose the actual configured vessel above"}.`);
   $("addition-target").dataset.vesselId = chosen?.id || "";
-  setText("addition-context", isMash()
+  const name = $("addition-name").value.trim();
+  $("acid-strength-help").hidden = !/\bacid\b/i.test(name);
+  setText("addition-context", /^water$/i.test(name)
+    ? "Extra water added as a top-up or dilution, not the initial strike-water total. Record the measured total under Total volume; neither entry changes the other."
+    : isMash()
     ? "Record acid, water or salts actually added to this mash. Shortcuts fill names and usual units, never doses."
     : "Record only what you actually added. Shortcuts fill names and usual units, never doses.");
-  $("addition-name").placeholder = isMash() ? "Lactic acid (88%) or phosphoric acid" : "Water, DME, lactic acid (88%)...";
+  $("addition-name").placeholder = isMash() ? "Lactic acid (88%) or phosphoric acid" : "Gypsum, DME, lactic acid (88%)...";
   const warning = !isMash() ? "" : !chosen ? "Choose the actual mash vessel above before recording an addition."
     : expected && chosen.id !== expected.id
       ? `This worksheet targets ${chosen.name}, but the recipe's mash step uses ${expected.name}. Your selection and drafts have not been changed. Use the mash vessel, or explicitly verify this different target before saving.`
@@ -1312,7 +1324,18 @@ async function render() {
   const day = state.days.find(item => item.day_id === selected);
   activeRecipeLink = state.recipeLinks[selected] || null;
   recipeForFollowing = state.recipe || activeRecipeLink?.recipe;
-  preferredTemperatureUnit = state.preferredTemperatureUnit;
+  preferredTemperatureUnit = state.hostTemperatureUnit || "";
+  for (const id of ["gravity-temperature", "ph-temperature"]) {
+    if (!$(id).value && !$(id).validity.badInput) $(`${id}-unit`).value = preferredTemperatureUnit;
+  }
+  const retainedUnits = ["gravity-temperature", "ph-temperature"].some(id =>
+    $(id).value && $(`${id}-unit`).value !== preferredTemperatureUnit);
+  const temperatureNotice = temperatureSettingError
+    ? `${temperatureSettingError}${preferredTemperatureUnit ? ` Using CraftBeerPi's last saved \u00b0${preferredTemperatureUnit.toUpperCase()} setting.` : " Sample temperatures are unavailable until its setting can be read."}`
+    : !preferredTemperatureUnit ? "Reading CraftBeerPi's temperature setting. No sample unit has been guessed."
+      : retainedUnits ? `CraftBeerPi now uses \u00b0${preferredTemperatureUnit.toUpperCase()}. Unfinished samples keep their displayed original units and numbers; fresh samples use the new setting.` : "";
+  setText("temperature-setting-status", temperatureNotice);
+  $("temperature-setting-status").hidden = !temperatureNotice;
   preferredVolumeUnit = state.preferredVolumeUnit;
   preferredGravity = state.preferredGravity;
   if (restoredDay !== selected) restoreContext(state);
@@ -1330,6 +1353,9 @@ async function render() {
   if (hopContext !== expectedHopContext) {
     expectedHopContext = hopContext;
     if (expectedHops.length && !drafts.has(vesselChoiceKey(selected, contextId()))) $("hops-area").open = true;
+    if (!["hop-name", "hop-amount", "alpha-acid"].some(id => $(id).value || $(id).validity.badInput)) {
+      $("other-hops").open = !expectedHops.some(item => !item.error);
+    }
   }
   const contextState = {...state, recipe: day?.status === "finished" || activeRecipeLink?.recipe ? recipe : state.recipe || recipe};
   mashVessel = isMash() ? resolveMashVessel(contextState) : undefined;
@@ -1498,7 +1524,7 @@ async function render() {
   });
   volumeReadings = entries.filter(entry => entry.kind === "volume").reverse();
   renderIngredientShortcuts(state);
-  renderExpectedHops();
+  renderExpectedHops(entries);
   updateFields();
   updateDraftNotice();
   $("composer").dataset.context = contextId();
@@ -1712,6 +1738,13 @@ async function performSync() {
     $("clock-warning").hidden = clock.clock.sync_state === "synchronized";
     setText("clock-warning", `Server clock ${confidence[clock.clock.sync_state] || "not verified"}. Recorded times may be unreliable. Original timestamps are retained.`);
     try {
+      const settings = await api("api/settings");
+      await cacheTemperatureUnit(db, settings.temperature_unit);
+      temperatureSettingError = "";
+    } catch (error) {
+      temperatureSettingError = error.message;
+    }
+    try {
       const configured = await api("api/vessels");
       await cacheVessels(db, configured.vessels);
       vesselsRefreshed = true;
@@ -1783,12 +1816,22 @@ function text(id) {
   return content;
 }
 
-function entryData(kind) {
+function entryData(kind, recipeHop) {
   if (kind === "note") return {text: text("note")};
   const vesselId = $("vessel").value;
   const configured = vessels.find(vessel => vessel.id === vesselId);
   if (!configured) throw fieldError("vessel", "Choose the actual configured vessel before saving readings or additions. Notes do not require a vessel.");
   const vessel = configured.name;
+  if (recipeHop) {
+    if (recordedRecipeHops.has(recipeHop.key)) throw new Error("This recipe hop addition is already recorded. Use Other for an additional dose.");
+    if (!contextRecipeLinkId || !expectedHops.some(item => item.key === recipeHop.key &&
+        item.name === recipeHop.name && item.amount === recipeHop.amount && item.unit === recipeHop.unit && !item.error)) {
+      throw new Error("This recipe addition is no longer current. Review the current recipe before recording.");
+    }
+    return {vessel, vessel_id: vesselId, name: recipeHop.name, amount: recipeHop.amount,
+      unit: recipeHop.unit, quantity_input: recipeHop.quantity_input, addition_type: "hops",
+      recipe_hop_key: recipeHop.key};
+  }
   if (kind === "volume") {
     requireReadingMeaning("volume");
     const volume = value("volume");
@@ -1868,6 +1911,9 @@ function requireReadingMeaning(id) {
     : "The unit or scale changed while this number was entered. Confirm its new meaning below or re-enter the actual number. No conversion was made.");
 }
 function requireSampleTemperature(id) {
+  if (!["c", "f"].includes($(`${id}-unit`).value)) {
+    throw fieldError(id, "Connect to CraftBeerPi to read its temperature setting before entering a sample temperature.");
+  }
   requireReadingMeaning(id);
   requireSampleConfirmation(id);
 }
@@ -1923,7 +1969,7 @@ $("start-form").addEventListener("submit", event => {
     await syncCommittedChanges();
   });
 });
-async function saveEntries(kinds) {
+async function saveEntries(kinds, recipeHop) {
     if (saving) return;
     if (!canRecord) throw new Error("Select an open brew log before recording.");
     if (contextWarning) throw fieldError("stage-navigation", "The remembered stage or recipe link is unavailable. Use the stage arrows or choose an available recipe observation before recording. Existing readings were not relabelled.");
@@ -1931,7 +1977,7 @@ async function saveEntries(kinds) {
     const errors = [];
     const entries = kinds.map(kind => {
       let data;
-      try { data = entryData(kind); }
+      try { data = entryData(kind, recipeHop); }
       catch (error) {
         if (!errors.some(previous => previous.field === error.field && previous.message === error.message)) errors.push(error);
         return;
@@ -1962,10 +2008,10 @@ async function saveEntries(kinds) {
         volume: ["volume"], gravity: ["gravity", "gravity-temperature"], ph: ["ph", "ph-temperature"],
         note: ["note"], addition: ["amount", "addition-name"], hops: ["hop-amount", "hop-name", "alpha-acid"],
       };
-      for (const kind of kinds) for (const id of fields[kind]) $(id).value = "";
+      if (!recipeHop) for (const kind of kinds) for (const id of fields[kind]) $(id).value = "";
       for (const kind of kinds) {
         if (kind === "addition") delete quantityExplicitUnits.amount;
-        if (kind === "hops") delete quantityExplicitUnits["hop-amount"];
+        if (kind === "hops" && !recipeHop) delete quantityExplicitUnits["hop-amount"];
       }
       if (kinds.includes("gravity")) $("atc-range").checked = false;
       if (kinds.includes("addition")) {
@@ -2152,8 +2198,11 @@ $("jump-addition").addEventListener("click", event => {
   if (!canRecord || saving) return;
   const hops = (recordingPrompt?.measurement_stage || manualStage?.id) === "boil" || expectedHops.length > 0;
   $(hops ? "hops-area" : "additions-area").open = true;
+  const recipeChoice = hops && expectedHops.some(item => !item.error) && !$("other-hops").open;
+  if (hops && !recipeChoice) $("other-hops").open = true;
   updatePhaseLayout();
-  focusReading($(hops ? "hop-name" : "addition-name"));
+  focusReading(recipeChoice ? $("recipe-hop-choices").querySelector("button:not(:disabled)") ||
+    $("other-hops").querySelector("summary") : $(hops ? "hop-name" : "addition-name"));
 });
 $("additions-area").addEventListener("toggle", updatePhaseLayout);
 $("hops-area").addEventListener("toggle", updatePhaseLayout);
@@ -2252,9 +2301,14 @@ $("history-toggle").addEventListener("click", () => {
 function openInstrumentSetup() {
   $("wort-factor").value = instrumentSetup?.wort_correction_factor ?? "";
   $("refractometer-atc").value = instrumentSetup?.temperature_compensation || "unknown";
-  $("calibration-temperature").value = instrumentSetup?.calibration_temperature ?? "";
-  $("calibration-unit").value = instrumentSetup?.calibration_temperature_unit || "f";
-  $("preferred-temperature-unit").value = preferredTemperatureUnit;
+  const calibrationUnit = preferredTemperatureUnit || instrumentSetup?.calibration_temperature_unit || "";
+  const original = instrumentSetup?.calibration_temperature;
+  $("calibration-temperature").value = original === undefined ? "" :
+    calibrationUnit === instrumentSetup.calibration_temperature_unit ? original :
+      Number((calibrationUnit === "f" ? original * 9 / 5 + 32 : (original - 32) * 5 / 9).toPrecision(12));
+  $("calibration-unit").value = calibrationUnit;
+  setText("calibration-unit-label", calibrationUnit ? `(\u00b0${calibrationUnit.toUpperCase()})` : "(unit unavailable)");
+  $("calibration-temperature").disabled = !calibrationUnit;
   $("instrument-error").hidden = true;
   $("instrument-dialog").showModal();
 }
@@ -2280,8 +2334,6 @@ $("instrument-form").addEventListener("submit", async event => {
     if ($("wort-factor").value.trim()) setup.wort_correction_factor = value("wort-factor");
     if ($("calibration-temperature").value.trim()) setup.calibration_temperature = value("calibration-temperature");
     await saveInstrumentSetup(db, setup);
-    await savePreferredTemperatureUnit(db, $("preferred-temperature-unit").value);
-    preferredTemperatureUnit = $("preferred-temperature-unit").value;
     for (const id of ["gravity-temperature", "ph-temperature"]) {
       if (!$(id).value && !$(id).validity.badInput) $(`${id}-unit`).value = preferredTemperatureUnit;
     }
@@ -2357,7 +2409,10 @@ $("reset-ingredient-shortcuts").addEventListener("click", () => run(async () => 
   setText("ingredient-shortcut-status", "Remembered ingredient shortcuts reset on this browser. Current fields, saved additions and their quantities are unchanged.");
   $("more-ingredients").querySelector("summary").focus({preventScroll: true});
 }, $("addition-form")));
-$("addition-name").addEventListener("input", () => run(() => setWaterIngredient($("addition-name").value), $("addition-form")));
+$("addition-name").addEventListener("input", () => run(() => {
+  setWaterIngredient($("addition-name").value);
+  updateAdditionContext();
+}, $("addition-form")));
 $("amount").addEventListener("input", () => {
   $("custom-unit").checked = false;
   if (!$("amount").value.trim()) { quantityGuard = ""; quantityOriginUnit = ""; }
