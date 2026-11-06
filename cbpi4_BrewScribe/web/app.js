@@ -14,6 +14,7 @@ const base = new URL("./", import.meta.url);
 const clockId = uuid();
 let db, device, selected, syncPromise, logChoice;
 let browsingBrewDays = false;
+let temperatureCapture, temperatureCaptureFor = "", temperatureCaptureError = "";
 const offlineMessage = "Offline or connection interrupted. Sending will retry automatically.";
 let connectionUnavailable = navigator.onLine === false, waterUnitDefault = "g";
 let connection = connectionUnavailable ? offlineMessage : "Not connected yet.";
@@ -92,6 +93,40 @@ function brewDayTime(day) {
 }
 function describeLogChoice(day) {
   setText("log-choice-detail", day ? `${day.name} · Recorded start: ${brewDayTime(day)} · ${day.status}` : "");
+}
+function renderTemperatureCapture(day) {
+  const active = day && day.status !== "finished" ? day.day_id : "";
+  const visible = !browsingBrewDays && day?.status !== "finished";
+  $("temperature-capture").hidden = !visible;
+  if (!visible) return;
+  const current = temperatureCapture && temperatureCaptureFor === active && !connectionUnavailable;
+  const state = current ? temperatureCapture.state : "unknown";
+  const messages = {
+    not_configured: "Temperature capture is not configured. Manual readings and additions still save.",
+    unavailable: "Temperature logs are unavailable. This brew may have no archived temperatures.",
+    warning: "Temperature-log sources need attention. Check Source details before relying on an archive.",
+    waiting: "Temperature-log sources found; no new log bytes for this brew yet.",
+    available: active ? "New temperature-log bytes found for this brew. Finish archives the selected interval."
+      : "Temperature-log sources are available for the next brew.",
+    unknown: connectionUnavailable ? "Offline: temperature-log sources cannot be verified. Local entries are kept."
+      : temperatureCaptureError || "Temperature-log sources have not been checked.",
+  };
+  $("temperature-capture").dataset.state = state;
+  setText("temperature-capture-state", messages[state]);
+  paint("temperature-capture-sources", current ? temperatureCapture.sources : [], list => {
+    for (const source of current ? temperatureCapture.sources : []) {
+      const item = document.createElement("li");
+      item.textContent = `${source.label} · ${source.unit === "unknown" ? "unit unconfirmed" : source.unit.toUpperCase()} · ${source.available ? "log file found" : "no log file found"}`;
+      list.append(item);
+    }
+  });
+  paint("temperature-capture-warnings", current ? temperatureCapture.warnings : [], list => {
+    for (const warning of current ? temperatureCapture.warnings : []) {
+      const item = document.createElement("li");
+      item.textContent = warning;
+      list.append(item);
+    }
+  });
 }
 function paint(id, signature, build) {
   const key = JSON.stringify(signature);
@@ -456,7 +491,11 @@ function clearFormFeedback(form) {
     $(message.dataset.field)?.removeAttribute("aria-invalid");
   }
   const status = formStatus[form.id];
-  if (status) { saveReceipts.delete(status); setText(status, ""); }
+  if (status) {
+    saveReceipts.delete(status);
+    setText(status, "");
+    setText(`${status}-brief`, "");
+  }
 }
 function clearAllFormFeedback() {
   for (const id of Object.keys(formStatus)) clearFormFeedback($(id));
@@ -518,8 +557,7 @@ function showError(error, source = "action", form) {
       summary.hidden = false;
     }
     const target = $(errors[0].field) || form;
-    target.focus({preventScroll: true});
-    target.scrollIntoView({block: "center", behavior: "instant"});
+    focusReading(target);
     if (["addition-form", "hops-form"].includes(form.id)) updateQuantityPreviews();
     return;
   }
@@ -528,7 +566,13 @@ function showError(error, source = "action", form) {
   errorSource = source;
 }
 
+function revealDetails(element) {
+  for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    if (ancestor.tagName === "DETAILS") ancestor.open = true;
+  }
+}
 function focusReading(input) {
+  revealDetails(input);
   input.focus({preventScroll: true});
   input.scrollIntoView({block: "center", behavior: "instant"});
 }
@@ -1440,7 +1484,8 @@ async function render() {
   $("sync").disabled = false;
   $("sync").hidden = !connectionUnavailable;
   const openDay = state.days.find(item => item.status !== "finished");
-  $("start-panel").hidden = browsingBrewDays || !!openDay;
+  document.body.dataset.view = browsingBrewDays ? "history" : day?.status === "finished" ? "review" : "current";
+  $("start-panel").hidden = browsingBrewDays || day?.status === "finished" || !!openDay;
   $("selected-log").hidden = browsingBrewDays || !day;
   $("brew-workspace").hidden = browsingBrewDays || !day || day.status === "finished";
   $("log-history").hidden = !browsingBrewDays;
@@ -1461,6 +1506,7 @@ async function render() {
   setText("start-help", openDay ? `Finish "${openDay.name}" before starting another brew day.`
     : "You can brew manually or follow a CraftBeerPi recipe.");
   renderRecipeConnection(state, day);
+  renderTemperatureCapture(day);
   paint("days", state.days.map(item => [item.day_id, item.name, item.status, item.started_at]), select => {
     select.add(new Option("Choose a saved brew day", ""));
     for (const item of [...state.days].sort((a, b) =>
@@ -1528,6 +1574,7 @@ async function render() {
     if (receipt.dayId !== selected) continue;
     const saved = receipt.ids.map(id => state.entries.find(entry => entry.entry_id === id));
     const synced = saved.every(entry => entry && !entry.pending && Number.isSafeInteger(entry.sequence));
+    setText(`${status}-brief`, synced ? "Saved · synced" : "Saved on this browser · waiting to send");
     setText(status, `Saved ${receipt.names} to ${receipt.destination} on this device. ${synced
       ? `Synced to BrewScribe (server receipts ${saved.map(entry => `#${entry.sequence}`).join(", ")}).`
       : "Waiting to sync; sending retries automatically when connected."}${saved.length > 1 ? ` All ${saved.length} entries saved together.` : ""}`);
@@ -1851,6 +1898,28 @@ async function performSync() {
     for (const day of listing.days) await mergeSnapshot(db, {day, entries: []});
     state = await localState(db);
     initializeSelectedDay(state);
+    const activeCaptureDay = state.days.find(day => day.day_id === selected && day.status !== "finished");
+    const captureFor = activeCaptureDay?.day_id || "";
+    try {
+      const capture = await api(`api/temperature-status${captureFor ? `?day_id=${encodeURIComponent(captureFor)}` : ""}`);
+      if (!["not_configured", "unavailable", "warning", "waiting", "available"].includes(capture.state) ||
+          typeof capture.configured !== "boolean" || !Array.isArray(capture.sources) ||
+          !Array.isArray(capture.warnings) || !capture.warnings.every(item => typeof item === "string") ||
+          !capture.sources.every(item => typeof item.label === "string" && typeof item.available === "boolean" &&
+            typeof item.has_new_bytes === "boolean" && typeof item.starting_interval_retained === "boolean" &&
+            ["c", "f", "unknown"].includes(item.unit)) ||
+          ["available", "waiting"].includes(capture.state) &&
+            (!capture.configured || !capture.sources.length || capture.warnings.length ||
+             capture.sources.some(item => !item.available || item.unit === "unknown" || !item.starting_interval_retained))) {
+        throw new Error("BrewScribe returned an invalid temperature-log status.");
+      }
+      temperatureCapture = capture;
+      temperatureCaptureFor = captureFor;
+      temperatureCaptureError = "";
+    } catch (error) {
+      temperatureCapture = undefined;
+      temperatureCaptureError = `Temperature-log status is unavailable: ${error.message}`;
+    }
     const toRefresh = new Set([selected, state.lastFinished, ...state.days.filter(day => day.status !== "finished").map(day => day.day_id)]);
     for (const dayId of toRefresh) {
       if (dayId && !state.commands.some(command => command.dayId === dayId && command.kind === "start")) {
@@ -2296,6 +2365,11 @@ $("stop-following").addEventListener("click", () => run(async () => {
 $("return-open").addEventListener("click", () => {
   run(() => openLog($("return-open").dataset.dayId));
 });
+$("open-tools").addEventListener("click", () => {
+  $("tools-panel").open = true;
+  $("tools-panel").scrollIntoView({block: "start"});
+  $("tools-panel").querySelector("summary").focus({preventScroll: true});
+});
 $("previous-stage").addEventListener("click", () => run(() => navigateStage(-1)));
 $("next-stage").addEventListener("click", () => run(() => navigateStage(1)));
 for (const id of ["volume", "gravity", "ph"]) $(`jump-${id}`).addEventListener("click", event => {
@@ -2392,7 +2466,7 @@ $("use-gravity").addEventListener("click", () => run(async () => {
   $("dilution-sg").value = gravityPreview.estimated_sg.toFixed(4);
   $("dilution-sg").dataset.originalValue = String(gravityPreview.estimated_sg);
   $("dilution-sg").dataset.displayValue = $("dilution-sg").value;
-  $("dilution-form").closest("details").open = true;
+  revealDetails($("dilution-form"));
   clearFormFeedback($("dilution-form"));
   $("dilution-result").textContent = "SG filled from the refractometer estimate. Enter a compatible current volume and target SG; no addition has been recorded.";
   $("dilution-form").scrollIntoView({block: "start"});
@@ -2579,8 +2653,29 @@ for (const event of ["focusin", "pointerdown"]) document.addEventListener(event,
 });
 setInterval(() => { if (db) sync().catch(error => showError(error, "sync")); }, 15000);
 $("phase-additions-slot").append($("additions-area"));
+$("entry-form").after($("phase-additions-slot"));
+for (const [bar, destination, status] of [
+  ["reading-actions", "reading-destination", "save-status"],
+  ["addition-actions", "addition-destination", "addition-save-status"],
+  ["note-actions", "note-destination", "note-save-status"],
+  ["hops-actions", null, "hops-save-status"],
+]) {
+  if (destination) $(bar).after($(destination), $(status));
+  const brief = document.createElement("span");
+  brief.id = `${status}-brief`;
+  brief.className = "save-brief";
+  $(bar).append(brief);
+}
+const readingDestination = document.createElement("div");
+readingDestination.className = "reading-destination-row";
+$("reading-destination").before(readingDestination);
+readingDestination.append($("reading-destination"), $("clear-readings"));
 $("recipe-details").append($("recipe-context-tools"), $("recipe-work"), $("stop-following"), $("recipe-link-help"));
 $("stage-actions").append($("follow-current-step"));
+$("composer").querySelector(".section-heading").append($("stage-actions"));
+$("stage-actions").setAttribute("role", "group");
+$("stage-actions").setAttribute("aria-label", "Recording worksheet navigation");
+$("stage-navigation").append($("vessel").closest(".vessel-field"));
 $("report-actions").append($("download"));
 setupReadingControls();
 updateFields();

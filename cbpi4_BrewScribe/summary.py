@@ -109,6 +109,59 @@ class SummaryManager:
         self.temperatures = temperatures
         self._lock = threading.RLock()
 
+    def temperature_status(self, day_id=None):
+        start = None
+        reader = self.temperatures
+        if day_id is not None:
+            if self.store.get_day(day_id).status == "finished":
+                raise ConflictError("Temperature-source status is for open brew logs; the saved archive is unchanged.")
+            boundaries = self.store.temperature_boundaries(day_id)
+            if boundaries is None:
+                return {"configured": False, "state": "unavailable", "sources": [],
+                        "warnings": ["This brew has no saved temperature-log selection."]}
+            start = boundaries["start"]
+            reader = None if not start["configured"] else TemperatureLogs(
+                Path(start["source_directory"]),
+                [{key: item[key] for key in ("sensor_id", "label", "unit")}
+                 for item in start["series"]],
+            )
+        if reader is None or not reader.sensors:
+            return {"configured": False, "state": "not_configured", "sources": [],
+                    "warnings": ["No temperature logs are selected. Manual readings can still be recorded."]}
+        current = reader.capture_boundary()
+        warnings = list(current["warnings"])
+        original = {item["sensor_id"]: item for item in start["series"]} if start else {}
+        sources = []
+        for item in current["series"]:
+            previous = original.get(item["sensor_id"])
+            files = item["files"]
+            old_files = {file["file_id"]: file for file in previous["files"]} if previous else {}
+            active = next((file for file in old_files.values()
+                           if file["name"] == f"sensor_{item['sensor_id']}.log"), None)
+            retained = not previous or bool(previous["files"]) and (
+                active is None or any(file["file_id"] == active["file_id"] for file in files)
+            )
+            grew = previous is not None and any(
+                file["size"] > old_files.get(file["file_id"], {}).get("size", 0) for file in files
+            )
+            available = bool(files)
+            if not available:
+                warnings.append(f"{item['label']}: no readable temperature log was found.")
+            if not retained:
+                warnings.append(f"{item['label']}: the full starting interval is no longer verifiable.")
+            if item["unit"] == "unknown":
+                warnings.append(f"{item['label']}: the log temperature unit is not confirmed.")
+            sources.append({
+                "sensor_id": item["sensor_id"], "label": item["label"], "unit": item["unit"],
+                "available": available, "has_new_bytes": grew, "starting_interval_retained": retained,
+            })
+        state = "unavailable" if any(not item["available"] for item in sources) else (
+            "warning" if warnings else
+            "waiting" if start and not any(item["has_new_bytes"] for item in sources) else "available"
+        )
+        return {"configured": True, "state": state, "sources": sources,
+                "warnings": list(dict.fromkeys(warnings))}
+
     def start_day(self, **parameters):
         boundary = (
             {"configured": False, "series": [], "warnings": []}

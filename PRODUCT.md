@@ -10,7 +10,9 @@ web
 
 A homebrewer recording a brew day beside CraftBeerPi, using a desktop or phone.
 The confirmed primary job is capturing measurements, additions, and observations
-while brewing. The primary device is not yet confirmed.
+while brewing. Laptop/desktop is the confirmed primary use case. Phone use is
+a distant second. Design the working logger for desktop first without making
+the secondary phone interface unusable.
 
 ## Product Purpose
 
@@ -34,6 +36,14 @@ its screens, organization, or entire feature list in the redesign.
 
 ## Confirmed Constraints
 
+- Get the logger right before beginning the post-brew analysis portion.
+- Use prior confirmed answers instead of repeating settled discovery questions.
+- Once demo-ready, run three independent agents in parallel, evaluate their
+  findings, implement justified changes, and repeat a few bounded rounds before
+  presenting the result for human review.
+- Implement only in the isolated impeccable-redesign worktree. No overwrite of
+  the original checkout, merge, installation, or use of real brew data without
+  approval.
 - Start the redesign from the user's jobs, not assumptions about the old UI.
 - Current brew handles current/new brewing; Brew days is strictly for review.
 - Show meaningful temperature-versus-time graphs for each kettle and other
@@ -64,10 +74,13 @@ Saved reports and original archive bytes must be preserved.
 - Keep detailed provenance and optional exports available without overwhelming
   the main workflow.
 
-## Open Decisions
+## Current Work
 
-The user's priority jobs and the resulting feature scope must be discussed.
-The user selected "Help me record during the brew" as the primary starting goal
-in the installed Impeccable discovery panel.
-The earlier assumption to retain every current feature was explicitly withdrawn
-when the user requested a fresh, sensible, organized, easy-to-use design.
+The user selected "Help me record during the brew" in the installed Impeccable
+discovery panel, then explicitly directed a desktop-first, logger-first
+implementation guided by prior answers. Recipe following with manual entry
+available, one-click explicit recipe additions, tablet finings, independent
+sample temperatures, preserved drafts, and reliable offline receipt handling
+are confirmed prior requirements, not a reason to copy the old layout.
+Post-brew analysis and new review graphs are deferred until the logger has
+passed review. The visual implementation remains provisional for human review.

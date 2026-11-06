@@ -42,6 +42,9 @@ class CraftBeerPiBridge:
             if not isinstance(selected, dict) or set(selected) - {"sensor_id", "label", "unit"}:
                 raise ValueError("Each selected temperature sensor needs sensor_id, optional label, and optional unit")
             sensors.append({"unit": unit, **selected})
+        self.auto_temperature_sources = "sensors" not in configuration
+        if self.auto_temperature_sources:
+            sensors = self._kettle_temperature_sources(unit)
         temperatures = TemperatureLogs(Path(cbpi.log.logsFolderPath), sensors)
         store = BrewDayStore(root / "brewscribe" / "brewday.sqlite3")
         self.reminder_error = None
@@ -59,6 +62,33 @@ class CraftBeerPiBridge:
         self._event_writer = None
         self._last_native_recipe = None
         self._lifecycle_registered = False
+
+    def _kettle_temperature_sources(self, unit):
+        items = getattr(getattr(self.cbpi, "kettle", None), "data", None)
+        if not isinstance(items, list):
+            logger.warning("Kettle temperature sources are unavailable; no sources were selected")
+            return []
+        labels = {}
+        for kettle in items:
+            sensor_id = getattr(kettle, "sensor", None)
+            if sensor_id in (None, ""):
+                logger.warning("Kettle %s has no temperature sensor selected", getattr(kettle, "name", "?"))
+                continue
+            if not isinstance(sensor_id, str):
+                raise ValueError("A kettle temperature sensor must be a configured sensor ID")
+            name = str(getattr(kettle, "name", None) or sensor_id)
+            names = labels.setdefault(sensor_id, [])
+            if name not in names:
+                names.append(name)
+        return [{"sensor_id": sensor_id, "label": " / ".join(names), "unit": unit}
+                for sensor_id, names in labels.items()]
+
+    def _refresh_temperature_sources(self):
+        if self.auto_temperature_sources:
+            unit = str(self.cbpi.config.get("TEMP_UNIT", "unknown")).lower()
+            unit = unit if unit in {"c", "f"} else "unknown"
+            reader = self.service.summaries.temperatures
+            reader.sensors = TemperatureLogs(reader.directory, self._kettle_temperature_sources(unit)).sensors
 
     async def start_native_checkpoints(self):
         await self.checkpoints.start()
@@ -193,6 +223,8 @@ class CraftBeerPiBridge:
         async with self.lock:
             await self._drain_recipe_events()
             path = urlsplit(target).path
+            if path == "/api/temperature-status" or method == "POST" and path == "/api/days":
+                self._refresh_temperature_sources()
             if method == "GET" and path == "/api/recipe":
                 try:
                     snapshot = self._recipe()

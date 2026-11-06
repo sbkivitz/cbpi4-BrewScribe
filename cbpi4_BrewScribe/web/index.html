@@ -1,9 +1,21 @@
 <!doctype html>
+<!--
+THESIS: A desktop-first working sheet for actual brew-day observations, not
+an instruction backlog or equipment-control dashboard.
+OWN-WORLD: White work surfaces, dark green ink, restrained olive actions,
+aligned measurement columns, explicit units and receipt states.
+STORY: See the step and vessel, record a reading or addition, and know whether
+it is saved locally or received. Keep drafts when context changes.
+FIRST VIEWPORT: Compact brew header; readings beside phase additions;
+secondary setup behind Tools. Sticky actions never carry tall destination text.
+FORM: Kitchen prep sheet, candidate 3, Impeccable seed f38db544, operate mode.
+Isolated logger implementation for review; no analysis redesign or live install.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f5f7">
+  <meta name="theme-color" content="#f3f6f2">
   <title>BrewScribe</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
@@ -11,21 +23,35 @@
 <body>
 <a class="skip-link" href="#composer">Skip to recording</a>
 <header class="app-header">
-  <div><h1>BrewScribe</h1><p>Your brew day, recorded.</p></div>
-  <span id="app-version" class="badge">Local pre-alpha &middot; {{app_version}}</span>
+  <div><h1>BrewScribe</h1><p>Brew-day logger</p></div>
+  <div class="header-utilities">
+    <button id="open-tools" class="quiet" type="button" aria-controls="tools-panel">Tools &amp; setup</button>
+    <span id="app-version" class="badge">Local pre-alpha &middot; {{app_version}}</span>
+  </div>
 </header>
 <nav class="app-navigation" aria-label="BrewScribe">
   <button id="show-current-brew" class="secondary" type="button" disabled>Current brew</button>
   <button id="show-brew-days" class="secondary" type="button" disabled>Brew days</button>
 </nav>
 <main>
+  <div class="logger-health">
   <section class="connection" aria-label="Connection and local storage">
     <div><p id="status" role="status" aria-live="polite" aria-atomic="true">Opening local storage...</p></div>
     <button id="sync" class="secondary" type="button" disabled hidden>Retry connection</button>
   </section>
   <p id="clock-warning" class="notice">Server clock confidence has not been checked. Recorded times may be unreliable.</p>
   <p id="error" role="alert" hidden></p>
+  <section id="temperature-capture" class="capture-status" aria-label="Temperature-log source status">
+    <p id="temperature-capture-state" role="status">Temperature-log sources have not been checked.</p>
+    <details id="temperature-capture-details">
+      <summary>Source details</summary>
+      <ul id="temperature-capture-sources"></ul>
+      <ul id="temperature-capture-warnings"></ul>
+      <p class="muted">Checks existing CraftBeerPi log files. Finish archives the selected interval; BrewScribe does not start another temperature logger.</p>
+    </details>
+  </section>
 
+  </div>
   <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
     <h2 id="log-history-title" tabindex="-1">Saved brew days</h2>
     <p id="brew-days-empty" class="muted" hidden>No saved brew days yet. Use Current brew to start one.</p>
@@ -66,7 +92,7 @@
 
   <section id="selected-log" class="card log-overview" aria-labelledby="log-title" hidden>
     <div class="section-heading">
-      <div><p id="log-eyebrow" class="eyebrow">CURRENT BREW DAY</p><h2 id="log-title" tabindex="-1">Brew day</h2></div>
+      <div><p id="log-eyebrow" class="sr-only">CURRENT BREW DAY</p><h2 id="log-title" tabindex="-1">Brew day</h2></div>
       <span id="log-badge" class="badge">Not started</span>
     </div>
     <p id="day-state" class="muted">Start a log to keep measurements, additions, and notes together. No recipe or targets required.</p>
@@ -135,7 +161,7 @@
           <fieldset id="recording-fields" disabled>
             <legend class="sr-only">Stage readings, additions and notes</legend>
             <nav id="stage-navigation" class="stage-navigation" aria-label="Brew-day stage navigation" aria-describedby="stage-navigation-help" tabindex="-1">
-              <p id="stage-position" class="eyebrow">NO STAGE SELECTED</p>
+              <p id="stage-position" class="stage-position">NO STAGE SELECTED</p>
               <div id="stage-actions" class="stage-actions">
                 <button id="previous-stage" type="button" class="secondary" disabled>Previous stage</button>
                 <button id="next-stage" type="button" class="secondary">Next stage</button>
@@ -204,7 +230,7 @@
               <label for="volume-unit">Volume unit<select id="volume-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
               <div><label for="volume">Total volume in this vessel</label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
               </div>
-              <p class="muted">The measured total, including your initial strike water. Record a later top-up separately as Extra water under additions; it does not change this reading automatically.</p>
+              <details class="field-help"><summary>Volume or an addition?</summary><p class="muted">The measured total, including your initial strike water. Record a later top-up separately as Extra water under additions; it does not change this reading automatically.</p></details>
               <p id="flow" class="calculation" hidden></p>
               <section id="flow-trend" class="flow-trend" aria-labelledby="flow-heading" hidden>
                 <div class="section-heading"><h3 id="flow-heading">Net volume-change rate</h3><span id="flow-rate-unit" class="muted"></span></div>
@@ -231,7 +257,7 @@
                 <label for="instrument">Instrument<select id="instrument"><option value="refractometer">Refractometer</option><option value="hydrometer">Hydrometer</option></select></label>
                 <label for="scale">Scale<select id="scale"><option value="brix">Brix</option><option value="sg">Specific gravity</option></select></label>
               </div>
-              <p class="muted">Your gravity instrument and scale are remembered on this browser for fresh stages and reloads. Existing stage drafts keep their own choices.</p>
+              <p class="field-caption">Instrument and scale are remembered; existing drafts keep their own choices.</p>
               <div class="reading-pair">
                 <div>
                   <label for="gravity">Gravity reading</label>
@@ -271,7 +297,7 @@
                 </div>
               </div>
               <p id="runnings-guidance" class="notice" hidden>Sample the incoming wort stream before it mixes into the receiving kettle, not the mixed kettle. Cool the sample to 68-77 F (20-25 C) and record its actual temperature. A runoff pH approaching 6.0 is a risk indicator: review whether to continue collection, along with falling gravity, grain-bed temperature, and sparge-water alkalinity. It is not an automatic stop or proof of astringency. BrewScribe never stops a pump or changes the recipe.</p>
-              <p id="ph-help" class="muted">Cool a separate sample to 68-77 F (20-25 C), then let the reading stabilize. Record its actual temperature; no universal pH correction is applied. This may be a different sample from your gravity reading.</p>
+              <p id="ph-help" class="muted">Use a separate, cooled sample at 68-77 F (20-25 C). Record its actual temperature; no hot-sample correction is applied.</p>
               <details class="field-help"><summary>pH sampling &amp; calibration</summary>
                 <p>Calibrate with fresh pH 4 and 7 buffers following your meter's instructions. Automatic temperature compensation does not convert hot-mash pH to room-temperature pH. Compare samples at similar temperatures.</p>
                 <p>Bru'n Water suggests pH 5.3-5.5 for most mashes, not as a last-runnings cutoff. Follow your recipe's target rather than treating this range as a requirement for every beer.</p>
@@ -367,6 +393,9 @@
       </section>
     </div>
 
+  </div>
+  <details id="tools-panel" class="tools-panel">
+    <summary>Tools &amp; setup</summary>
     <aside class="support-column" aria-label="Recipe and brew-day tools">
       <details class="card" id="water-reference">
         <summary>Water &amp; mash reference guide</summary>
@@ -450,7 +479,7 @@
         </details>
       </section>
     </aside>
-  </div>
+  </details>
 </main>
 <dialog id="instrument-dialog" aria-labelledby="instrument-title" aria-describedby="instrument-scope">
   <h2 id="instrument-title">Refractometer setup</h2>

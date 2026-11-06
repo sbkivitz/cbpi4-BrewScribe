@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev33`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.1`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -11,6 +11,33 @@ The dashboard layout is provisional. There are no hardware-control functions.
 
 A loopback-only development HTTP API is available to exercise the server side
 without installing into an existing CraftBeerPi environment.
+
+## Isolated logger redesign
+
+The `impeccable-redesign` branch is a separate review workspace. Laptop/desktop
+recording is the priority; phone use is secondary. It uses the actual installed
+Impeccable workflow and prior confirmed recording requirements, not the old
+screen layout as a blueprint. Post-brew analysis redesign is deliberately
+deferred. No merge, installation, or access to real brew records is implied.
+
+The working logger keeps actual readings, their independent sample temperatures,
+recipe additions, manual entries, per-stage drafts, and exact offline receipts.
+Compact Save feedback distinguishes local storage from server acknowledgement.
+Tools and setup are separate from the primary worksheet. Brew days is review-only.
+
+Temperature-source status is available through the existing protected API at
+`GET /api/temperature-status`, optionally with one `day_id`. It checks actual
+selected log files and the saved selection for an open day, without creating
+an archive or modifying a brew. File availability and new bytes do not claim
+that every temperature sample is valid or the entire interval is retained.
+Missing sources, uncertain units, and a lost starting segment are explicit.
+
+In the native adapter, an absent `brewscribe.json` sensors setting uses the
+sensor IDs explicitly assigned to CraftBeerPi's kettles; this is not a name
+guess. Shared sensor IDs are selected once with their kettle names together.
+An explicit sensors array, including an empty one, takes precedence. Selection
+is frozen when a log starts; later configuration cannot rebind that brew.
+No new temperature listener or continuous logger is added.
 
 ## Continuing this work
 

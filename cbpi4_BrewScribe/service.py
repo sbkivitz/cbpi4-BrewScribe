@@ -331,6 +331,13 @@ class BrewDayService:
         query = parse_qs(url.query, keep_blank_values=True)
         if parts == ["api", "health"] and method == "GET":
             return 200, {"status": "ok", "development_harness": True}
+        if parts == ["api", "temperature-status"]:
+            if method != "GET":
+                raise APIError(405, "Method not allowed")
+            if set(query) - {"day_id"} or "day_id" in query and len(query["day_id"]) != 1:
+                raise ValueError("Temperature status accepts one optional day_id")
+            day_id = _identifier(query["day_id"][0]) if "day_id" in query else None
+            return 200, self.summaries.temperature_status(day_id)
         if parts == ["api", "settings"]:
             if method != "GET":
                 raise APIError(405, "Method not allowed")

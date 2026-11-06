@@ -843,17 +843,19 @@ try {
     await waitFor(`(await ${stateExpression}).selected===${JSON.stringify(finishedId)} &&
       !document.getElementById("selected-log").hidden && document.getElementById("recording-fields").disabled`,
       "Review finished day did not explicitly open the correct read-only history");
-    check(await evaluate(`!document.getElementById("start-panel").hidden &&
+    check(await evaluate(`document.getElementById("start-panel").hidden &&
       document.getElementById("log-eyebrow").textContent==="REVIEWING A FINISHED BREW DAY" &&
-      document.getElementById("start-panel").getBoundingClientRect().top <
-        document.getElementById("selected-log").getBoundingClientRect().top`),
-      "Historical review again hides Start beneath the old day or looks like the active brew");
+      document.getElementById("show-brew-days").getAttribute("aria-current")==="page"`),
+      "Historical review exposes Start or is labelled as the active brew");
     const finishedSnapshot = await evaluate(`(async()=> (await (await fetch("/api/days/"+${JSON.stringify(finishedId)})).json()))()`);
     check(finishedSnapshot.day.status === "finished" &&
       !finishedSnapshot.entries.some(e => e.kind === "note" && e.data.text === "Unsubmitted native finish draft"),
       "Finishing/reviewing submitted an unsaved note or reopened the old day");
     check(await evaluate(`["save-status","addition-save-status","hops-save-status","note-save-status"].every(id=>!document.getElementById(id).textContent)`),
       "Finishing retained form save messages");
+    await evaluate('document.getElementById("show-current-brew").click();true');
+    await waitFor('!document.getElementById("start-panel").hidden&&document.getElementById("selected-log").hidden',
+      "Current brew did not return to the new-log screen");
     await evaluate('document.getElementById("brew-name").focus();true');
     await call("Input.insertText", {text: "Fresh log after Finish"});
     await call("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r"});

@@ -31,13 +31,16 @@ try {
     const mash = ["mash_start", "mash_end", "mash"].includes($("composer").dataset.stage);
     const order = mash ? ["ph", "volume", "gravity"] : ["volume", "gravity", "ph"];
     const groups = order.map(id => $(`${id}-group`).getBoundingClientRect());
-    check(groups[0].top < groups[1].top && groups[1].top < groups[2].top,
-      "Open additions do not share the phase view with its ordered reading groups");
+    check(width > 1000
+      ? groups.every(group => Math.abs(group.top - groups[0].top) < 2) &&
+        groups[0].right <= groups[1].left && groups[1].right <= groups[2].left
+      : groups[0].top < groups[1].top && groups[1].top < groups[2].top,
+      "The phase readings lost their ordered desktop columns or narrow-screen stack");
     if (width === 1280) {
       const additions = $("additions-area").getBoundingClientRect();
       check(Math.abs(additions.top - $("entry-form").getBoundingClientRect().top) < 2 &&
-        additions.right <= $("entry-form").getBoundingClientRect().left,
-        "Water additions are not beside readings in the desktop phase view");
+        additions.left >= $("entry-form").getBoundingClientRect().right,
+        "Water additions are not beside readings in the desktop logger");
     }
     if (width > 540 && width <= 1000) {
       for (const [number, unit] of [["volume", "volume-unit"]]) {

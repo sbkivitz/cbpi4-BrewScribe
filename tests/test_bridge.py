@@ -93,6 +93,47 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "sensors"):
             CraftBeerPiBridge(self.cbpi)
 
+    async def test_default_capture_uses_explicit_kettle_sensor_ids_not_kettle_names(self):
+        (self.root / "brewscribe.json").unlink()
+        self.cbpi.kettle.data[0].sensor = "BK"
+        bridge = CraftBeerPiBridge(self.cbpi)
+        _, status = await bridge.handle("GET", "/api/temperature-status")
+        self.assertEqual(status["sources"][0]["sensor_id"], "BK")
+        self.assertEqual(status["sources"][0]["label"], "Boil Kettle")
+        await bridge.handle("POST", "/api/days", {
+            "day_id": self.day_id, "started_at": "2026-10-25T19:00:00Z",
+        })
+        self.assertEqual(self.flushed, ["BK"])
+        self.assertEqual(bridge.service.store.temperature_boundaries(self.day_id)["start"]["series"][0]["sensor_id"], "BK")
+
+    async def test_explicit_empty_selection_is_not_overwritten_by_auto_selection(self):
+        (self.root / "brewscribe.json").write_text('{"sensors":[]}', encoding="utf-8")
+        self.cbpi.kettle.data[0].sensor = "BK"
+        bridge = CraftBeerPiBridge(self.cbpi)
+        self.assertEqual((await bridge.handle("GET", "/api/temperature-status"))[1]["state"], "not_configured")
+        self.assertEqual(self.flushed, [])
+
+    async def test_kettle_sources_are_refreshed_when_controllers_load_later(self):
+        (self.root / "brewscribe.json").unlink()
+        self.cbpi.kettle.data.clear()
+        bridge = CraftBeerPiBridge(self.cbpi)
+        self.cbpi.kettle.data.append(SimpleNamespace(id="new", name="HLT", sensor="BK"))
+        await bridge.handle("POST", "/api/days", {
+            "day_id": self.day_id, "started_at": "2026-10-25T19:00:00Z",
+        })
+        self.assertEqual(self.flushed, ["BK"])
+        self.assertEqual(bridge.service.store.temperature_boundaries(self.day_id)["start"]["series"][0]["label"], "HLT")
+
+    async def test_shared_kettle_sensor_is_selected_once_without_fabricating_two_series(self):
+        (self.root / "brewscribe.json").unlink()
+        self.cbpi.kettle.data[:] = [
+            SimpleNamespace(id="first", name="Mash Tun", sensor="BK"),
+            SimpleNamespace(id="second", name="HLT", sensor="BK"),
+        ]
+        bridge = CraftBeerPiBridge(self.cbpi)
+        self.assertEqual(bridge.service.summaries.temperatures.sensors,
+                         [{"sensor_id": "BK", "label": "Mash Tun / HLT", "unit": "f"}])
+
     async def test_host_restart_does_not_finish_the_open_brew_log(self):
         await self.start()
         restarted = CraftBeerPiBridge(self.cbpi)
