@@ -10,11 +10,21 @@ export const waterAdditions = [
   {name: "Lactic acid", unit: "mL"},
   {name: "Phosphoric acid", unit: "mL"},
   {name: "Campden tablet", unit: "tablet"},
+  {name: "Whirlfloc", unit: "tablet", aliases: ["Whirfloc"]},
 ];
+
+export function additionPreset(name) {
+  const normalized = name.trim().toLowerCase();
+  return waterAdditions.find(item => [item.name, ...(item.aliases || [])].some(label => {
+    const key = label.toLowerCase();
+    return normalized === key || normalized.startsWith(key) && /[\s(,:;-]/.test(normalized[key.length] || "");
+  }));
+}
 
 export function waterShortcutNames(stage, remembered = []) {
   return [...new Set([
     ...(stage === "strike_water" ? ["Campden tablet"] : []),
+    ...(stage === "boil" ? ["Whirlfloc"] : []),
     ...remembered,
     "Calcium chloride", "Gypsum", "Lactic acid",
   ])];

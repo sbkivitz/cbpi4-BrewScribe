@@ -29,6 +29,8 @@ async function post(path, body) {
 const synced = async () => !(await state()).commands.length &&
   $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
 async function open(dayId) {
+  $("show-brew-days").click();
+  await wait(() => !$("log-history").hidden, "Saved brew-day view did not open");
   input("days", dayId);
   await wait(() => $("days").value === dayId && !$("open-log").disabled, "Historical Open action is not ready");
   $("open-log").click();
@@ -38,11 +40,27 @@ async function open(dayId) {
 }
 export async function runFinishedReviewCase(which) {
   db ||= await storage.openDatabase("brewscribe:/");
-  if (which === "setup") {
+  if (which === "empty-library") {
+    await wait(() => !$("log-history").hidden, "Empty saved-brew view did not open");
+    check(!$("brew-days-empty").hidden && $("days").disabled && $("open-log").disabled,
+      "Empty history pretends there is a saved day to open");
+    check($("start-panel").hidden && $("selected-log").hidden && $("brew-workspace").hidden,
+      "History still includes the long recording page");
+    check(/Local pre-alpha\s*·\s*\d+\.\d+\.\d+/.test($("app-version").textContent),
+      "The pre-alpha badge does not identify the installed version");
+  } else if (which === "setup") {
+    await wait(async () => $("log-history").hidden && !$("start-panel").hidden && await synced(),
+      "Current brew did not finish returning to the new-day screen");
     firstId = storage.uuid();
     await storage.startDay(db, {day_id: firstId, name, started_at: started,
       recipe: {name: "Recorded 2025 recipe", steps: []}});
     window.dispatchEvent(new Event("online"));
+    await wait(async () => [...$("days").options].some(option => option.value === firstId) && await synced(),
+      "Historical fixture did not appear in the saved-day choices");
+    $("show-brew-days").click();
+    await wait(() => !$("log-history").hidden, "Saved-day choices did not open for the fixture");
+    input("days", firstId);
+    $("open-log").click();
     await wait(async () => $("log-title").textContent === name && !$("recording-fields").disabled && await synced(), "Synthetic historical-start day did not open");
     await chooseWorksheet("boil");
     input("vessel", "test-bk");
@@ -56,6 +74,30 @@ export async function runFinishedReviewCase(which) {
       "2025-07-14 08:01:00,60", "1970-01-01 00:01:00,152", "1969-12-31 backward clock,210",
     ]});
     input("volume", "10.25");
+  } else if (which === "library-active") {
+    await wait(() => !$("log-history").hidden && $("brew-workspace").hidden,
+      "Brew days did not replace the recording view");
+    const saved = await state(), day = saved.days.find(day => day.day_id === firstId);
+    check(saved.selected === firstId && day.status === "active" && !saved.commands.length,
+      "Opening history selected, finished or queued a change to the active brew");
+    check($("volume").value === "10.25", "Opening history lost the unrecorded sample");
+    check($("show-brew-days").getAttribute("aria-current") === "page" &&
+      !$("show-current-brew").hasAttribute("aria-current"), "Navigation does not identify the current view");
+    const expectedTime = new Intl.DateTimeFormat(undefined, {year: "numeric", month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit", timeZoneName: "short"}).format(new Date(started));
+    const option = [...$("days").options].find(option => option.value === firstId);
+    check(option.textContent.includes(expectedTime) && option.textContent.includes(name) &&
+      $("log-choice-detail").textContent.includes(expectedTime), "Saved-brew choice lacks its recorded date and time");
+    for (const id of ["days", "open-log"]) {
+      const bounds = $(id).getBoundingClientRect();
+      check(bounds.top >= 0 && bounds.bottom <= innerHeight,
+        `Choosing a saved brew still requires scrolling at ${innerWidth}px: ${id}`);
+    }
+  } else if (which === "returned-active") {
+    await wait(() => $("log-history").hidden && !$("brew-workspace").hidden,
+      "Current brew did not return to recording");
+    check((await state()).selected === firstId && $("volume").value === "10.25" &&
+      !$("recording-fields").disabled, "Returning from history changed the brew or lost its draft");
   } else if (which === "closed") {
     await wait(async () => !$("start-panel").hidden && (await state()).selected === "" && await synced(), "Native Finish did not return to the new-day landing");
     await post("/__tests__/temperatures", {rows: ["after finish,999"]});
@@ -90,16 +132,40 @@ export async function runFinishedReviewCase(which) {
     await post("/api/days/" + secondId + "/finish", {});
     window.dispatchEvent(new Event("online"));
     await wait(async () => (await state()).days.some(day => day.day_id === secondId) && await synced(), "Second historical day did not cache");
+    $("show-brew-days").click();
+    await wait(() => !$("log-history").hidden, "Past-brew selection did not open");
+    const choices = [...$("days").options].filter(option => option.value);
+    check(choices.findIndex(option => option.value === firstId) < choices.findIndex(option => option.value === secondId),
+      "Saved days are not ordered by recorded start, newest first");
+    check(choices.every(option => /\d{4}/.test(option.textContent) && /\d:\d{2}/.test(option.textContent)),
+      "A saved-day option omits its date or time");
   } else if (which === "open-second") {
     await open(secondId);
     check($("finished-report-frame").contentDocument.body.textContent.includes("Second historical day") &&
       !$("finished-report-frame").contentDocument.body.textContent.includes(name), "Cross-log review displayed the previous report");
   } else if (which === "open-first") {
     await open(firstId);
+  } else if (which === "missing-recorded-time") {
+    const saved = await state(), original = saved.days.find(day => day.day_id === firstId);
+    const missingId = storage.uuid();
+    await storage.mergeSnapshot(db, {day: {...original, day_id: missingId,
+      name: "Missing recorded start", started_at: null}, entries: []});
+    $("show-brew-days").click();
+    await wait(() => !$("log-history").hidden &&
+      [...$("days").options].some(option => option.value === missingId), "Missing-time fixture did not appear");
+    const choices = [...$("days").options].filter(option => option.value);
+    check(choices.at(-1).value === missingId &&
+      choices.at(-1).textContent.includes("Recorded start time unavailable"),
+      "Missing start time was fabricated or sorted as a known timestamp");
+    check((await state()).commands.length === saved.commands.length,
+      "Browsing a missing-time record queued a change");
   } else if (which === "offline-second") {
+    $("show-brew-days").click();
+    await wait(() => !$("log-history").hidden, "Offline saved-brew choices did not open");
     input("days", secondId);
     $("open-log").click();
-    await wait(() => $("finished-report-frame").hidden && $("review-local").open &&
+    await wait(() => !$("finished-report").hidden && $("log-history").hidden &&
+      $("finished-report-frame").hidden && $("review-local").open &&
       $("review-local-entries").textContent.includes("7"), "Offline review did not show that day's locally saved entries");
     check($("finished-report-status").textContent.includes("offline"), "Offline report limit is not explicit");
   } else throw new Error(`Unknown finished-review case: ${which}`);

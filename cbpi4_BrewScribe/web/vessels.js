@@ -18,10 +18,11 @@ export function vesselOptionLabel(vessel, vessels) {
     ? `${vessel.name} (${vessel.id})` : vessel.name;
 }
 
-export function recipeVessel({vessels, recipe, stage, prompt}) {
+export function recipeVessel({vessels, recipe, stage, prompt, stepId}) {
   const steps = recipe?.steps || [];
-  const linked = prompt && steps.find(step => step.id === prompt.step_id);
-  if (prompt && (!linked || (prompt.recipe_name && prompt.recipe_name !== recipe?.name))) {
+  const contextStepId = prompt?.step_id || stepId;
+  const linked = contextStepId && steps.find(step => step.id === contextStepId);
+  if (contextStepId && (!linked || (prompt?.recipe_name && prompt.recipe_name !== recipe?.name))) {
     return unresolved("The linked reminder is not an available step of the current recipe. Choose the actual vessel; the reminder link has not been changed.");
   }
   let applicable, description;
@@ -30,6 +31,11 @@ export function recipeVessel({vessels, recipe, stage, prompt}) {
     applicable = (firstMash < 0 ? [] : steps.slice(0, firstMash)).filter(step => step.type === "HeatStep");
     if (linked) applicable = applicable.filter(step => step.id === linked.id);
     description = "strike-water heating step before mash";
+  } else if (stageRole(stage) === "mash" && linked && linked.type !== "MashStep" &&
+      recipeStepPhase(linked) === "mash_out") {
+    applicable = steps.slice(0, steps.indexOf(linked)).filter(step =>
+      step.type === "MashStep" && recipeStepPhase(step) !== "sparge");
+    description = "mash steps before mash-out (sample vessel, not the heating vessel)";
   } else if (stage === "post_boil" && linked?.props?.Kettle) {
     applicable = [linked];
     description = "linked after-boil step";
@@ -60,8 +66,8 @@ export function recipeVessel({vessels, recipe, stage, prompt}) {
     : unresolved(`The recipe's ${description} vessel is no longer configured. Choose the actual vessel.`);
 }
 
-export function defaultVessel({vessels, recipe, stage, prompt, roles = {}}) {
-  const fromRecipe = recipeVessel({vessels, recipe, stage, prompt});
+export function defaultVessel({vessels, recipe, stage, prompt, stepId, roles = {}}) {
+  const fromRecipe = recipeVessel({vessels, recipe, stage, prompt, stepId});
   if (fromRecipe) return fromRecipe;
   const role = equipmentRoles.find(item => item.id === stageRole(stage));
   if (!role) return unresolved("Choose the actual vessel for this entry; no stage role was assumed.");
@@ -84,3 +90,4 @@ export function defaultVessel({vessels, recipe, stage, prompt, roles = {}}) {
     ? `More than one configured vessel matches ${role.name}. Choose the actual vessel or save its Equipment role.`
     : `No unique ${role.name} is identified. Choose the actual vessel or optionally save its Equipment role on this browser.`);
 }
+import {recipeStepPhase} from "./recipe.js";

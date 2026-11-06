@@ -93,3 +93,15 @@ test("explicit whirlpool stand kettle precedes boil target; stale targets never 
   recipe.steps[1].props.Kettle = "gone";
   assert.equal(resolve("post_boil", {recipe, prompt, roles: {boil: "b"}}).id, "");
 });
+
+test("mash-out heating uses the actual mash sample vessel, not an HLT heating target", () => {
+  const recipe = {name: "Heated mash-out", steps: [
+    step("rest", "MashStep", "m"), {...step("out", "HeatStep", "h"), name: "Mash-out"},
+    step("boil", "BoilStep", "b"),
+  ]};
+  assert.equal(resolve("mash_end", {recipe, stepId: "out"}).id, "m");
+  assert.equal(resolve("mash_end", {recipe, prompt: {recipe_name: recipe.name, step_id: "out"}}).id, "m");
+  assert.equal(resolve("first_runnings", {recipe, stepId: "out"}).id, "b");
+  recipe.steps[0].props.Kettle = "gone";
+  assert.equal(resolve("mash_end", {recipe, stepId: "out"}).id, "");
+});

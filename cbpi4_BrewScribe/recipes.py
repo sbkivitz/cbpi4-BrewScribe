@@ -1,11 +1,31 @@
 """Observed recipe state, never recipe control or inferred measurements."""
 
 import json
+import re
 
 from .recipe_reference import recipe_reference
 
 
 STEP_STATES = {"I": "not started", "A": "active", "S": "stopped", "D": "done", "E": "error"}
+
+def step_phase(step):
+    kind = step.get("type") or ""
+    if kind in {"SpargeStep", "FlySpargeStep", "BatchSpargeStep", "LauterStep", "LauteringStep"}:
+        return "sparge"
+    if kind in {"MashOutStep", "MashoutStep"}:
+        return "mash_out"
+    if kind in {"MashInStep", "BoilStep", "WhirlpoolStep"}:
+        return None
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", step.get("name") or "")
+    name = re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+    if re.match(r"^(?:step \d+ )?(?:mash ?out|end of mash)(?: |$)", name):
+        return "mash_out"
+    if (kind != "HeatStep"
+            and not re.search(r"\b(?:water|heat|heating|prepare|preparation|salts|treatment)\b", name)
+            and re.match(r"^(?:step \d+ )?(?:(?:start|begin) )?(?:(?:fly|batch|continuous) )?"
+                         r"(?:sparge|sparging|lauter|lautering|run ?off)(?: |$)", name)):
+        return "sparge"
+    return None
 
 
 def recipe_state(value):
@@ -74,7 +94,25 @@ def checkpoint(entry_id, recipe_name, step=None, *, recipe_steps=(), previous_st
         "actions": ["volume", "gravity", "ph", "addition", "note"],
     }
     mash = [item for item in recipe_steps if item["type"] == "MashStep"]
-    if mash and step["id"] == mash[0]["id"] and step["status"] == "A" and previous_status in (None, "I"):
+    position = next((index for index, item in enumerate(recipe_steps) if item["id"] == step["id"]), 0)
+    after_boil = any(item["type"] == "BoilStep" and item["status"] == "D" for item in recipe_steps[:position])
+    phase = None if after_boil else step_phase(step)
+    if phase == "sparge":
+        prompt["measurement_stage"] = "last_runnings" if step["status"] == "D" else "first_runnings"
+        prompt["followup_stages"] = ["first_runnings", "last_runnings"]
+        prompt["message"] += (
+            " Sparging/lautering: record first and last runnings in the receiving boil kettle."
+            " Sample the incoming stream only once wort is flowing; the recipe label is not proof of flow."
+            " If this imported step is still heating or resting the mash, use End of mash for that sample."
+        )
+    elif phase == "mash_out":
+        prompt["measurement_stage"] = "mash_end"
+        prompt["followup_stages"] = ["first_runnings", "last_runnings"]
+        prompt["message"] += (
+            " Check mash pH again before mash-out or transfer."
+            " If mash-out has already begun, record the actual sampling time in Notes; no earlier time is inferred."
+        )
+    elif mash and step["id"] == mash[0]["id"] and step["status"] == "A" and previous_status in (None, "I"):
         prompt["measurement_stage"] = "mash_start"
         prompt["message"] += (
             " Early mash pH: take a reading about 15 minutes after the grain and water were mixed,"

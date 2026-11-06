@@ -36,6 +36,7 @@ let next = 0, session, acceptDialogs = true;
 const pending = new Map(), dialogs = [], requests = [], pageErrors = [];
 const downloads = [], downloadProgress = new Map(), responses = [];
 const pausedRequests = [];
+const networkFailures = [];
 const call = (method, params = {}, sessionId = session) => new Promise((resolve, reject) => {
   const id = ++next, timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 300000);
   pending.set(id, {resolve: result => { clearTimeout(timer); resolve(result); }, reject: error => { clearTimeout(timer); reject(error); }});
@@ -58,6 +59,7 @@ socket.addEventListener("message", event => {
   else if (message.method === "Browser.downloadProgress") downloadProgress.set(message.params.guid, message.params);
   else if (message.method === "Network.responseReceived") responses.push(message.params.response);
   else if (message.method === "Fetch.requestPaused") pausedRequests.push(message.params);
+  else if (message.method === "Network.loadingFailed") networkFailures.push(message.params);
 });
 socket.addEventListener("close", () => { for (const request of pending.values()) request.reject(new Error("Private browser closed")); pending.clear(); });
 const evaluate = async expression => {
@@ -167,7 +169,22 @@ try {
     const suite = async name => evaluate(`(async()=>{const s=await import("/__tests__/finished-review.js");return s.runFinishedReviewCase(${JSON.stringify(name)});})()`);
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Finished-review app did not load");
+    await shot("versioned-header");
+    await click(await point("show-brew-days"));
+    await suite("empty-library");
+    await click(await point("show-current-brew"));
     let result = await suite("setup");
+    for (const width of [1280, 390, 320]) {
+      await viewport(width, 700);
+      await evaluate('window.scrollTo(0,document.documentElement.scrollHeight);true');
+      const target = await evaluate('(()=>{const e=document.getElementById("show-brew-days"),r=e.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)throw new Error("Brew days navigation disappears while scrolling");return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+      await click(target);
+      result = await suite("library-active");
+      await shot(`saved-brew-days-${width}`);
+      await click(await point("show-current-brew"));
+      result = await suite("returned-active");
+    }
+    await viewport(1280, 900);
     await click(await point("close"));
     result = await suite("closed");
     const beforeReviewDownloads = downloads.length;
@@ -269,6 +286,7 @@ try {
     await evaluate('window.dispatchEvent(new Event("online"));true');
     await waitFor(`!document.getElementById("finished-report-frame").hidden && document.getElementById("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId===${JSON.stringify(result.secondId)}`,
       "Offline historical review did not reconnect to the correct report");
+    result = await suite("missing-recorded-time");
     const evidence = {...result, layouts, nativeReviewNoDownload: true, downloads,
       nativeCsvExactArchive: true, iframeRetry: true, crossLog: true, wrongDayRejected: true,
       expandingDetailsResize: true, offlineReconnect: true,
@@ -448,7 +466,7 @@ try {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Recipe app did not load");
     let matrix;
-    for (const name of ["initial-and-progress", "manual-and-change", "prepare-offline"]) {
+    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "prepare-offline"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/recipe.js");return suite.runRecipeCase(${JSON.stringify(name)});})()`);
       await shot(`recipe-${name}`);
     }
@@ -855,6 +873,7 @@ try {
   await shot("failure").catch(() => {});
   const diagnostic = await evaluate(`(async()=>{const f=document.getElementById("finished-report-frame"),s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);db.close();return {phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents,selected:state.selected,logTitle:document.getElementById("log-title")?.textContent,logChoice:document.getElementById("days")?.value,frame:f?{src:f.src,url:f.contentDocument?.URL,hidden:f.hidden,day:f.contentDocument?.querySelector("main[data-day-id]")?.dataset.dayId,error:document.getElementById("finished-report-error")?.textContent}:null};})()`).catch(() => null);
   if (diagnostic) diagnostic.reportResponses = responses.filter(response => response.url.includes("/summary/view")).map(({url,status,mimeType}) => ({url,status,mimeType}));
+  if (diagnostic) diagnostic.networkFailures = networkFailures;
   if (output && diagnostic) await writeFile(join(output, "failure.json"), JSON.stringify(diagnostic, null, 2));
   if (diagnostic) console.error(JSON.stringify(diagnostic));
   if (pageErrors.length) console.error(JSON.stringify({pageErrors}));

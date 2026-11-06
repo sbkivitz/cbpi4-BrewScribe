@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: local pre-alpha (`0.1.0.dev32`). Do not install into a brewing
+**Status: local pre-alpha (`0.1.0.dev33`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -14,7 +14,7 @@ without installing into an existing CraftBeerPi environment.
 
 ## Continuing this work
 
-This private repository contains the dev32 source, tests, and design
+This private repository contains the dev33 source, tests, and design
 references, including the stage-aware kettle defaults. Runtime databases,
 user records, browser profiles, and session-specific handoffs/worklogs remain
 local and are not included in Git.
@@ -24,6 +24,20 @@ The design rationale and verified graduate/professional references are in
 keeps Volume, Gravity, and pH visible together, with independent additions
 and notes. The sections below describe the current behavior, limitations,
 local development server, and verification commands.
+
+### Saved brew days and the displayed version
+
+The persistent **Brew days** button opens a separate saved-day view without
+scrolling through the recording forms. Each choice includes its recorded start
+date and time, brew name, and status, newest first. Times are displayed in the
+device's time zone without changing the saved timestamps. **Current brew**
+returns to the open log (or the new-day screen if none is open). Switching views
+does not finish, reopen, or start a brew, and unfinished recording fields stay
+with their original log and worksheet.
+
+The **Local pre-alpha** badge includes the installed package version. Both the
+standalone server and CraftBeerPi serve that value from the package, rather than
+maintaining a separate version string in the page.
 
 ### Clear readings and one-click recipe additions (dev29)
 
@@ -49,6 +63,34 @@ for a salt records exactly that amount/unit without changing later g defaults.
 
 The early-mash guidance is separate from the native timed reminder below;
 choosing a worksheet or reading that guidance does not start a timer.
+
+### Flexible imported stages and tablet finings (dev33)
+
+The current recipe step keeps its actual name instead of being hidden behind
+the generic worksheet title. Explicit Sparge/Sparging, fly or batch sparge,
+Lauter/Lautering and Runoff names, plus dedicated sparge step types, select
+**First runnings** automatically. A completed sparge selects Last runnings.
+MashOut, Mash-out and End of mash select End of mash. Matching ignores case
+and common spacing/punctuation; it is not based on a guessed temperature.
+Heat-sparge-water and treatment instructions are not mistaken for collection.
+Runnings target the receiving recipe boil kettle, not the mash source.
+
+An unfinished sample keeps its original stage, vessel, numbers and recipe
+association until saved. An explicit manual worksheet choice still wins over
+following. Recipe labels do not establish that wort is physically flowing:
+take runnings from the incoming stream only once collection is underway.
+Unknown instructions retain their name and manual stage navigation rather
+than silently inventing a meaning. Saved readings and old checkpoints are
+not relabelled by this interpretation change.
+
+The importer's `Hop_N_text` fields can hold non-hop additions. Known
+**Whirlfloc/Whirfloc** instructions are routed to **Treatments & additions**
+as finings measured in **tablets**, not through the weight-only hop form.
+`1 Whirlfloc Tablet` offers a one-click **Record Whirlfloc · 1 tablet** action.
+The existing addition controls also provide a Whirlfloc shortcut with tablets
+as its default. Half-tablet/manual counts are supported; an ounce or gram
+entry is rejected with a nearby explanation, never converted into tablets.
+No tablet mass, amount, alpha acid or dose is guessed.
 
 ### Automatic native mash pH reminder (dev30)
 
@@ -80,6 +122,47 @@ rejected. The standalone development server proxies the installed adapter's
 status with GET only. Starting that server does **not** install the plugin,
 enable a remote reminder, or change CraftBeerPi configuration. Install and
 start the supported adapter normally in the isolated simulator first.
+
+### All actionable checkpoints in CraftBeerPi (dev33)
+
+The additional checkpoint prompts require the read-only brewing lifecycle
+hook first supplied by supported core `4.7.7.post30`. The installed adapter registers
+`cbpi.step.add_listener(fn)` and obtains `snapshot()` at startup. It does not
+reconstruct short steps from browser polling. Native status transitions are
+queued and written in order; their original brewing-clock observation is
+kept separately from the server's receipt time. No sensor listener is added.
+The standalone development harness still reads the current host recipe once
+a real second and its page normally refreshes every 15 seconds; an extremely
+short step may not remain on screen there. Native alarm deadlines never come
+from that polling. Use the installed adapter for complete lifecycle capture.
+
+Strike-water recording, end-of-mash pH, first/last runnings, before/after-boil
+readings and final log review use retained CraftBeerPi notifications.
+The end-of-mash pH and last-runnings reminders are scheduled **five brewing
+minutes before the actual running timer ends**. Timing begins from the
+real `timer_started` event, not while the mash is still heating. Added time
+reschedules the deadline. Stop/reset/import cancels stale waits; resumed
+timers use the saved remainder, not the recipe's full original duration.
+The existing true 15-minute native MashIn reminder remains separate and is
+not duplicated. Core's own hop-addition alarms are not duplicated either.
+
+The actual countdown waits with `cbpi.api.clock.sleep_until()`, never a PC
+or browser clock. Approaching-time reminders need a real running timer.
+Without that timing, the plugin does not invent an earlier deadline: it
+uses the native transfer hold or clearly qualified current-stage guidance.
+Untimed sparge instructions include both first- and last-runnings checks;
+they do not promise an invented collection-end alarm.
+If the plugin is installed after mash-out has already begun, no earlier
+sample or alert is invented.
+
+**OK** acknowledges only the notification. It never saves a pH/volume reading,
+starts or advances a step, pauses the recipe, or operates equipment.
+A small plugin-owned `brewscribe/native-checkpoints.json` saves per-run
+acknowledgements atomically, so restart/reconnect does not turn answered
+questions into new ones. Unanswered relevant questions are restored.
+Native failure or invalid saved state is explicitly logged/notified; no
+browser-only timer or successful-alarm claim substitutes for unavailable
+core support. Manual recording remains available on older hosts.
 
 #### Read-only reminder state without sign-in (dev32)
 

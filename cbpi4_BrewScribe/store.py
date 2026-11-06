@@ -706,7 +706,7 @@ class BrewDayStore:
                 reading, source_clock_trusted=True,
             )
 
-    def observe_recipe(self, recipe: dict):
+    def observe_recipe(self, recipe: dict, *, native_observation=None):
         """Atomically save observed states, activity, and shared checkpoints."""
         encoded = _json_object(recipe)
         reading = self.time_source.capture()
@@ -724,6 +724,13 @@ class BrewDayStore:
             reading = self._record_clock(db, reading)
 
             def record(data, prompt_step=False):
+                if native_observation is not None:
+                    data = {**data, "native_observation": json.loads(_json_object(native_observation)),
+                            "timing_note": (
+                                "Native state snapshot; earlier transitions are not reconstructed."
+                                if native_observation["event"] == "snapshot"
+                                else "Native lifecycle event; brewing-clock time is kept separately from server receipt time."
+                            )}
                 entry = self._insert_entry(
                     db, day_id, Entry(
                         str(uuid4()), "step", reading.wall_time, "server",

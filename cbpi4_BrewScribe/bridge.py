@@ -4,14 +4,17 @@ import asyncio
 import copy
 import json
 import logging
+from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .service import APIError, BrewDayService
+from .service import APIError, BrewDayService, _finite
 from .store import BrewDayStore
 from .summary import SummaryManager
 from .temperature_logs import TemperatureLogs
 from .host import reminder_status
+from .native_reminders import NativeReminders
+from .recipes import recipe_state
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,57 @@ class CraftBeerPiBridge:
             reminder=self._reminder,
         )
         self.lock = asyncio.Lock()
+        self.checkpoints = NativeReminders(cbpi, store.path.parent / "native-checkpoints.json")
+        self._recipe_events = deque()
+        self._event_writer = None
+        self._last_native_recipe = None
+        self._lifecycle_registered = False
+
+    async def start_native_checkpoints(self):
+        await self.checkpoints.start()
+        if self.checkpoints.started and not self._lifecycle_registered:
+            self.cbpi.step.add_listener(self._record_lifecycle)
+            self._lifecycle_registered = True
+            self._record_lifecycle(None, self.cbpi.step.snapshot())
+
+    def _record_lifecycle(self, event, snapshot):
+        try:
+            raw = {"basic": snapshot["basic"], "steps": snapshot["steps"]}
+            normalized = recipe_state(raw)
+            observation = {"event": event or "snapshot", "brewing_at": snapshot["at"]}
+            if not isinstance(observation["event"], str) or len(observation["event"]) > 64:
+                raise ValueError("Invalid native lifecycle event name")
+            _finite(observation["brewing_at"], "Native brewing time")
+        except (ValueError, TypeError, KeyError):
+            logger.exception("Could not capture a native brewing lifecycle observation")
+            return
+        if normalized == self._last_native_recipe:
+            return
+        self._last_native_recipe = normalized
+        self._recipe_events.append((raw, observation))
+        if self._event_writer is None or self._event_writer.done():
+            self._event_writer = asyncio.create_task(self._consume_recipe_events())
+
+    async def _drain_recipe_events(self):
+        while self._recipe_events:
+            raw, observation = self._recipe_events[0]
+            await asyncio.to_thread(self.service.observe_recipe, raw, native_observation=observation)
+            self._recipe_events.popleft()
+
+    async def _consume_recipe_events(self):
+        try:
+            async with self.lock:
+                await self._drain_recipe_events()
+        except APIError:
+            logger.exception("Native recipe observations remain queued; recording will retry")
+
+    async def stop_native_checkpoints(self):
+        if self._lifecycle_registered:
+            self.cbpi.step.remove_listener(self._record_lifecycle)
+            self._lifecycle_registered = False
+        if self._event_writer is not None:
+            await self._event_writer
+        await self.checkpoints.stop()
 
     def enable_native_reminder(self):
         if self.reminder_registered:
@@ -75,6 +129,8 @@ class CraftBeerPiBridge:
         logger.info("Native mash pH reminder enabled: 15 brewing minutes after confirmed mash-in")
 
     def _reminder(self):
+        if self.checkpoints.error:
+            raise APIError(503, self.checkpoints.error)
         if self.reminder_error:
             raise APIError(503, self.reminder_error)
         status = getattr(getattr(self.cbpi, "step", None), "mash_ph_reminder_status", None)
@@ -112,6 +168,7 @@ class CraftBeerPiBridge:
 
     async def observe_recipe(self):
         async with self.lock:
+            await self._drain_recipe_events()
             # Copy host-owned objects on its event loop, not in a worker thread.
             try:
                 snapshot = self._recipe()
@@ -134,6 +191,7 @@ class CraftBeerPiBridge:
 
     async def handle(self, method, target, body=None):
         async with self.lock:
+            await self._drain_recipe_events()
             path = urlsplit(target).path
             if method == "GET" and path == "/api/recipe":
                 try:

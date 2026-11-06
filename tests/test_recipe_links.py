@@ -111,6 +111,26 @@ class RecipeLinkTests(unittest.TestCase):
         snapshot = self.service.handle("GET", self.target)[1]
         self.assertEqual(snapshot["recipe_link"]["entry_id"], link["entry_id"])
 
+    def test_recipe_fining_is_an_addition_in_tablets_not_hop_weight(self):
+        link = self.confirm()["recipe_link"]
+        entry = self.manual("addition", link["entry_id"])
+        entry["data"].update(name="Whirlfloc", amount=1, unit="tablet", addition_type="fining",
+                             quantity_input="1 Tablet", recipe_addition_key="boil:Hop_3_text")
+        body = {"entries": [entry]}
+        first = self.service.handle("POST", self.target + "/entries", body)
+        self.assertEqual(first[1]["entries"][0]["data"], entry["data"])
+        self.assertEqual(self.service.handle("POST", self.target + "/entries", body), first)
+        self.assertNotIn("recipe_hop_key", first[1]["entries"][0]["data"])
+        for invalid in (
+            {"recipe_link_id": None}, {"addition_type": "hops"},
+            {"recipe_addition_key": ""}, {"recipe_addition_key": "x" * 257},
+            {"alpha_acid_percent": 10},
+        ):
+            changed = copy.deepcopy(entry)
+            changed["entry_id"] = str(uuid4())
+            changed["data"].update(invalid)
+            self.assert_api_error(400, {"entries": [changed]}, target=self.target + "/entries")
+
     def test_confirm_is_one_trusted_server_intent_without_completed_steps_or_readings(self):
         before = self.store.entries(self.day.day_id)
         body = self.intent()

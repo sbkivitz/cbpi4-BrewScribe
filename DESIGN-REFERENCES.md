@@ -1,5 +1,40 @@
 # Human-centered design references and BrewScribe decisions
 
+## Discoverable saved-brew review and recorded dates
+
+Revisited the MIT 6.831 lecture index, Georgia Tech CS 6750 overview, Norman's
+public contents, Interaction Design companion overview, NN/g's recognition
+versus recall article, and WAI form-grouping guidance before this change.
+These are focused public references, not claims to have read entire courses.
+
+Saved brew days belong in a separate view reached through persistent named
+navigation, not below the entire recording worksheet. Include the recorded
+start date and time in each choice so repeated recipe names are distinguishable.
+Keep the current log and its unfinished fields intact when browsing history.
+An empty history has an explicit empty state; opening a finished log remains
+read-only. This navigation repair does not select one of the layout mockups.
+The installed version beside Local pre-alpha identifies the actual package
+being used and is not another hand-maintained UI version.
+
+## Robust recipe interpretation, not a layout redesign (dev33)
+
+The user explicitly reported that an imported Sparge MashStep never reached
+First runnings, that Whirlfloc was incorrectly treated as hops, and that all
+actionable reminders should appear in CraftBeerPi. Keep actual step names
+prominent and infer a worksheet only from explicit supported name/type cues,
+not temperature or guessed physical flow. Preserve unfinished samples,
+manual choices, vessel IDs, saved recipe links and historical entries.
+
+Whirlfloc belongs in the existing additions surface in tablets; reuse that
+form and its one-click recipe action rather than adding a second competing
+quantity route. This is classification/behavior repair, not adoption of one
+of the three layout mockups. Those alternatives remain separate artifacts.
+
+Read-only lifecycle events and actual brewing-clock timer deadlines provide
+native checkpoint reminders before transitions. Polling a page or discovering
+Mash Out after it started cannot substitute for a pre-end-of-rest reminder.
+Acknowledgement is not a measured reading or an equipment action.
+
 ## Minimal reminder state, not an unavailable sign-in page (dev32)
 
 The dev31 session-forwarding path worked technically, but Brett confirmed

@@ -12,8 +12,12 @@
 <a class="skip-link" href="#composer">Skip to recording</a>
 <header class="app-header">
   <div><h1>BrewScribe</h1><p>Your brew day, recorded.</p></div>
-  <span class="badge">Local pre-alpha</span>
+  <span id="app-version" class="badge">Local pre-alpha &middot; {{app_version}}</span>
 </header>
+<nav class="app-navigation" aria-label="BrewScribe">
+  <button id="show-current-brew" class="secondary" type="button" disabled>Current brew</button>
+  <button id="show-brew-days" class="secondary" type="button" disabled>Brew days</button>
+</nav>
 <main>
   <section class="connection" aria-label="Connection and local storage">
     <div><p id="status" role="status" aria-live="polite" aria-atomic="true">Opening local storage...</p></div>
@@ -21,6 +25,16 @@
   </section>
   <p id="clock-warning" class="notice">Server clock confidence has not been checked. Recorded times may be unreliable.</p>
   <p id="error" role="alert" hidden></p>
+
+  <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
+    <h2 id="log-history-title" tabindex="-1">Saved brew days</h2>
+    <p id="brew-days-empty" class="muted" hidden>No saved brew days yet. Use Current brew to start one.</p>
+    <label for="days">Choose a brew day to review</label>
+    <select id="days" disabled aria-describedby="log-choice-detail log-choice-help"><option value="">Choose a saved brew day</option></select>
+    <p id="log-choice-detail" class="muted" role="status"></p>
+    <button id="open-log" class="secondary" type="button" disabled>Open log</button>
+    <p id="log-choice-help" class="muted">Recorded start times are shown in your device's time zone, newest first. Reviewing a finished brew day does not reopen it or start another one.</p>
+  </section>
 
   <section id="start-panel" class="card" aria-labelledby="start-heading">
     <h2 id="start-heading">Start a new brew day</h2>
@@ -108,14 +122,6 @@
       <p class="notice">These fields are not in the report. Copy anything you need before refreshing or closing this page.</p>
       <div id="review-unsaved-fields"></div>
     </details>
-  </section>
-
-  <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
-    <h2 id="log-history-title">Saved brew days</h2>
-    <label for="days">Choose a brew day to review</label>
-    <select id="days" disabled aria-describedby="log-choice-help"><option value="">Choose a saved brew day</option></select>
-    <button id="open-log" class="secondary" type="button" disabled>Open log</button>
-    <p id="log-choice-help" class="muted">Reviewing a finished brew day does not reopen it or start another one.</p>
   </section>
 
   <div id="brew-workspace" class="brew-workspace" hidden>
@@ -285,6 +291,12 @@
                 </div>
                 <p id="addition-target" class="addition-target">Target: choose the actual configured vessel above.</p>
                 <p id="addition-context" class="muted">Shortcuts fill names and usual units only, never doses.</p>
+                <section id="recipe-addition-plan" aria-labelledby="recipe-addition-source" hidden>
+                  <p id="recipe-addition-source" class="muted"></p>
+                  <p id="recipe-addition-instruction" class="muted" hidden></p>
+                  <div id="recipe-addition-choices" class="ingredient-presets"></div>
+                  <p id="recipe-addition-status" class="muted" role="status"></p>
+                </section>
                 <div id="addition-shortcuts"><div id="water-presets" class="ingredient-presets" role="group" aria-label="Common water additions"></div></div>
                 <details id="more-ingredients"><summary>More ingredient shortcuts</summary>
                   <div id="extra-presets" class="ingredient-presets"></div>

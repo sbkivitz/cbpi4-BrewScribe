@@ -132,6 +132,43 @@ export async function runRecipeCase(name) {
     $("note-form").requestSubmit();
     await wait(async () => (await manual()).length === before.size + 1 && await synced(), "Manual note after stopping was not saved");
     check(!(await manual()).find(entry => !before.has(entry.entry_id)).data.recipe_link_id, "Stopping following silently tagged new manual entries with an old recipe");
+  } else if (name === "auto-sparge") {
+    $("close").click();
+    await wait(async () => !$("start-panel").hidden && await synced(), "Previous private log did not close");
+    const imported = {basic: {name: "Imported multi-rest sparge"}, steps: [
+      {id: "protein", name: "Protein rest", type: "MashStep", status: "D", props: {Kettle: "recipe-mash"}},
+      {id: "sacc", name: "Saccharification", type: "MashStep", status: "A", props: {Kettle: "recipe-mash", Timer: 40}},
+      {id: "sparge", name: "Sparge", type: "MashStep", status: "I", props: {Kettle: "recipe-mash", Temp: 168, Timer: 40}},
+      {id: "boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "recipe-bk"}},
+    ]};
+    await host(imported);
+    $("start-use-recipe").checked = true;
+    $("start-form").requestSubmit();
+    await wait(async () => $("stage-title").textContent === "Saccharification" && await synced(), "Current named rest is not recognizable");
+    dayId = (await state()).selected;
+    confirmedId = (await state()).recipeLinks[dayId].entry_id;
+    input("ph", "5.32");
+    imported.steps[1].status = "D"; imported.steps[2].status = "A";
+    await host(imported);
+    check($("ph").value === "5.32" && $("vessel").value === "recipe-mash" &&
+      currentStage() === "mash_start" && $("stage-position").textContent.includes("EARLIER"),
+      "Sparge detection moved an unfinished mash sample or called it the current recipe step");
+    await save();
+    await wait(() => currentStage() === "first_runnings" && $("stage-title").textContent === "Sparge" &&
+      $("vessel").value === "recipe-bk", "Sparge did not automatically select first runnings and receiving boil kettle");
+    check(!$("runnings-guidance").hidden && $("stage-position").textContent.includes("First runnings"),
+      "Recognized Sparge hides the actual runnings worksheet or stream-sampling guidance");
+    input("gravity", "3.2");
+    const first = (await save())[0];
+    check(first.data.measurement_stage === "first_runnings" && first.data.vessel_id === "recipe-bk" &&
+      !!first.data.recipe_prompt_id, "First runnings lost its actual context or used the mash source");
+    $("next-stage").click();
+    await wait(() => currentStage() === "last_runnings", "Last runnings cannot be selected next");
+    imported.steps[2].status = "D"; imported.steps[3].status = "A";
+    await host(imported);
+    check(currentStage() === "last_runnings", "A later recipe poll overrode the explicitly selected last-runnings worksheet");
+    check(JSON.stringify((await manual()).find(entry => entry.entry_id === first.entry_id).data) === JSON.stringify(first.data),
+      "Recipe progress relabelled an already saved first-runnings sample");
   } else if (name === "prepare-offline") {
     $("close").click();
     await wait(async () => !$("start-panel").hidden && await synced(), "Recipe log did not finish normally");

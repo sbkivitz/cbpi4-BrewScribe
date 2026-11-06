@@ -175,7 +175,7 @@ def validate_manual_entry(value: dict) -> Entry:
     elif kind == "addition":
         _object(data, {
             "vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "name", "amount", "unit",
-            "addition_type", "alpha_acid_percent", "quantity_input", "recipe_hop_key",
+            "addition_type", "alpha_acid_percent", "quantity_input", "recipe_hop_key", "recipe_addition_key",
         }, {"vessel", "name", "amount", "unit"})
         for field in ("vessel", "name", "unit"):
             _text(data[field], field)
@@ -183,7 +183,7 @@ def validate_manual_entry(value: dict) -> Entry:
             raise ValueError("Addition amount must be positive")
         if "quantity_input" in data:
             _text(data["quantity_input"], "Original quantity", 128)
-        if "addition_type" in data and data["addition_type"] not in ("hops", "water"):
+        if "addition_type" in data and data["addition_type"] not in ("hops", "water", "fining"):
             raise ValueError("Choose a supported addition type")
         if data.get("addition_type") == "hops" and data["unit"].casefold() not in ("oz", "g", "lb", "kg"):
             raise ValueError("Hop additions need a weight unit: oz, g, lb, or kg")
@@ -191,6 +191,10 @@ def validate_manual_entry(value: dict) -> Entry:
             _text(data["recipe_hop_key"], "Recipe hop slot", 256)
             if data.get("addition_type") != "hops" or "recipe_link_id" not in data:
                 raise ValueError("A recipe hop slot requires hops and a confirmed recipe link")
+        if "recipe_addition_key" in data:
+            _text(data["recipe_addition_key"], "Recipe addition slot", 256)
+            if data.get("addition_type") != "fining" or "recipe_link_id" not in data:
+                raise ValueError("A recipe fining slot requires a fining and a confirmed recipe link")
         if "alpha_acid_percent" in data:
             if data.get("addition_type") != "hops":
                 raise ValueError("Alpha acid percentage is only supported for hop additions")
@@ -239,16 +243,21 @@ class BrewDayService:
             store, store.path.with_suffix(".archives")
         )
 
-    def observe_recipe(self, raw=None):
+    def observe_recipe(self, raw=None, *, native_observation=None):
         with self._recipe_lock:
-            return self._observe_recipe(raw)
+            return self._observe_recipe(raw, native_observation)
 
-    def _observe_recipe(self, raw):
+    def _observe_recipe(self, raw, native_observation=None):
         if self.recipe is None:
             raise APIError(503, "No CraftBeerPi recipe connection. Start a log manually; recipe activity is not being recorded.")
         try:
+            if native_observation is not None:
+                _object(native_observation, {"event", "brewing_at"}, {"event", "brewing_at"})
+                _text(native_observation["event"], "Native event", 64)
+                _finite(native_observation["brewing_at"], "Native brewing time")
             snapshot = recipe_state(self.recipe() if raw is None else raw)
-            day_id = self.store.observe_recipe(snapshot)
+            day_id = (self.store.observe_recipe(snapshot) if native_observation is None
+                      else self.store.observe_recipe(snapshot, native_observation=native_observation))
         except (OSError, ValueError, TypeError, sqlite3.Error) as error:
             message = "Could not read or record CraftBeerPi recipe activity; changes during this gap may be unavailable."
             if self.recipe_error != message:

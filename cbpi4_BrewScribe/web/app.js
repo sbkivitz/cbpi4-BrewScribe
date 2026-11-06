@@ -5,21 +5,22 @@ import {
   confirmRecipeLink,
   rememberIngredientShortcut, resetIngredientShortcuts,
 } from "./storage.js";
-import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage} from "./recipe.js";
+import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
+import {flowTrend, dilutionWater, refractometerEstimate, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
 
 const $ = id => document.getElementById(id);
 const base = new URL("./", import.meta.url);
 const clockId = uuid();
 let db, device, selected, syncPromise, logChoice;
+let browsingBrewDays = false;
 const offlineMessage = "Offline or connection interrupted. Sending will retry automatically.";
 let connectionUnavailable = navigator.onLine === false, waterUnitDefault = "g";
 let connection = connectionUnavailable ? offlineMessage : "Not connected yet.";
 let quantityGuard = "", presetOnlyName = "", restoredDay, contextWarning = "", preferredTemperatureUnit = "";
 let temperatureSettingError = "";
 let nativeReminder, nativeReminderError = "";
-let recordedRecipeHops = new Set();
+let recordedRecipeAdditions = new Set();
 let quantityOriginUnit = "";
 let quantityExplicitUnits = {};
 let preferredVolumeUnit = "us_gal";
@@ -33,7 +34,7 @@ let recipePrompts = [];
 let mashVessel, additionTargetSignature;
 let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
-let expectedHops = [], expectedHopContext = "";
+let expectedHops = [], expectedFinings = [], expectedHopContext = "";
 let reportView = {key: "", dayId: "", loaded: false, blocked: false, offline: false};
 let reportTimer;
 let reportResizeObserver;
@@ -77,6 +78,20 @@ function contextId() {
 }
 function setText(id, content) {
   if ($(id).textContent !== content) $(id).textContent = content;
+}
+function brewDayStart(day) {
+  const time = typeof day.started_at === "string" ? Date.parse(day.started_at) : NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+function brewDayTime(day) {
+  const time = brewDayStart(day);
+  return time !== undefined
+    ? new Intl.DateTimeFormat(undefined, {year: "numeric", month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit", timeZoneName: "short"}).format(time)
+    : "Recorded start time unavailable";
+}
+function describeLogChoice(day) {
+  setText("log-choice-detail", day ? `${day.name} · Recorded start: ${brewDayTime(day)} · ${day.status}` : "");
 }
 function paint(id, signature, build) {
   const key = JSON.stringify(signature);
@@ -129,7 +144,7 @@ function updatePhaseLayout() {
 }
 
 function renderIngredientShortcuts(state) {
-  const primary = waterShortcutNames(waterTreatmentPhase(), state.ingredientShortcuts);
+  const primary = waterShortcutNames(waterTreatmentPhase() || recordingPrompt?.measurement_stage || manualStage?.id, state.ingredientShortcuts);
   const extra = waterAdditions.filter(preset => !primary.includes(preset.name)).map(preset => preset.name);
   for (const [id, names, fromMore] of [["water-presets", primary, false], ["extra-presets", extra, true]]) {
     paint(id, names, container => {
@@ -162,20 +177,19 @@ function renderIngredientShortcuts(state) {
   $("reset-ingredient-shortcuts").hidden = !state.ingredientShortcuts.length;
 }
 
-function renderExpectedHops(entries) {
-  recordedRecipeHops = new Set(entries.filter(entry => entry.data.recipe_link_id === contextRecipeLinkId)
-    .map(entry => entry.data.recipe_hop_key).filter(Boolean));
-  $("recipe-hop-plan").hidden = !expectedHops.length;
-  setText("recipe-hop-source", expectedHops.some(item => !item.error)
-    ? "Record recipe addition — one click" : "Recipe hop instruction");
-  const instructions = [...new Set(expectedHops.map(item => item.instruction).filter(Boolean))];
-  setText("recipe-hop-instruction", instructions.join(" "));
-  $("recipe-hop-instruction").hidden = !instructions.length;
-  setText("recipe-hop-status", expectedHops.some(item => !item.error)
+function renderRecipeChoices(items, prefix, kind, form) {
+  const hops = kind === "hops";
+  $(`${prefix}-plan`).hidden = !items.length;
+  setText(`${prefix}-source`, items.some(item => !item.error)
+    ? `Record recipe ${hops ? "hops" : "fining"} — one click` : `Recipe ${hops ? "hop" : "fining"} instruction`);
+  const instructions = [...new Set(items.map(item => item.instruction).filter(Boolean))];
+  setText(`${prefix}-instruction`, instructions.join(" "));
+  $(`${prefix}-instruction`).hidden = !instructions.length;
+  setText(`${prefix}-status`, hops
     ? "Click when you have added these hops. For a different amount, another hop, or packet details, use Other."
-    : "Use Other to record the actual addition.");
-  paint("recipe-hop-choices", [expectedHops, [...recordedRecipeHops], canRecord, saving], container => {
-    for (const item of expectedHops) {
+    : "Whirlfloc is a fining, counted in tablets. Click after adding the recipe amount, or use the addition fields for a different tablet count.");
+  paint(`${prefix}-choices`, [items, [...recordedRecipeAdditions], canRecord, saving], container => {
+    for (const item of items) {
       if (item.error) {
         const note = document.createElement("p");
         note.className = "muted";
@@ -186,18 +200,26 @@ function renderExpectedHops(entries) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "secondary";
-      const repeated = expectedHops.filter(other => other.name === item.name &&
+      const repeated = items.filter(other => other.name === item.name &&
         other.quantity_input === item.quantity_input).length > 1;
-      const slot = item.key.split(":").at(-1).replace(/^Hop_(\d+)_text$/, "Hop $1");
-      const recorded = recordedRecipeHops.has(item.key);
-      button.textContent = `${recorded ? "Recorded: " : "Record "}${item.name} · ${item.quantity_input}${repeated ? ` (${slot})` : ""}`;
+      const slot = item.key.split(":").at(-1).replace(/^Hop_(\d+)_text$/, hops ? "Hop $1" : "Addition $1");
+      const recorded = recordedRecipeAdditions.has(item.key);
+      const quantity = hops ? item.quantity_input : `${item.amount} ${unit(item.unit, item.amount)}`;
+      button.textContent = `${recorded ? "Recorded: " : "Record "}${item.name} · ${quantity}${repeated ? ` (${slot})` : ""}`;
       button.disabled = !canRecord || saving || recorded;
       button.title = recorded ? "This recipe addition is already recorded. Use Other for an additional dose."
         : `Record ${item.quantity_input} ${item.name} now, from ${item.step_name}.`;
-      button.addEventListener("click", () => run(() => saveEntries(["hops"], item), $("hops-form")));
+      button.addEventListener("click", () => run(() => saveEntries([kind], item), $(form)));
       container.append(button);
     }
   });
+}
+
+function renderRecipeAdditions(entries) {
+  recordedRecipeAdditions = new Set(entries.filter(entry => entry.data.recipe_link_id === contextRecipeLinkId)
+    .map(entry => entry.data.recipe_hop_key || entry.data.recipe_addition_key).filter(Boolean));
+  renderRecipeChoices(expectedHops, "recipe-hop", "hops", "hops-form");
+  renderRecipeChoices(expectedFinings, "recipe-addition", "addition", "addition-form");
 }
 
 function contextLabel() {
@@ -296,8 +318,15 @@ function stageNavigation() {
 function updateStageNavigation(entries) {
   const id = recordingPrompt?.measurement_stage || manualStage?.id;
   const navigation = stageNavigation(), {index} = navigation;
-  setText("stage-position", index < 0 ? recordingPrompt || followingStep ? "CURRENT RECIPE STEP" : "GENERAL ENTRY" : `STAGE ${index + 1} OF ${manualCheckpoints.length}`);
-  setText("stage-title", index < 0 ? (recordingPrompt?.step_name || followingStep?.name || "General entry") : manualCheckpoints[index].name);
+  const recipeHeading = followingRecipe && followingStep;
+  const liveContext = recipeHeading && currentRecipeContext(recipeForFollowing, recipePrompts);
+  const earlier = liveContext && (liveContext.complete ||
+    liveContext.step && liveContext.step.id !== followingStep.id);
+  setText("stage-position", recipeHeading
+    ? `${earlier ? "EARLIER RECIPE STEP" : "CURRENT RECIPE STEP"}${index >= 0 ? ` · ${manualCheckpoints[index].name}` : ""}`
+    : index < 0 ? recordingPrompt || followingStep ? "CURRENT RECIPE STEP" : "GENERAL ENTRY" : `STAGE ${index + 1} OF ${manualCheckpoints.length}`);
+  setText("stage-title", recipeHeading ? followingStep.name
+    : index < 0 ? (recordingPrompt?.step_name || followingStep?.name || "General entry") : manualCheckpoints[index].name);
   $("previous-stage").disabled = !canRecord || !navigation.previous;
   $("next-stage").disabled = !canRecord || !navigation.next;
   const recorded = entries.filter(entry => id ? entry.data.measurement_stage === id
@@ -357,7 +386,7 @@ async function chooseContext(prompt, stage, bringIntoView = false, followRecipe 
 
 function resolveMashVessel(state) {
   return recipeVessel({vessels, recipe: state.recipe,
-    stage: recordingPrompt?.measurement_stage || manualStage?.id, prompt: recordingPrompt});
+    stage: recordingPrompt?.measurement_stage || manualStage?.id, prompt: recordingPrompt, stepId: followingStep?.id});
 }
 
 function resolveVessel(state) {
@@ -379,14 +408,18 @@ function resolveVessel(state) {
       : {id: "", reason: id ? "Your previously chosen vessel is no longer configured. Choose the actual vessel."
         : "Choose the actual vessel for this checkpoint."};
   }
-  if (followingStep && !recordingPrompt) {
+  const mashOutHeater = stage === "mash_end" && followingStep?.type !== "MashStep" &&
+    recipeStepPhase(followingStep) === "mash_out";
+  if (followingStep && !recordingPrompt && !mashOutHeater &&
+      !["first_runnings", "last_runnings", "transfer"].includes(stage)) {
     const step = state.recipe?.steps?.find(item => item.id === followingStep.id);
     const id = step?.props?.Kettle;
     if (id) return vessels.some(vessel => vessel.id === id)
       ? {id, source: "recipe", reason: `From the confirmed recipe's current step: ${step.name}.`}
       : {id: "", reason: "The confirmed recipe step's vessel is no longer configured. Choose the actual vessel."};
   }
-  const resolved = defaultVessel({vessels, recipe: state.recipe, stage, prompt: recordingPrompt, roles: state.equipmentRoles});
+  const resolved = defaultVessel({vessels, recipe: state.recipe, stage, prompt: recordingPrompt,
+    stepId: followingStep?.id, roles: state.equipmentRoles});
   if (resolved.source === "recipe" && !recipeRefreshed) resolved.reason += " Last saved recipe; not verified live.";
   return resolved;
 }
@@ -600,6 +633,9 @@ function parseAdditionQuantity(kind) {
   const quantity = parseQuantity(entered, quantityDefault(kind),
     {allowCustomUnit: kind !== "hops" && $("custom-unit").checked,
       example: kind === "hops" ? "1 oz or 28 g" : undefined, weightOnly: kind === "hops"});
+  if (kind !== "hops" && additionPreset($("addition-name").value)?.name === "Whirlfloc" && quantity.unit !== "tablet") {
+    throw new QuantityError("Whirlfloc is recorded in tablets, not oz or g. Enter the actual tablet count; no conversion was made.");
+  }
   if (quantityExplicitUnits[field] && !quantityHasUnit(entered)) {
     throw new Error(`The explicit ${unit(quantityExplicitUnits[field])} unit was removed. Include the measured unit, or clear the quantity before using the displayed default. No unit was changed.`);
   }
@@ -609,9 +645,7 @@ function parseAdditionQuantity(kind) {
   return quantity;
 }
 function setWaterIngredient(name) {
-  const matchedName = name.trim().toLowerCase();
-  const preset = waterAdditions.find(item => matchedName === item.name.toLowerCase() ||
-    (matchedName.startsWith(item.name.toLowerCase()) && /[\s(,:;-]/.test(matchedName[item.name.length] || "")));
+  const preset = additionPreset(name);
   const next = preset?.unit === "us_gal" ? $("volume-unit").value : preset?.unit || "g";
   const raw = $("amount").value;
   updateQuantityGuard(raw, next);
@@ -877,7 +911,7 @@ function updateFields() {
   const guidance = stage?.guidance && !isRunnings() ? stage.guidance : "";
   setText("stage-guidance", guidance);
   $("stage-guidance").hidden = !guidance;
-  const mashContext = isMash() || followingStep?.type === "MashInStep" ||
+  const mashContext = (recordingPrompt?.measurement_stage || manualStage?.id) === "mash_start" || followingStep?.type === "MashInStep" ||
     recipeForFollowing?.steps?.find(item => item.id === recordingPrompt?.step_id)?.type === "MashInStep";
   $("ph-reminder-status").hidden = !canRecord || !mashContext;
   const reminderUnavailable = !!nativeReminderError || !nativeReminder?.enabled || nativeReminder.state === "disabled";
@@ -890,9 +924,9 @@ function updateFields() {
       : !nativeReminder.enabled ? "CraftBeerPi's automatic pH reminder is disabled. Check pH manually about 15 minutes after mixing."
         : {
           waiting_for_mash_in: "CraftBeerPi will remind you 15 brewing minutes after you confirm mash-in, not when heating starts.",
-          pending: "Mash pH reminder scheduled from your mash-in confirmation. CraftBeerPi owns the countdown; you do not need to keep BrewScribe open.",
-          shown: "Your mash pH reminder is waiting in CraftBeerPi. Acknowledging it does not save a measurement.",
-          acknowledged: "Mash pH reminder acknowledged in CraftBeerPi. Record your measured pH here.",
+          pending: "The 15-minute mash pH reminder is scheduled from your mash-in confirmation. CraftBeerPi owns the countdown; you do not need to keep BrewScribe open.",
+          shown: "Your 15-minute mash pH reminder is waiting in CraftBeerPi. Acknowledging it does not save a measurement.",
+          acknowledged: "The 15-minute mash pH reminder was acknowledged in CraftBeerPi. Record your measured pH here.",
         }[nativeReminder.state] || "CraftBeerPi's automatic pH reminder is disabled. Check pH manually about 15 minutes after mixing.";
   setText("ph-reminder-status", reminderText);
   $("ph-reminder-status").className = reminderUnavailable ? "notice" : "muted";
@@ -1117,7 +1151,7 @@ async function followConfirmedRecipe(state, day) {
   }
   const saved = state.selectedContexts[selected];
   if (saved?.recipe_link_id === activeRecipeLink.entry_id && saved.follow_recipe === false) {
-    recipeFollowNotice = "This worksheet was chosen manually. New entries still belong to the confirmed recipe.";
+    recipeFollowNotice = "Automatic following is paused for your manually chosen worksheet. Use the Follow button to return to the current recipe step; your entries still belong to the confirmed recipe.";
     return;
   }
   followingRecipe = true;
@@ -1162,7 +1196,9 @@ function renderRecipeConnection(state, day) {
   $("stop-following").hidden = !activeRecipeLink?.recipe || !day || day.status === "finished";
   $("stop-following").disabled = saving;
   $("follow-current-step").hidden = !same || (followingRecipe && !recipeFollowNotice);
-  $("follow-current-step").disabled = saving || !!currentRecipeContext(loaded || {}).warning;
+  const liveTarget = currentRecipeContext(loaded || {});
+  $("follow-current-step").disabled = saving || !!liveTarget.warning;
+  setText("follow-current-step", liveTarget.step ? `Follow ${liveTarget.step.name}` : "Follow current recipe step");
   setText("recipe-link-status", activeRecipeLink?.recipe
     ? `Recipe: ${activeRecipeLink.recipe.name || "(unnamed)"}.${activeRecipeLink.pending ? " Link saved here; waiting for confirmation." : ""}${recipeFollowNotice ? ` ${recipeFollowNotice}` : followingRecipe ? " Following recipe steps automatically." : ""}`
     : availableRecipe(loaded) ? `CraftBeerPi has "${loaded.name || "(unnamed)"}" open. Confirm it once to follow this brew day.`
@@ -1372,10 +1408,13 @@ async function render() {
   const matchingDraft = !contextRecipeLinkId || contextRecipeLinkId === activeRecipeLink?.entry_id;
   expectedHops = activeRecipeLink?.recipe && matchingDraft
     ? recipeHopsForStage(recipe, stage, recordingPrompt?.step_id || followingStep?.id) : [];
+  expectedFinings = activeRecipeLink?.recipe && matchingDraft
+    ? recipeFiningsForStage(recipe, stage, recordingPrompt?.step_id || followingStep?.id) : [];
   const hopContext = `${selected}:${contextId()}:${activeRecipeLink?.entry_id || ""}`;
   if (hopContext !== expectedHopContext) {
     expectedHopContext = hopContext;
     if (expectedHops.length && !drafts.has(vesselChoiceKey(selected, contextId()))) $("hops-area").open = true;
+    if (expectedFinings.length && !drafts.has(vesselChoiceKey(selected, contextId()))) $("additions-area").open = true;
     if (!["hop-name", "hop-amount", "alpha-acid"].some(id => $(id).value || $(id).validity.badInput)) {
       $("other-hops").open = !expectedHops.some(item => !item.error);
     }
@@ -1401,11 +1440,20 @@ async function render() {
   $("sync").disabled = false;
   $("sync").hidden = !connectionUnavailable;
   const openDay = state.days.find(item => item.status !== "finished");
-  $("start-panel").hidden = !!openDay;
-  $("selected-log").hidden = !day;
-  $("brew-workspace").hidden = !day || day.status === "finished";
-  $("log-history").hidden = !state.days.length;
-  $("open-day-notice").hidden = !openDay || openDay.day_id === selected;
+  $("start-panel").hidden = browsingBrewDays || !!openDay;
+  $("selected-log").hidden = browsingBrewDays || !day;
+  $("brew-workspace").hidden = browsingBrewDays || !day || day.status === "finished";
+  $("log-history").hidden = !browsingBrewDays;
+  $("brew-days-empty").hidden = !!state.days.length;
+  $("open-day-notice").hidden = browsingBrewDays || !openDay || openDay.day_id === selected;
+  for (const [id, current] of [
+    ["show-current-brew", !browsingBrewDays && day?.status !== "finished"],
+    ["show-brew-days", browsingBrewDays || day?.status === "finished"],
+  ]) {
+    $(id).disabled = saving;
+    if (current) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
   $("return-open").hidden = $("open-day-notice").hidden;
   $("return-open").dataset.dayId = openDay?.day_id || "";
   setText("open-day-message", openDay ? `"${openDay.name}" is still open. Finish it before starting another brew day.` : "");
@@ -1413,16 +1461,18 @@ async function render() {
   setText("start-help", openDay ? `Finish "${openDay.name}" before starting another brew day.`
     : "You can brew manually or follow a CraftBeerPi recipe.");
   renderRecipeConnection(state, day);
-  paint("days", state.days.map(item => [item.day_id, item.name, item.status]), select => {
+  paint("days", state.days.map(item => [item.day_id, item.name, item.status, item.started_at]), select => {
     select.add(new Option("Choose a saved brew day", ""));
-    for (const item of [...state.days].sort((a, b) => b.started_at.localeCompare(a.started_at))) {
-      select.add(new Option(`${item.name} (${item.status})`, item.day_id));
+    for (const item of [...state.days].sort((a, b) =>
+      (brewDayStart(b) ?? -Infinity) - (brewDayStart(a) ?? -Infinity))) {
+      select.add(new Option(`${brewDayTime(item)} · ${item.name} (${item.status})`, item.day_id));
     }
   });
   if (!state.days.some(item => item.day_id === logChoice)) logChoice = selected || "";
   if ($("days").value !== logChoice) $("days").value = logChoice;
   $("days").disabled = !state.days.length;
-  $("open-log").disabled = saving || !logChoice || logChoice === selected;
+  $("open-log").disabled = saving || !logChoice;
+  describeLogChoice(state.days.find(item => item.day_id === logChoice));
   canRecord = !!day && day.status !== "finished";
   $("recording-fields").disabled = !canRecord || saving;
   $("recording-availability").hidden = canRecord;
@@ -1547,7 +1597,7 @@ async function render() {
   });
   volumeReadings = entries.filter(entry => entry.kind === "volume").reverse();
   renderIngredientShortcuts(state);
-  renderExpectedHops(entries);
+  renderRecipeAdditions(entries);
   updateFields();
   updateDraftNotice();
   $("composer").dataset.context = contextId();
@@ -1628,9 +1678,9 @@ function resizeFinishedReport() {
 
 function renderFinishedReport(day, commands, entries, force = false) {
   const frame = $("finished-report-frame");
-  $("finished-report").hidden = day?.status !== "finished";
+  $("finished-report").hidden = browsingBrewDays || day?.status !== "finished";
   renderUnrecordedFields(day);
-  if (day?.status !== "finished") {
+  if (browsingBrewDays || day?.status !== "finished") {
     clearReportTimer();
     stopReportObserver();
     if (reportView.key) {
@@ -1852,21 +1902,23 @@ function text(id) {
   return content;
 }
 
-function entryData(kind, recipeHop) {
+function entryData(kind, recipeAddition) {
   if (kind === "note") return {text: text("note")};
   const vesselId = $("vessel").value;
   const configured = vessels.find(vessel => vessel.id === vesselId);
   if (!configured) throw fieldError("vessel", "Choose the actual configured vessel before saving readings or additions. Notes do not require a vessel.");
   const vessel = configured.name;
-  if (recipeHop) {
-    if (recordedRecipeHops.has(recipeHop.key)) throw new Error("This recipe hop addition is already recorded. Use Other for an additional dose.");
-    if (!contextRecipeLinkId || !expectedHops.some(item => item.key === recipeHop.key &&
-        item.name === recipeHop.name && item.amount === recipeHop.amount && item.unit === recipeHop.unit && !item.error)) {
+  if (recipeAddition) {
+    const hops = recipeAddition.addition_type === "hops";
+    if (kind !== (hops ? "hops" : "addition")) throw new Error("The recipe addition belongs in a different recording form.");
+    if (recordedRecipeAdditions.has(recipeAddition.key)) throw new Error("This recipe addition is already recorded. Use the manual fields for an additional dose.");
+    if (!contextRecipeLinkId || !(hops ? expectedHops : expectedFinings).some(item => item.key === recipeAddition.key &&
+        item.name === recipeAddition.name && item.amount === recipeAddition.amount && item.unit === recipeAddition.unit && !item.error)) {
       throw new Error("This recipe addition is no longer current. Review the current recipe before recording.");
     }
-    return {vessel, vessel_id: vesselId, name: recipeHop.name, amount: recipeHop.amount,
-      unit: recipeHop.unit, quantity_input: recipeHop.quantity_input, addition_type: "hops",
-      recipe_hop_key: recipeHop.key};
+    return {vessel, vessel_id: vesselId, name: recipeAddition.name, amount: recipeAddition.amount,
+      unit: recipeAddition.unit, quantity_input: recipeAddition.quantity_input, addition_type: recipeAddition.addition_type,
+      [hops ? "recipe_hop_key" : "recipe_addition_key"]: recipeAddition.key};
   }
   if (kind === "volume") {
     requireReadingMeaning("volume");
@@ -1897,6 +1949,8 @@ function entryData(kind, recipeHop) {
           throw fieldError("alpha-acid", "Alpha acid percentage must be between 0 and 100.");
         }
       }
+    } else if (additionPreset(data.name)?.name === "Whirlfloc") {
+      data.addition_type = "fining";
     }
     return data;
   }
@@ -2005,7 +2059,7 @@ $("start-form").addEventListener("submit", event => {
     await syncCommittedChanges();
   });
 });
-async function saveEntries(kinds, recipeHop) {
+async function saveEntries(kinds, recipeAddition) {
     if (saving) return;
     if (!canRecord) throw new Error("Select an open brew log before recording.");
     if (contextWarning) throw fieldError("stage-navigation", "The remembered stage or recipe link is unavailable. Use the stage arrows or choose an available recipe observation before recording. Existing readings were not relabelled.");
@@ -2013,7 +2067,7 @@ async function saveEntries(kinds, recipeHop) {
     const errors = [];
     const entries = kinds.map(kind => {
       let data;
-      try { data = entryData(kind, recipeHop); }
+      try { data = entryData(kind, recipeAddition); }
       catch (error) {
         if (!errors.some(previous => previous.field === error.field && previous.message === error.message)) errors.push(error);
         return;
@@ -2044,13 +2098,13 @@ async function saveEntries(kinds, recipeHop) {
         volume: ["volume"], gravity: ["gravity", "gravity-temperature"], ph: ["ph", "ph-temperature"],
         note: ["note"], addition: ["amount", "addition-name"], hops: ["hop-amount", "hop-name", "alpha-acid"],
       };
-      if (!recipeHop) for (const kind of kinds) for (const id of fields[kind]) $(id).value = "";
+      if (!recipeAddition) for (const kind of kinds) for (const id of fields[kind]) $(id).value = "";
       for (const kind of kinds) {
-        if (kind === "addition") delete quantityExplicitUnits.amount;
-        if (kind === "hops" && !recipeHop) delete quantityExplicitUnits["hop-amount"];
+        if (kind === "addition" && !recipeAddition) delete quantityExplicitUnits.amount;
+        if (kind === "hops" && !recipeAddition) delete quantityExplicitUnits["hop-amount"];
       }
       if (kinds.includes("gravity")) $("atc-range").checked = false;
-      if (kinds.includes("addition")) {
+      if (kinds.includes("addition") && !recipeAddition) {
         $("confirm-mash-target").checked = false;
         waterUnitDefault = "g"; quantityGuard = ""; quantityOriginUnit = ""; presetOnlyName = ""; $("custom-unit").checked = false;
       }
@@ -2179,6 +2233,7 @@ $("backup").addEventListener("click", () => run(async () => {
 async function openLog(dayId) {
   if (saving) throw new Error("Wait for the current save before changing logs.");
   stashDraft();
+  browsingBrewDays = false;
   selected = logChoice = dayId;
   await selectDay(db, selected);
   clearAllFormFeedback();
@@ -2189,11 +2244,29 @@ async function openLog(dayId) {
   heading.scrollIntoView({block: "start"});
   await sync();
 }
-$("days").addEventListener("change", () => {
+$("days").addEventListener("change", () => run(async () => {
   logChoice = $("days").value;
-  $("open-log").disabled = saving || !logChoice || logChoice === selected;
-});
+  $("open-log").disabled = saving || !logChoice;
+  const state = await localState(db);
+  describeLogChoice(state.days.find(item => item.day_id === logChoice));
+}));
 $("open-log").addEventListener("click", () => run(() => openLog($("days").value)));
+$("show-brew-days").addEventListener("click", () => run(async () => {
+  if (saving) throw new Error("Wait for the current save before changing views.");
+  stashDraft();
+  browsingBrewDays = true;
+  await render();
+  $("log-history-title").focus();
+  $("log-history-title").scrollIntoView({block: "start"});
+}));
+$("show-current-brew").addEventListener("click", () => run(async () => {
+  const state = await localState(db), openDay = state.days.find(day => day.status !== "finished");
+  await openLog(openDay?.day_id || "");
+  if (!openDay) {
+    $("brew-name").focus();
+    $("start-heading").scrollIntoView({block: "start"});
+  }
+}));
 async function resumeRecipeFollowing() {
   const target = currentRecipeContext(recipeForFollowing || {}, recipePrompts);
   if (target.warning) throw new Error(target.warning);
@@ -2506,7 +2579,6 @@ for (const event of ["focusin", "pointerdown"]) document.addEventListener(event,
 });
 setInterval(() => { if (db) sync().catch(error => showError(error, "sync")); }, 15000);
 $("phase-additions-slot").append($("additions-area"));
-$("brew-workspace").after($("log-history"));
 $("recipe-details").append($("recipe-context-tools"), $("recipe-work"), $("stop-following"), $("recipe-link-help"));
 $("stage-actions").append($("follow-current-step"));
 $("report-actions").append($("download"));

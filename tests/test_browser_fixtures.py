@@ -1,10 +1,22 @@
 import unittest
+from unittest.mock import patch
 
 from browser_runner import BrowserCheckHandler
+from cbpi4_BrewScribe import __version__
 from cbpi4_BrewScribe.assets import read_asset
 
 
 class BrowserFixtureTests(unittest.TestCase):
+    def test_dashboard_displays_the_installed_package_version(self):
+        page = read_asset("/").content
+        self.assertIn(b'id="app-version"', page)
+        self.assertIn(f"Local pre-alpha &middot; {__version__}".encode(), page)
+        self.assertNotIn(b"{{app_version}}", page)
+
+    def test_version_badge_follows_future_package_versions(self):
+        with patch("cbpi4_BrewScribe.assets.__version__", "9.8.7.dev6"):
+            self.assertIn(b"Local pre-alpha &middot; 9.8.7.dev6", read_asset("/").content)
+
     def test_isolated_dashboard_identifies_fake_data_in_title_and_page(self):
         page = BrowserCheckHandler.dashboard()
         self.assertIn(b"<title>BrewScribe - isolated test data</title>", page.content)

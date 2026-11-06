@@ -7,6 +7,7 @@ const recipe = {basic: {name: "Planned hop test brew"}, steps: [
   {id: "boil", name: "Boil Step", type: "BoilStep", status: "A", props: {
     Kettle: "hop-bk", Timer: 90, Hop_1: 15, Hop_1_text: "6.00 oz Willamette",
     Hop_2: 5, Hop_2_text: "3.00 oz Citra", First_Wort: "No",
+    Hop_3: 15, Hop_3_text: "1 Whirlfloc Tablet",
   }},
   {id: "whirlpool", name: "Whirlpool Hop", type: "NotificationStep", status: "I", props: {
     Notification: "Cool down to 176 F. Then add 1.50 oz Calypso.",
@@ -83,6 +84,44 @@ export async function runHopCase(name) {
       "Other could not record a changed actual amount independently of the recipe button");
     const snapshot = await (await fetch(`/api/days/${dayId}`)).json();
     check(snapshot.recipe_link.recipe.steps[0].props.Hop_1_text === "6.00 oz Willamette", "Recording an actual amount rewrote the recipe plan");
+    const finingOption = () => [...$("recipe-addition-choices").querySelectorAll("button")]
+      .find(button => button.textContent.includes("Whirlfloc"));
+    check(!option("Whirlfloc") && !!finingOption() && finingOption().textContent.includes("1 tablet") &&
+      !$("recipe-addition-plan").hidden && !$("hops-area").textContent.includes("1 Whirlfloc Tablet"),
+      "Whirlfloc is still treated as a hop or loses its tablet quantity");
+    $("additions-area").open = true;
+    input("addition-name", "Gypsum"); input("amount", "2 g");
+    const beforeFining = new Set((await manual()).map(entry => entry.entry_id));
+    const plannedFining = finingOption();
+    plannedFining.click(); plannedFining.click();
+    await wait(async () => (await manual()).some(entry => !beforeFining.has(entry.entry_id)) && await synced(),
+      "One-click Whirlfloc was not acknowledged");
+    const finings = (await manual()).filter(entry => !beforeFining.has(entry.entry_id));
+    check(finings.length === 1 && finings[0].data.name === "Whirlfloc" &&
+      finings[0].data.amount === 1 && finings[0].data.unit === "tablet" &&
+      finings[0].data.addition_type === "fining" &&
+      finings[0].data.recipe_addition_key === "boil:Hop_3_text" &&
+      !finings[0].data.recipe_hop_key && finingOption().disabled &&
+      $("addition-name").value === "Gypsum" && $("amount").value === "2 g",
+      "Whirlfloc became hops, duplicated a click, or overwrote an unfinished manual addition");
+    input("amount", ""); input("addition-name", "");
+    const shortcut = [...$("water-presets").querySelectorAll("button")].find(button => button.textContent === "Whirlfloc");
+    check(!!shortcut, "Whirlfloc is not available in the boil addition shortcuts");
+    shortcut.click();
+    await wait(() => $("addition-name").value === "Whirlfloc" && $("addition-unit-hint").textContent.includes("tablet"),
+      "Whirlfloc shortcut defaults to weight rather than tablets");
+    input("amount", "1 oz");
+    const beforeInvalid = (await manual()).length;
+    $("addition-form").requestSubmit();
+    await wait(() => $("amount").getAttribute("aria-invalid") === "true", "Whirlfloc accepted an ounce amount");
+    check((await manual()).length === beforeInvalid, "Rejected Whirlfloc weight was recorded");
+    input("amount", ""); input("addition-name", "Whirfloc"); input("amount", "1/2");
+    $("addition-form").requestSubmit();
+    await wait(async () => (await manual()).length === beforeInvalid + 1 && await synced(),
+      "A manual fractional Whirfloc tablet could not be recorded");
+    const half = (await manual()).find(entry => entry.data.name === "Whirfloc");
+    check(half.data.amount === .5 && half.data.unit === "tablet" && half.data.addition_type === "fining" &&
+      !half.data.recipe_addition_key, "Manual Whirfloc lost its tablet count or masqueraded as a recipe dose");
   } else if (name === "draft-and-whirlpool") {
     $("other-hops").open = true;
     input("hop-name", "Own blend"); input("hop-amount", "2 oz"); input("alpha-acid", "10.5");

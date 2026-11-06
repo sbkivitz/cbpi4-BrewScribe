@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from importlib.resources import files
 from typing import Optional
 
+from . import __version__
+
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; "
@@ -35,4 +37,7 @@ def read_asset(path: str) -> Optional[Asset]:
     if selected is None:
         return None
     name, content_type = selected
-    return Asset(files(__package__).joinpath("web").joinpath(name).read_bytes(), content_type)
+    content = files(__package__).joinpath("web").joinpath(name).read_bytes()
+    if name == "index.html":
+        content = content.replace(b"{{app_version}}", __version__.encode("ascii"))
+    return Asset(content, content_type)

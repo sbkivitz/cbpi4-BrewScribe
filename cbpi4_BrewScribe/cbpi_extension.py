@@ -30,6 +30,7 @@ class BrewScribeExtension(CBPiExtension):
 
     async def _start_recipe_observer(self, app):
         self.bridge.enable_native_reminder()
+        await self.bridge.start_native_checkpoints()
         self._recipe_task = asyncio.create_task(self._observe_recipe())
 
     async def _observe_recipe(self):
@@ -44,6 +45,7 @@ class BrewScribeExtension(CBPiExtension):
         self._stopping = True
         if self._recipe_task is not None:
             await self._recipe_task
+        await self.bridge.stop_native_checkpoints()
 
     @staticmethod
     def _response(status, value):

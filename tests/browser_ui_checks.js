@@ -59,7 +59,7 @@ try {
   check(["start", "close", "days", "open-log", "download"].every(id => !$(id).closest("details")) && $("sync").hidden,
     "Lifecycle actions are buried or routine sync is exposed");
   check(!$("start-panel").hidden && $("selected-log").hidden && $("brew-workspace").hidden &&
-    $("start-panel").compareDocumentPosition($("log-history")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    $("log-history").hidden && !$("show-brew-days").hidden,
     "A fresh page is headed by a previous brew log instead of the primary new-day action");
   check($("recipe-work").closest("#recipe-details") && !$("recipe-details").open &&
     !$("entry-form").contains($("recipe-details")) &&

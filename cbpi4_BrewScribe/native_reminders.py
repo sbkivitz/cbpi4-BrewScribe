@@ -1,0 +1,306 @@
+"""Read-only native checkpoint prompts driven by real brewing lifecycle events."""
+
+import asyncio
+import hashlib
+import json
+import logging
+import math
+from uuid import UUID, uuid4
+
+from .recipes import recipe_definition, recipe_state, step_phase
+from .summary import _atomic_json
+
+logger = logging.getLogger(__name__)
+END_MASH_LEAD_SECONDS = 300
+PERSISTENCE_ERROR = "A checkpoint acknowledgement could not be saved. It may return after a restart; your measured readings are unchanged."
+SOURCE_ERROR = "BrewScribe could not interpret this recipe checkpoint safely. Use the recording page manually; no stage or reading was guessed."
+SCHEDULED_ERROR = "A scheduled BrewScribe checkpoint could not be shown. Check the recording page manually."
+
+
+def checkpoint_plan(snapshot):
+    """Return immediate prompts and deadlines on the host's brewing clock."""
+    if not isinstance(snapshot, dict):
+        raise ValueError("Invalid native lifecycle snapshot")
+    steps = snapshot.get("steps", [])
+    active = [step for step in steps if step.get("status") == "A"]
+    if len(active) > 1:
+        raise ValueError("Multiple active steps prevent safe checkpoint reminders")
+    if not steps:
+        return [], []
+    now = []
+    later = []
+    if all(step.get("status") == "D" for step in steps):
+        return [("finish", "Review the finished brew", "Review any final volume or transfer readings. If your BrewScribe log is still open, finish it when you are ready.")], []
+    current = active[0] if active else next((step for step in steps if step["id"] == snapshot.get("held_id")), None)
+    if current is None:
+        return [], []
+    position = next(index for index, step in enumerate(steps) if step["id"] == current["id"])
+    before = steps[:position]
+    after_boil = any(step["type"] == "BoilStep" and step["status"] == "D" for step in before)
+    phase = step_phase(current) if not after_boil else None
+    mash_end = ("mash_ph_end", "Check mash pH before mash-out",
+                "Check mash pH again before mash-out or transfer. Cool a separate sample and record its actual temperature.")
+    rests = [step for step in steps if step["type"] == "MashStep" and step_phase(step) is None]
+    if phase in {"mash_out", "sparge"} or (
+            current["id"] == snapshot.get("held_id") and current["type"] == "BoilStep"
+            and any(step["status"] == "D" for step in rests)):
+        now.append((mash_end[0], mash_end[1],
+                    mash_end[2] + " If that stage has already begun, record the actual sampling time; no earlier measurement is assumed."))
+    if phase == "sparge":
+        now.append(("first_runnings:" + current["id"], "Check first runnings",
+                    "Once wort is flowing into the boil kettle, sample the incoming stream for first runnings. Check last runnings before collection ends. A timed later alert needs a running sparge timer."))
+    elif current["type"] in {"MashInStep", "HeatStep"} and not any(step["type"] == "MashStep" for step in before):
+        now.append(("strike_water:" + current["id"], "Record strike water",
+                    "Record the measured strike-water total and any treatments you actually added. This does not confirm that grain has been mixed in."))
+    elif current["type"] == "BoilStep":
+        now.append(("before_boil:" + current["id"], "Record before-boil readings",
+                    "Before a rolling boil, record the actual kettle volume and gravity. If boiling has already begun, record the actual sample now; do not backdate it. Record actual additions as you make them."))
+    elif after_boil:
+        boil = next(step for step in reversed(before) if step["type"] == "BoilStep" and step["status"] == "D")
+        now.append(("after_boil:" + boil["id"], "Record after-boil readings",
+                    "Record the actual after-boil volume, gravity and any pH sample you take. Keep each sample's own temperature."))
+    timer = current.get("timer")
+    if current.get("status") == "A" and isinstance(timer, dict) and timer.get("counting") is True:
+        end = timer.get("ends_at")
+        try:
+            valid_end = not isinstance(end, bool) and isinstance(end, (int, float)) and math.isfinite(end)
+        except OverflowError as error:
+            raise ValueError("The host supplied an out-of-range brewing-clock deadline") from error
+        if not valid_end:
+            raise ValueError("The host supplied an invalid brewing-clock deadline")
+        next_phase = step_phase(steps[position + 1]) if position + 1 < len(steps) else None
+        before_known_exit = phase is None and next_phase in {"mash_out", "sparge"}
+        if not after_boil and ((rests and current["id"] == rests[-1]["id"]) or before_known_exit):
+            later.append((end - END_MASH_LEAD_SECONDS, current["id"], end, mash_end))
+        if phase == "sparge":
+            later.append((end - END_MASH_LEAD_SECONDS, current["id"], end,
+                          ("last_runnings:" + current["id"], "Check last runnings",
+                           "Check the last incoming runnings before finishing collection, while you can still decide whether to continue. Sample the stream, not the mixed kettle.")))
+    return now, later
+
+
+class NativeReminders:
+    def __init__(self, cbpi, path):
+        self.cbpi = cbpi
+        self.path = path
+        self.error = None
+        self.state = None
+        self.snapshot = None
+        self.handles = {}
+        self.waits = []
+        self.writer = None
+        self.dirty = False
+        self.started = False
+        self.clock = None
+        self.write_failed = False
+
+    async def start(self):
+        if self.started:
+            return
+        controller = self.cbpi.step
+        if not all(callable(getattr(controller, name, None)) for name in ("add_listener", "remove_listener", "snapshot")):
+            self._failure("This CraftBeerPi version cannot deliver all BrewScribe checkpoint reminders. Check the recording page manually until the host is updated.")
+            return
+        if not callable(getattr(self.cbpi, "notify", None)) or not callable(getattr(getattr(self.cbpi, "notification", None), "retire", None)):
+            self._failure("CraftBeerPi's retained checkpoint notifications are unavailable. Check the recording page manually.")
+            return
+        from cbpi.api import clock
+        self.clock = clock
+        try:
+            if self.path.exists():
+                state = json.loads(await asyncio.to_thread(self.path.read_text, encoding="utf-8"))
+                if (not isinstance(state, dict) or type(state.get("version")) is not int or state["version"] != 1
+                        or not isinstance(state.get("profile"), str)
+                        or len(state["profile"]) != 64
+                        or any(char not in "0123456789abcdef" for char in state["profile"])
+                        or not isinstance(state.get("scope"), str)
+                        or not isinstance(state.get("statuses"), dict)
+                        or not isinstance(state.get("acknowledged"), list)
+                        or len(state["acknowledged"]) > 4096
+                        or any(not isinstance(key, str) or len(key) > 256 for key in state["acknowledged"])
+                        or any(not isinstance(key, str) or value not in {"I", "A", "S", "D", "E"}
+                               for key, value in state["statuses"].items())):
+                    raise ValueError("Invalid saved native checkpoint state")
+                UUID(state["scope"])
+                self.state = state
+            controller.add_listener(self.on_event)
+            self.started = True
+            self.on_event(None, controller.snapshot())
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not start native BrewScribe checkpoint reminders")
+            if self.started:
+                controller.remove_listener(self.on_event)
+                self.started = False
+            self._failure("BrewScribe checkpoint reminders could not initialize. Check the host and saved reminder state; no measured readings were changed.")
+
+    def _failure(self, message):
+        if self.error != message:
+            logger.error(message)
+            self.error = message
+            notify = getattr(self.cbpi, "notify", None)
+            if callable(notify):
+                try:
+                    notify("BrewScribe reminder warning", message)
+                except (OSError, ValueError, TypeError):
+                    logger.exception("Could not display the native checkpoint failure warning")
+
+    def _cancel_waits(self):
+        for task in self.waits:
+            task.cancel()
+        self.waits = []
+
+    def _retire(self, key):
+        identity = self.handles.pop(key, None)
+        if identity:
+            self.cbpi.notification.retire(identity)
+
+    def _save(self):
+        self.dirty = True
+        if self.writer is None or self.writer.done():
+            self.writer = asyncio.create_task(self._write())
+
+    async def _write(self):
+        while self.dirty:
+            self.dirty = False
+            captured = json.loads(json.dumps(self.state, allow_nan=False))
+            try:
+                await asyncio.to_thread(_atomic_json, self.path, captured)
+            except (OSError, ValueError):
+                self.write_failed = True
+                logger.exception("Could not persist native BrewScribe checkpoint acknowledgements")
+                self._failure(PERSISTENCE_ERROR)
+                return
+            if self.write_failed:
+                self.write_failed = False
+                if self.error == PERSISTENCE_ERROR:
+                    self.error = None
+                logger.info("Native BrewScribe checkpoint storage recovered")
+
+    def _show(self, reminder):
+        key, title, message = reminder
+        if key in self.state["acknowledged"] or key in self.handles:
+            return
+        from cbpi.api.dataclasses import NotificationAction
+        scope = self.state["scope"]
+
+        async def acknowledge():
+            if not self.state or self.state["scope"] != scope:
+                logger.info("Ignored a stale BrewScribe checkpoint acknowledgement")
+                return
+            if key not in self.state["acknowledged"]:
+                self.state["acknowledged"].append(key)
+                self._save()
+            self._retire(key)
+
+        identity = self.cbpi.notify("BrewScribe: " + title, message,
+                                    action=[NotificationAction("OK", acknowledge)], keep=True)
+        if not isinstance(identity, str) or not identity:
+            raise ValueError("CraftBeerPi did not identify its retained checkpoint notification")
+        self.handles[key] = identity
+
+    async def _wait(self, deadline, step_id, end, reminder, scope):
+        try:
+            await self.clock.sleep_until(deadline)
+            if not self.started or not self.state or self.state["scope"] != scope:
+                return
+            current = self.cbpi.step.snapshot()
+            step = next((item for item in current["steps"] if item["id"] == step_id), None)
+            timer = step and step.get("timer")
+            if timer is not None and not isinstance(timer, dict):
+                raise ValueError("The host supplied invalid current timer state")
+            if (not step or step["status"] != "A" or not timer or timer.get("counting") is not True
+                    or timer.get("ends_at") != end):
+                return
+            self._show(reminder)
+            if self.error == SCHEDULED_ERROR:
+                self.error = None
+                logger.info("Scheduled native BrewScribe checkpoints recovered")
+        except asyncio.CancelledError:
+            return
+        except (OSError, ValueError, TypeError, KeyError):
+            logger.exception("Could not deliver a scheduled native BrewScribe checkpoint")
+            self._failure(SCHEDULED_ERROR)
+
+    def on_event(self, event, snapshot):
+        self._cancel_waits()
+        try:
+            if not isinstance(snapshot, dict):
+                raise ValueError("Invalid native lifecycle snapshot")
+            if event is None and not snapshot.get("steps"):
+                self.snapshot = snapshot
+                return
+            unobserved_complete = event is None and self.state is None and snapshot.get("steps") and all(
+                step.get("status") == "D" for step in snapshot["steps"])
+            status_reader = getattr(self.cbpi.step, "mash_ph_reminder_status", None)
+            mash_run_id = status_reader().get("run_id") if callable(status_reader) else None
+            if mash_run_id is not None and (not isinstance(mash_run_id, str) or not mash_run_id or len(mash_run_id) > 128):
+                raise ValueError("Invalid native mash-in run identity")
+            recipe = recipe_state({"basic": snapshot["basic"], "steps": snapshot["steps"]})
+            profile = hashlib.sha256(json.dumps(recipe_definition(recipe), sort_keys=True).encode()).hexdigest()
+            statuses = {step["id"]: step["status"] for step in recipe["steps"]}
+            all_initial = bool(statuses) and all(status == "I" for status in statuses.values())
+            was_used = self.state and any(status != "I" for status in self.state["statuses"].values())
+            same_mash_run = self.state and mash_run_id is not None and self.state.get("mash_run_id") == mash_run_id
+            if (self.state is None or (self.state["profile"] != profile and not same_mash_run) or event in {"reset", "loaded"}
+                    or all_initial and was_used
+                    or mash_run_id is not None and self.state.get("mash_run_id") is not None
+                    and self.state["mash_run_id"] != mash_run_id):
+                for key in list(self.handles):
+                    self._retire(key)
+                self.state = {"version": 1, "profile": profile, "scope": str(uuid4()),
+                              "mash_run_id": mash_run_id, "statuses": statuses, "acknowledged": []}
+                self._save()
+            elif self.state["statuses"] != statuses:
+                self.state["statuses"] = statuses
+                self._save()
+            if self.state["profile"] != profile:
+                self.state["profile"] = profile
+                self._save()
+            if mash_run_id is not None and self.state.get("mash_run_id") is None:
+                self.state["mash_run_id"] = mash_run_id
+                self._save()
+            self.snapshot = snapshot
+            if unobserved_complete:
+                return
+            if event in {"stopped", "timer_stopped", "step_failed", "reset", "loaded"}:
+                for key in list(self.handles):
+                    self._retire(key)
+                return
+            if event in {"timer_done", "step_done"} and not all(
+                    step["status"] == "D" for step in snapshot["steps"]):
+                return
+            immediate, scheduled = checkpoint_plan(snapshot)
+            relevant = {item[0] for item in immediate} | {item[3][0] for item in scheduled}
+            for key in list(self.handles):
+                if key not in relevant:
+                    self._retire(key)
+            for reminder in immediate:
+                self._show(reminder)
+            for deadline, step_id, end, reminder in scheduled:
+                if reminder[0] not in self.state["acknowledged"]:
+                    self.waits.append(asyncio.create_task(
+                        self._wait(deadline, step_id, end, reminder, self.state["scope"])))
+            if self.error == SOURCE_ERROR:
+                self.error = None
+                logger.info("Native BrewScribe lifecycle interpretation recovered")
+        except (OSError, ValueError, TypeError, KeyError):
+            logger.exception("Could not interpret a native brewing lifecycle checkpoint")
+            for key in list(self.handles):
+                self._retire(key)
+            self._failure(SOURCE_ERROR)
+
+    async def stop(self):
+        if self.started:
+            self.cbpi.step.remove_listener(self.on_event)
+        self.started = False
+        tasks = self.waits
+        self._cancel_waits()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        for key in list(self.handles):
+            self._retire(key)
+        if self.writer is not None:
+            await self.writer

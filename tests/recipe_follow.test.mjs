@@ -1,6 +1,57 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {availableRecipe, currentRecipeContext, recipeIdentity, stageRecipePrompt, worksheetNavigation, recipeHopPlan, recipeHopsForStage, parseRecipeHop} from "../cbpi4_BrewScribe/web/recipe.js";
+import {readFileSync} from "node:fs";
+import {availableRecipe, currentRecipeContext, recipeIdentity, stageRecipePrompt, worksheetNavigation, recipeHopPlan, recipeHopsForStage, parseRecipeHop, parseRecipeAddition, recipeFiningsForStage, recipeStepPhase} from "../cbpi4_BrewScribe/web/recipe.js";
+
+test("shared phase cases recognize sparge aliases and types, not hot water preparation or temperature guesses", () => {
+  const cases = JSON.parse(readFileSync(new URL("./recipe_phase_cases.json", import.meta.url), "utf8"));
+  for (const {phase, ...step} of cases) assert.equal(recipeStepPhase(step), phase ?? undefined, JSON.stringify(step));
+});
+
+test("an imported Sparge MashStep opens first runnings then last runnings without rewriting old prompts", () => {
+  const recipe = {name: "Imported multi-rest", steps: [
+    {id: "protein", name: "Protein rest", type: "MashStep", status: "D"},
+    {id: "sacc", name: "Saccharification", type: "MashStep", status: "D"},
+    {id: "sparge", name: "Sparge", type: "MashStep", status: "A", props: {Temp: 168, Kettle: "mash"}},
+    {id: "boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "bk"}},
+  ]};
+  const prompt = {kind: "step", prompt_id: "legacy", step_id: "sparge",
+    recipe_name: recipe.name, phase: "A", measurement_stage: "mash_start"};
+  const old = structuredClone(prompt);
+  assert.equal(currentRecipeContext(recipe, [prompt]).stage, "first_runnings");
+  assert.deepEqual(prompt, old);
+  recipe.steps[2].status = "D";
+  assert.equal(currentRecipeContext(recipe).stage, "last_runnings");
+  recipe.steps[3].status = "A";
+  assert.equal(currentRecipeContext(recipe).stage, "boil");
+  const afterBoil = {steps: [{id: "b", type: "BoilStep", status: "D"},
+    {id: "transfer", name: "Runoff to receiver", type: "NotificationStep", status: "A"}]};
+  assert.equal(currentRecipeContext(afterBoil).stage, "post_boil");
+});
+
+test("Whirlfloc is a fining in tablets even in the recipe's mixed Hop_N slots", () => {
+  for (const [raw, amount] of [["1 Whirlfloc Tablet", 1], ["2 Whirfloc Tablets", 2],
+    ["1/2 tablet Whirlfloc", .5], ["1 1/2 Whirlfloc tablets", 1.5], [".5 Whirlfloc", .5]]) {
+    const parsed = parseRecipeAddition(raw);
+    assert.equal(parsed.name, "Whirlfloc");
+    assert.equal(parsed.amount, amount);
+    assert.equal(parsed.unit, "tablet");
+    assert.equal(parsed.addition_type, "fining");
+  }
+  for (const raw of ["1 g Whirlfloc", "1 Whirlfloc plus 2 tablets", "Whirlfloc", "0 Whirlfloc Tablet"]) {
+    const parsed = parseRecipeAddition(raw);
+    assert.equal(parsed.addition_type, "fining");
+    assert.ok(parsed.error);
+  }
+  const r = {steps: [{id: "boil", type: "BoilStep", name: "Boil", props: {
+    Hop_1_text: "3 oz Citra", Hop_2_text: "1 Whirlfloc Tablet",
+  }}]};
+  assert.deepEqual(recipeHopsForStage(r, "boil").map(item => item.name), ["Citra"]);
+  const fining = recipeFiningsForStage(r, "boil")[0];
+  assert.equal(fining.name, "Whirlfloc");
+  assert.equal(fining.unit, "tablet");
+  assert.equal(fining.key, "boil:Hop_2_text");
+});
 
 test("actual CraftBeerPi hop text supplies names and explicit weights, never reminder timer values", () => {
   const r = {name: "Hop plan", steps: [{id: "boil", name: "Boil Step", type: "BoilStep", status: "A", props: {

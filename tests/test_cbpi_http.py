@@ -79,7 +79,12 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
             kettle=SimpleNamespace(data=[SimpleNamespace(id="boil-id", name="Boil Kettle")]),
             step=SimpleNamespace(basic_data={"name": "Test recipe"}, profile=[],
                                  enable_mash_ph_reminder=enable_reminder,
-                                 mash_ph_reminder_status=lambda: dict(self.native_reminder)),
+                                 mash_ph_reminder_status=lambda: dict(self.native_reminder),
+                                 add_listener=lambda listener: None, remove_listener=lambda listener: None,
+                                 snapshot=lambda: {"at": 0, "basic": {"name": "Test recipe"}, "steps": [],
+                                                   "active_id": None, "held_id": None}),
+            notify=lambda *args, **kwargs: str(uuid4()),
+            notification=SimpleNamespace(retire=lambda identity: None),
             log=SimpleNamespace(logsFolderPath=str(root), _flush_datalogger=flush),
             register=register,
         )

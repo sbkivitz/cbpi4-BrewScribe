@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, parseQuantity, waterAdditions, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "../cbpi4_BrewScribe/web/math.js";
+import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "../cbpi4_BrewScribe/web/math.js";
 
 test("strike water exposes Campden and remembered ingredients stay in primary shortcuts", () => {
   assert.equal(waterShortcutNames("strike_water")[0], "Campden tablet");
+  assert.equal(waterShortcutNames("boil")[0], "Whirlfloc");
+  assert.equal(additionPreset("Whirlfloc Tablet").unit, "tablet");
+  assert.equal(additionPreset("Whirfloc").unit, "tablet");
   assert.ok(!waterShortcutNames("strike_water").includes("Water"));
   assert.ok(waterShortcutNames("strike_water", ["Water"]).includes("Water"));
   assert.ok(!waterShortcutNames("mash").includes("Campden tablet"));

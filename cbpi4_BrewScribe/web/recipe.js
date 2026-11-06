@@ -24,6 +24,18 @@ export function availableRecipe(recipe) {
   return !!recipe && Array.isArray(recipe.steps) && recipe.steps.length > 0;
 }
 
+export function recipeStepPhase(step) {
+  const type = step?.type || "";
+  if (["SpargeStep", "FlySpargeStep", "BatchSpargeStep", "LauterStep", "LauteringStep"].includes(type)) return "sparge";
+  if (["MashOutStep", "MashoutStep"].includes(type)) return "mash_out";
+  if (["MashInStep", "BoilStep", "WhirlpoolStep"].includes(type)) return undefined;
+  const name = (step?.name || "").replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (/^(?:step \d+ )?(?:mash ?out|end of mash)(?: |$)/.test(name)) return "mash_out";
+  if (type !== "HeatStep" && !/\b(?:water|heat|heating|prepare|preparation|salts|treatment)\b/.test(name) &&
+      /^(?:step \d+ )?(?:(?:start|begin) )?(?:(?:fly|batch|continuous) )?(?:sparge|sparging|lauter|lautering|run ?off)(?: |$)/.test(name)) return "sparge";
+}
+
 export function currentRecipeContext(recipe, prompts = []) {
   if (!availableRecipe(recipe)) return {warning: "No brewing steps are available."};
   const active = recipe.steps.filter(step => step.status === "A");
@@ -34,8 +46,11 @@ export function currentRecipeContext(recipe, prompts = []) {
   const planned = !active.length && !completed.length;
   const index = recipe.steps.findIndex(item => item.id === step.id);
   const afterBoil = recipe.steps.slice(0, index).some(item => item.type === "BoilStep" && item.status === "D");
+  const phase = !afterBoil && recipeStepPhase(step);
   let stage;
-  if (step.type === "HeatStep") {
+  if (phase === "sparge") stage = step.status === "D" ? "last_runnings" : "first_runnings";
+  else if (phase === "mash_out") stage = "mash_end";
+  else if (step.type === "HeatStep") {
     if (recipe.steps.slice(index + 1).some(item => item.type === "MashStep")) stage = "strike_water";
   } else if (step.type === "MashInStep" && planned) stage = "strike_water";
   else if (step.type === "MashStep") stage = step.status === "D" ? "mash_end" : "mash_start";
@@ -76,6 +91,24 @@ const hopNumber = "(?:\\d+\\s+\\d+\\s*\\/\\s*\\d+|\\d+\\s*\\/\\s*\\d+|(?:\\d+(?:
 const hopWeight = "(?:ounces?|oz|kilograms?|kg|grams?|g|pounds?|lbs?)";
 const hopTextPattern = new RegExp(`^\\s*(${hopNumber})\\s*(${hopWeight})\\s+(.+?)\\s*$`, "i");
 const anotherHopWeight = new RegExp(`${hopNumber}\\s*${hopWeight}\\b`, "i");
+const finingTextPattern = new RegExp(`^\\s*(${hopNumber})\\s*(?:(tablets?)\\s+)?(whirl?floc)(?:\\s+(tablets?))?\\s*$`, "i");
+
+export function parseRecipeAddition(text) {
+  const raw = typeof text === "string" ? text.trim() : String(text ?? "");
+  if (!/\bwhirl?floc\b/i.test(raw)) return {addition_type: "hops", ...parseRecipeHop(text)};
+  const original = raw.length > 4096 ? raw.slice(0, 300) + "…" : raw;
+  const matched = raw.length <= 4096 && raw.match(finingTextPattern);
+  if (!matched) return {text: original, addition_type: "fining",
+    error: "Whirlfloc is a fining measured in tablets. Enter the actual tablet count in additions; no weight conversion was made."};
+  const quantity_input = `${matched[1]} ${matched[2] || matched[4] || "tablet"}`;
+  try {
+    return {text: raw, addition_type: "fining", name: "Whirlfloc", quantity_input,
+      ...parseQuantity(quantity_input, "tablet")};
+  } catch (error) {
+    if (!(error instanceof QuantityError)) throw error;
+    return {text: original, addition_type: "fining", error: error.message};
+  }
+}
 
 export function parseRecipeHop(text) {
   const raw = typeof text === "string" ? text.trim() : String(text ?? "");
@@ -96,7 +129,7 @@ export function parseRecipeHop(text) {
   }
 }
 
-export function recipeHopPlan(recipe) {
+export function recipeAdditionPlan(recipe) {
   const result = [];
   for (const step of recipe?.steps || []) {
     const add = (field, text, kind, instruction) => {
@@ -104,7 +137,7 @@ export function recipeHopPlan(recipe) {
       result.push({key: `${step.id}:${field}`, step_id: step.id, step_name: step.name,
         step_type: step.type, kind,
         instruction: instruction?.length > 500 ? instruction.slice(0, 500) + "…" : instruction,
-        ...parseRecipeHop(text)});
+        ...parseRecipeAddition(text)});
     };
     if (step.type === "BoilStep") {
       if (step.props?.First_Wort === true || /^yes$/i.test(String(step.props?.First_Wort))) {
@@ -125,8 +158,11 @@ export function recipeHopPlan(recipe) {
   return result;
 }
 
-export function recipeHopsForStage(recipe, stage, stepId) {
-  const plan = recipeHopPlan(recipe);
+export function recipeHopPlan(recipe) {
+  return recipeAdditionPlan(recipe).filter(item => item.addition_type === "hops");
+}
+
+function additionsForStage(plan, stage, stepId) {
   const kind = stage === "boil" ? "boil" : stage === "post_boil" ? "post_boil"
     : ["first_runnings", "pre_boil"].includes(stage) ? "first_wort" : undefined;
   if (kind) {
@@ -135,4 +171,12 @@ export function recipeHopsForStage(recipe, stage, stepId) {
     return current.length ? current : relevant;
   }
   return !stage && stepId ? plan.filter(item => item.step_id === stepId) : [];
+}
+
+export function recipeHopsForStage(recipe, stage, stepId) {
+  return additionsForStage(recipeHopPlan(recipe), stage, stepId);
+}
+
+export function recipeFiningsForStage(recipe, stage, stepId) {
+  return additionsForStage(recipeAdditionPlan(recipe).filter(item => item.addition_type === "fining"), stage, stepId);
 }

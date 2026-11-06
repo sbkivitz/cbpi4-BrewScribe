@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from cbpi4_BrewScribe.__main__ import DevelopmentServer
-from cbpi4_BrewScribe.recipes import recipe_state
+from cbpi4_BrewScribe.recipes import checkpoint, recipe_state, step_phase
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore
 
@@ -38,6 +38,29 @@ class RecipeTests(unittest.TestCase):
 
     def observe(self):
         return self.service.handle("GET", "/api/recipe")[1]
+
+    def test_shared_phase_aliases_and_types_do_not_guess_flow_from_heat_or_temperature(self):
+        cases = json.loads(Path(__file__).with_name("recipe_phase_cases.json").read_text(encoding="utf-8"))
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertEqual(step_phase(case), case["phase"])
+
+    def test_imported_sparge_checkpoint_uses_runnings_not_early_mash(self):
+        steps = [
+            {"id": "rest", "name": "Rest", "type": "MashStep", "status": "D", "props": {}},
+            {"id": "sparge", "name": "Sparge", "type": "MashStep", "status": "A", "props": {"Kettle": "mash", "Temp": 168}},
+            {"id": "boil", "name": "Boil", "type": "BoilStep", "status": "I", "props": {"Kettle": "bk"}},
+        ]
+        prompt = checkpoint(str(uuid4()), "Imported", steps[1], recipe_steps=steps, previous_status="I")
+        self.assertEqual(prompt["measurement_stage"], "first_runnings")
+        self.assertIn("last_runnings", prompt["followup_stages"])
+        self.assertIn("not proof of flow", prompt["message"])
+        steps[1]["status"] = "D"
+        self.assertEqual(checkpoint(str(uuid4()), "Imported", steps[1], recipe_steps=steps)["measurement_stage"],
+                         "last_runnings")
+        steps[1].update(name="Mash-Out", status="A")
+        self.assertEqual(checkpoint(str(uuid4()), "Imported", steps[1], recipe_steps=steps)["measurement_stage"],
+                         "mash_end")
 
     def step_events(self):
         return [entry for entry in self.store.entries(self.day.day_id) if entry.kind == "step"]
