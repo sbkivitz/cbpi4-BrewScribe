@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -422,6 +423,13 @@ class BrewDayStore:
             ):
                 raise ConflictError("An entry ID was reused with different content")
             return self._entry(db, previous)
+        name = entry.data.get("name")
+        if entry.kind == "addition" and isinstance(name, str) and re.search(r"\bwhir(?:l)?floc\b", name, re.IGNORECASE):
+            if entry.data.get("addition_type") not in (None, "fining"):
+                raise ValueError("Whirlfloc is a fining, not hops or water. Record its tablet count.")
+            unit = entry.data.get("unit")
+            if not isinstance(unit, str) or unit.casefold() not in ("tablet", "tablets"):
+                raise ValueError("Whirlfloc is recorded in tablets; no weight-to-tablet conversion is available.")
         db.execute(
             """INSERT INTO entries
                (entry_id, day_id, kind, occurred_at, received_at, source_id, data)

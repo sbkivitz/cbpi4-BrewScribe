@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.2`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.3`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -29,6 +29,20 @@ initial laptop view, retain a compact recording destination with scrolled Save,
 show exact recorded SG values in activity, and distinguish recipe additions
 using their explicit minutes-before-boil-end timing. These timing labels are
 recipe information, not a new countdown or reminder.
+
+The second review corrections put independent sample inputs beside their
+readings, provide a direct Add note action, and return to pending readings after
+a successful note save without exposing the wrong Save while typing another
+note. Pause automatic following keeps the confirmed recipe association; unlinking
+future entries is a separate, confirmed action. The Brew days library lists
+finished logs only; open logs remain under Current brew.
+
+Acknowledgements must return the original submitted content, source clock,
+timestamp instant, identity, and a valid server receipt before an offline retry
+is removed. Matching IDs with altered content retain the original entry and retry.
+New Whirlfloc/Whirfloc additions must be tablet finings, including submissions
+through manual Hops. Exact retries of previously accepted records do not rewrite
+or revalidate their historical product classification.
 
 Temperature-source status is available through the existing protected API at
 `GET /api/temperature-status`, optionally with one `day_id`. It checks actual

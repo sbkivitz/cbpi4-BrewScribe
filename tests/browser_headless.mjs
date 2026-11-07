@@ -179,6 +179,19 @@ try {
     await viewport(1280, 800);
     result = await suite("timing");
     await shot("logger-recipe-times");
+    result = await suite("fining-guard");
+    await shot("logger-tablet-guard");
+    result = await suite("fining-clear");
+    result = await suite("notes-handoff");
+    await shot("logger-note-and-reading-receipts");
+    result = await suite("pause");
+    await shot("logger-paused-recipe");
+    const beforeReload = result.checks;
+    await call("Page.reload");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")',
+      "Paused logger did not reload");
+    result = await suite("paused-restored");
+    result.checks += beforeReload;
     check(!pageErrors.length, pageErrors.join("; "));
     if (output) await writeFile(join(output, "logger-evidence.json"), JSON.stringify(result, null, 2));
     console.log(JSON.stringify({logger: result}));

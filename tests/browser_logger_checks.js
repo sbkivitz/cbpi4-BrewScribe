@@ -49,7 +49,7 @@ export async function runLoggerCase(which) {
     const hidden = fixtureBanner.hidden;
     fixtureBanner.hidden = true;
     try {
-      for (const id of ["volume", "gravity", "ph", "save"]) {
+      for (const id of ["volume", "gravity", "ph", "gravity-temperature", "ph-temperature", "save", "quick-note"]) {
         const box = $(id).getBoundingClientRect();
         check(box.top >= 0 && box.bottom <= innerHeight, `${id} is outside the first ${innerWidth}x${innerHeight} viewport`);
       }
@@ -104,6 +104,72 @@ export async function runLoggerCase(which) {
     buttons[0].click();
     await wait(async () => (await state()).entries.some(entry => entry.data.recipe_hop_key ===
       "logger-boil:Hop_1_text" && !entry.pending) && await synced(), "Timed choice did not acknowledge the same recipe slot");
+  } else if (which === "fining-guard") {
+    $("other-hops").open = true;
+    input("hop-name", "Whirfloc"); input("hop-amount", "1 g");
+    const before = (await state()).entries.length;
+    $("hops-form").requestSubmit();
+    await wait(() => $("hop-name-error")?.textContent.includes("tablet"),
+      "Known tablet fining was accepted through manual Hops");
+    check((await state()).entries.length === before && $("hop-name").value === "Whirfloc" &&
+      $("hop-amount").value === "1 g", "Rejected fining changed records or discarded typed fields");
+  } else if (which === "fining-clear") {
+    input("hop-name", ""); input("hop-amount", "");
+  } else if (which === "notes-handoff") {
+    input("volume", "7.65");
+    $("quick-note").click();
+    check($("notes-area").open && document.activeElement === $("note"),
+      "First-screen Notes action did not open and focus the independent form");
+    input("note", "Private note with an unfinished volume");
+    $("note-form").requestSubmit();
+    await wait(async () => !$("note").value && document.body.dataset.editingForm === "entry-form" &&
+      await synced(), "Successful note save did not hand back the remaining readings");
+    check($("volume").value === "7.65" && getComputedStyle($("reading-actions")).visibility === "visible",
+      "Note completion hides remaining readings or discards their draft");
+    input("note", "A second private note");
+    check(document.body.dataset.editingForm === "note-form" &&
+      getComputedStyle($("reading-actions")).visibility === "hidden",
+      "Typing another note exposes the wrong reading Save");
+    $("note-form").requestSubmit();
+    await wait(async () => !$("note").value && await synced(), "Second independent note did not save");
+    $("entry-form").requestSubmit();
+    await wait(async () => !$("volume").value && await synced(), "Retained volume draft did not save");
+  } else if (which === "pause") {
+    recipe.steps[2].status = "D";
+    recipe.steps.push({id: "logger-hold", name: "Cooling-water readiness", type: "CustomStep",
+      status: "A", props: {Kettle: "logger-bk"}});
+    await host();
+    await wait(() => !$("confirm-recipe").hidden && !$("confirm-recipe").disabled,
+      "Changed private recipe cannot be explicitly confirmed");
+    $("confirm-recipe").click();
+    await wait(async () => $("stage-title").textContent === "Cooling-water readiness" && await synced(),
+      "Named generic recipe step was not shown");
+    input("note", "Observation while following is paused");
+    const dayId = (await state()).selected, link = (await state()).recipeLinks[dayId].entry_id;
+    $("stop-following").click();
+    await wait(async () => (await state()).selectedContexts[dayId]?.follow_recipe === false,
+      "Automatic following did not pause");
+    check((await state()).recipeLinks[dayId].entry_id === link && $("note").value.includes("paused"),
+      "Pause unlinked the confirmed recipe or discarded the observation draft");
+    $("note-form").requestSubmit();
+    await wait(async () => (await state()).entries.some(entry => entry.kind === "note" &&
+      entry.data.text === "Observation while following is paused" && !entry.pending) && await synced(),
+      "Paused observation did not save");
+    check((await state()).entries.find(entry => entry.data.text ===
+      "Observation while following is paused").data.recipe_link_id === link,
+      "Paused observation lost its confirmed recipe association");
+    recipe.steps[3].status = "D"; recipe.steps[2].status = "A";
+    await host(); await wait(synced, "Private recipe advancement did not synchronize");
+    check($("stage-title").textContent === "Cooling-water readiness",
+      "Recipe advancement moved a paused worksheet");
+  } else if (which === "paused-restored") {
+    await wait(synced, "Reloaded logger did not synchronize");
+    const saved = await state();
+    check(saved.selectedContexts[saved.selected]?.follow_recipe === false &&
+      saved.recipeLinks[saved.selected].recipe !== null, "Reload forgot pause or removed the recipe");
+    check($("stage-title").textContent === "Cooling-water readiness" &&
+      $("recipe-link-status").textContent.includes("paused"),
+      "Reload replaced the named paused worksheet with a general or current step");
   } else throw new Error("Unknown logger test: " + which);
   return {passed: true, checks};
 }

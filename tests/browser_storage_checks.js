@@ -213,6 +213,28 @@ try {
     check(error.message.includes("exact saved entries"), "Wrong acknowledgement failure");
   }
   const acknowledged = {entries: [{...entry, sequence: 3, timing: {source_clock: entry.source_clock}}]};
+  for (const changed of [
+    null,
+    {...acknowledged.entries[0], data: {text: "Changed server payload"}},
+    {...acknowledged.entries[0], kind: "addition"},
+    {...acknowledged.entries[0], source_id: "another-source"},
+    {...acknowledged.entries[0], occurred_at: new Date(Date.parse(entry.occurred_at) + 1000).toISOString()},
+    {...acknowledged.entries[0], day_id: storage.uuid()},
+    {...acknowledged.entries[0], sequence: 0},
+    {...acknowledged.entries[0], sequence: undefined},
+    {...acknowledged.entries[0], timing: {source_clock: {clock_id: storage.uuid(), monotonic_ms: 1}}},
+  ]) {
+    let rejected = false;
+    try { await storage.acknowledge(db, upload, {entries: [changed]}); }
+    catch (error) { rejected = error.message.includes("exact saved entries"); }
+    check(rejected, "Matching IDs accepted altered original content or an invalid receipt");
+    const retained = await storage.localState(db);
+    check(retained.commands.some(command => command.seq === upload.seq) &&
+      retained.entries[0].data.text === entry.data.text && retained.entries[0].pending,
+      "Rejected acknowledgement changed original data or discarded retry evidence");
+  }
+  acknowledged.entries[0].occurred_at = entry.occurred_at.replace(/Z$/, "+00:00");
+  acknowledged.entries[0].received_at = new Date().toISOString();
   await storage.acknowledge(db, upload, acknowledged);
   await storage.acknowledge(db, upload, acknowledged);
   state = await storage.localState(db);
@@ -303,7 +325,8 @@ try {
       check(batchState.entries.every(item => item.pending) && batchState.commands.length === 2,
         "A partial acknowledgement dropped a sibling or removed its retry command");
     }
-    const response = {entries: bundle.map((item, index) => ({...item, sequence: index + 1}))};
+    const response = {entries: bundle.map((item, index) => ({...item, sequence: index + 1,
+      timing: {source_clock: item.source_clock}}))};
     await storage.acknowledge(batch, command, response);
     await storage.acknowledge(batch, command, response);
     batchState = await storage.localState(batch);

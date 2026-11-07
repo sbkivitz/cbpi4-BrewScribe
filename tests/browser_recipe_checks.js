@@ -126,8 +126,13 @@ export async function runRecipeCase(name) {
     $("confirm-recipe").click();
     await wait(async () => $("recipe-link-status").textContent.includes("More than one") && await synced(), "Multiple active steps were guessed instead of explained");
     check($("follow-current-step").disabled, "Ambiguous following is actionable as an arbitrary step");
+    const beforePause = (await state()).recipeLinks[dayId].entry_id;
     $("stop-following").click();
-    await wait(async () => (await state()).recipeLinks[dayId]?.recipe === null && await synced(), "Stop following was not a durable shared receipt");
+    await wait(async () => (await state()).selectedContexts[dayId]?.follow_recipe === false, "Following did not pause");
+    check((await state()).recipeLinks[dayId].entry_id === beforePause &&
+      (await state()).recipeLinks[dayId].recipe !== null, "Pausing following unlinked the recipe");
+    $("unlink-recipe").click();
+    await wait(async () => (await state()).recipeLinks[dayId]?.recipe === null && await synced(), "Explicit unlink was not a durable shared receipt");
     input("note", "Manual after stop"); const before = new Set((await manual()).map(entry => entry.entry_id));
     $("note-form").requestSubmit();
     await wait(async () => (await manual()).length === before.size + 1 && await synced(), "Manual note after stopping was not saved");

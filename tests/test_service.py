@@ -1,4 +1,5 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -127,6 +128,37 @@ class ServiceTests(unittest.TestCase):
         self.assert_error(400, "POST", "/api/days", {**self.start, "origin": "recipe"})
         self.assert_error(400, "POST", "/api/days", {**self.start, "unknown": 1})
         self.assert_error(400, "POST", self.path + "/finish", {"reason": "clean_shutdown"})
+
+    def test_whirlfloc_cannot_bypass_tablet_identity_through_hops_or_weight_units(self):
+        before = len(self.store.entries(self.day["day_id"]))
+        for name, unit, kind in [
+            ("Whirlfloc", "g", "hops"), ("Whirfloc", "oz", "hops"),
+            ("Whirlfloc", "g", "fining"), ("Whirlfloc", "tablet", "water"),
+        ]:
+            with self.subTest(name=name, unit=unit, kind=kind):
+                record = self.entry("addition", {"vessel": "BK", "name": name, "amount": 1,
+                                                  "unit": unit, "addition_type": kind})
+                self.assert_error(400, "POST", self.path + "/entries", {"entries": [record]})
+        self.assertEqual(len(self.store.entries(self.day["day_id"])), before)
+        valid = self.entry("addition", {"vessel": "BK", "name": "Whirlfloc", "amount": .5,
+                                        "unit": "tablet", "addition_type": "fining"})
+        self.assertEqual(self.service.handle("POST", self.path + "/entries", {"entries": [valid]})[0], 200)
+
+    def test_unchanged_legacy_fining_retries_are_not_revalidated_or_rewritten(self):
+        legacy = self.entry("addition", {"vessel": "BK", "name": "Citra", "amount": 1,
+                                         "unit": "g", "addition_type": "hops"})
+        self.service.handle("POST", self.path + "/entries", {"entries": [legacy]})
+        legacy["data"]["name"] = "Whirlfloc"
+        # Represents a record already accepted by an older version.
+        with self.store._connection(write=True) as db:
+            db.execute("UPDATE entries SET data=? WHERE entry_id=?",
+                       (json.dumps(legacy["data"], sort_keys=True, separators=(",", ":")), legacy["entry_id"]))
+        _, retry = self.service.handle("POST", self.path + "/entries", {"entries": [legacy]})
+        self.assertEqual(retry["entries"][0]["data"], legacy["data"])
+        changed = {**legacy, "data": {**legacy["data"], "amount": 2}}
+        self.assert_error(409, "POST", self.path + "/entries", {"entries": [changed]})
+        self.assertEqual(len([entry for entry in self.store.entries(self.day["day_id"])
+                              if entry.entry_id == legacy["entry_id"]]), 1)
 
     def test_missing_and_invalid_records_return_explicit_errors(self):
         self.assert_error(404, "GET", "/api/days/" + str(uuid4()))

@@ -55,12 +55,9 @@ export async function runFinishedReviewCase(which) {
     await storage.startDay(db, {day_id: firstId, name, started_at: started,
       recipe: {name: "Recorded 2025 recipe", steps: []}});
     window.dispatchEvent(new Event("online"));
-    await wait(async () => [...$("days").options].some(option => option.value === firstId) && await synced(),
-      "Historical fixture did not appear in the saved-day choices");
-    $("show-brew-days").click();
-    await wait(() => !$("log-history").hidden, "Saved-day choices did not open for the fixture");
-    input("days", firstId);
-    $("open-log").click();
+    await wait(async () => (await state()).days.some(day => day.day_id === firstId) && await synced(),
+      "Synthetic open day did not synchronize");
+    $("show-current-brew").click();
     await wait(async () => $("log-title").textContent === name && !$("recording-fields").disabled && await synced(), "Synthetic historical-start day did not open");
     await chooseWorksheet("boil");
     input("vessel", "test-bk");
@@ -83,11 +80,9 @@ export async function runFinishedReviewCase(which) {
     check($("volume").value === "10.25", "Opening history lost the unrecorded sample");
     check($("show-brew-days").getAttribute("aria-current") === "page" &&
       !$("show-current-brew").hasAttribute("aria-current"), "Navigation does not identify the current view");
-    const expectedTime = new Intl.DateTimeFormat(undefined, {year: "numeric", month: "short", day: "numeric",
-      hour: "numeric", minute: "2-digit", timeZoneName: "short"}).format(new Date(started));
-    const option = [...$("days").options].find(option => option.value === firstId);
-    check(option.textContent.includes(expectedTime) && option.textContent.includes(name) &&
-      $("log-choice-detail").textContent.includes(expectedTime), "Saved-brew choice lacks its recorded date and time");
+    check(![...$("days").options].some(option => option.value === firstId) &&
+      $("days").disabled && $("open-log").disabled && !$("brew-days-empty").hidden,
+      "The review-only library exposes the open day as an editable selection");
     for (const id of ["days", "open-log"]) {
       const bounds = $(id).getBoundingClientRect();
       check(bounds.top >= 0 && bounds.bottom <= innerHeight,

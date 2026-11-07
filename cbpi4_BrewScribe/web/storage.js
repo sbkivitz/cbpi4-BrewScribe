@@ -366,6 +366,28 @@ export async function changeDay(db, dayId, kind) {
   });
 }
 
+function canonicalContent(value) {
+  if (Array.isArray(value)) return value.map(canonicalContent);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).filter(key => value[key] !== undefined)
+      .sort().map(key => [key, canonicalContent(value[key])]));
+  }
+  return value;
+}
+
+function sameSubmittedEntry(expected, actual, dayId) {
+  const expectedTime = typeof expected.occurred_at === "string" ? Date.parse(expected.occurred_at) : NaN;
+  const actualTime = typeof actual.occurred_at === "string" ? Date.parse(actual.occurred_at) : NaN;
+  return expected.kind === actual.kind && expected.source_id === actual.source_id &&
+    Number.isFinite(expectedTime) && expectedTime === actualTime &&
+    (actual.day_id === undefined || actual.day_id === dayId) &&
+    Number.isSafeInteger(actual.sequence) && actual.sequence > 0 &&
+    (expected.source_clock === undefined ||
+      JSON.stringify(canonicalContent(expected.source_clock)) ===
+      JSON.stringify(canonicalContent(actual.timing?.source_clock))) &&
+    JSON.stringify(canonicalContent(expected.data)) === JSON.stringify(canonicalContent(actual.data));
+}
+
 function assertAcknowledgement(command, response) {
   if (command.kind === "recipe-link" && (
     response.recipe_link?.entry_id !== command.payload.entry_id ||
@@ -382,8 +404,12 @@ function assertAcknowledgement(command, response) {
   }
   if (command.kind === "entries") {
     const expected = command.payload.entries.map(entry => entry.entry_id).sort();
-    const actual = (response.entries || []).map(entry => entry.entry_id).sort();
-    if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+    const returned = Array.isArray(response.entries) ? response.entries : [];
+    const actual = returned.map(entry => entry?.entry_id).sort();
+    const originals = new Map(command.payload.entries.map(entry => [entry.entry_id, entry]));
+    if (JSON.stringify(expected) !== JSON.stringify(actual) ||
+        response.day && response.day.day_id !== command.dayId ||
+        !returned.every(entry => sameSubmittedEntry(originals.get(entry.entry_id), entry, command.dayId))) {
       throw new Error("The server did not acknowledge the exact saved entries. The local queue is retained.");
     }
   } else if (response.day?.day_id !== command.dayId) {
