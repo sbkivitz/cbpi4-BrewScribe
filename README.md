@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.1`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.2`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -24,6 +24,11 @@ The working logger keeps actual readings, their independent sample temperatures,
 recipe additions, manual entries, per-stage drafts, and exact offline receipts.
 Compact Save feedback distinguishes local storage from server acknowledgement.
 Tools and setup are separate from the primary worksheet. Brew days is review-only.
+The first review corrections make the primary numeric inputs visible in the
+initial laptop view, retain a compact recording destination with scrolled Save,
+show exact recorded SG values in activity, and distinguish recipe additions
+using their explicit minutes-before-boil-end timing. These timing labels are
+recipe information, not a new countdown or reminder.
 
 Temperature-source status is available through the existing protected API at
 `GET /api/temperature-status`, optionally with one `day_id`. It checks actual

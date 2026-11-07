@@ -9,7 +9,8 @@ const navigationOnly = args[0] === "--navigation";
 const hopsOnly = args[0] === "--hops";
 const finishedReviewOnly = args[0] === "--finished-review";
 const reminderOnly = args[0] === "--reminder";
-const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly || additionsOnly || navigationOnly || hopsOnly || finishedReviewOnly || reminderOnly ? args.slice(1) : args;
+const loggerOnly = args[0] === "--logger";
+const [fixture, portFile, output] = reportOnly || kettleOnly || recipeOnly || additionsOnly || navigationOnly || hopsOnly || finishedReviewOnly || reminderOnly || loggerOnly ? args.slice(1) : args;
 if (!fixture || !portFile) throw new Error("Usage: node tests\\browser_headless.mjs [--report|--kettle-defaults|--recipe-follow|--additions|--navigation|--hops|--finished-review] <private-fixture-url-or-report-file> <private-profile-DevToolsActivePort> [artifact-directory]");
 const origin = reportOnly ? null : new URL(fixture).origin;
 if (!reportOnly && !["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("Use a private localhost fixture.");
@@ -151,6 +152,33 @@ try {
     }
     if (output) await writeFile(join(output, "reminder-status-evidence.json"), JSON.stringify({...result, views}, null, 2));
     console.log(JSON.stringify({nativeReminderStatus: {...result, views}}));
+  } else if (loggerOnly) {
+    const suite = name => evaluate(`(async()=>{const module=await import("/__tests__/logger.js");return module.runLoggerCase(${JSON.stringify(name)});})()`);
+    const point = async id => evaluate(`(async()=>{const e=document.getElementById(${JSON.stringify(id)});e.scrollIntoView({block:"center"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=e.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;if(document.elementFromPoint(x,y)!==e)throw new Error("Logger native hit target unavailable: "+e.id);return {x,y};})()`);
+    await call("Page.navigate", {url: origin + "/"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Logger did not load");
+    await suite("setup");
+    await click(await point("start"));
+    await viewport(1280, 800);
+    await waitFor('document.getElementById("stage-title").textContent==="Saccharification"', "Logger did not start");
+    await evaluate('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    let result = await suite("first-viewport");
+    await shot("logger-first-viewport-1280x800");
+    await viewport(320, 480);
+    await evaluate('document.getElementById("ph").focus();document.getElementById("ph").scrollIntoView({block:"start"});new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    const location = await evaluate('(()=>{const b=document.getElementById("ph").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
+    await call("Input.dispatchMouseEvent", {type: "mouseWheel", ...location, deltaX: 0, deltaY: 28});
+    await sleep(100);
+    result = await suite("destination");
+    await shot("logger-visible-destination-320x480");
+    result = await suite("sg-first");
+    result = await suite("sg-second");
+    await viewport(1280, 800);
+    result = await suite("timing");
+    await shot("logger-recipe-times");
+    check(!pageErrors.length, pageErrors.join("; "));
+    if (output) await writeFile(join(output, "logger-evidence.json"), JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({logger: result}));
   } else if (finishedReviewOnly) {
     const waitNative = async (condition, message) => {
       const deadline = Date.now() + 20000;

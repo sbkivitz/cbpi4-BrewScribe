@@ -110,7 +110,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
       <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
       <button id="download" class="secondary" type="button" disabled hidden aria-label="Download summary ZIP (optional)">Download ZIP</button>
     </div>
-    <p id="finish-help" class="muted" hidden>Finishes this log only. It does not stop CraftBeerPi or your equipment.</p>
+    <p id="finish-help" class="sr-only" hidden>Finishes this log only. It does not stop CraftBeerPi or your equipment.</p>
     <p id="summary-state" class="muted"></p>
     <details id="log-tools">
       <summary>Local backup &amp; export details</summary>
@@ -214,7 +214,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
           <div id="phase-recording" class="phase-recording">
           <div id="phase-additions-slot"></div>
           <form id="entry-form" novalidate aria-label="Volume, gravity and pH readings">
-            <p class="muted">Record what you measured. Blank fields are not saved.</p>
+            <p class="sr-only">Record what you measured. Blank fields are not saved.</p>
             <p id="temperature-setting-status" class="notice" role="status" hidden></p>
             <div id="reading-actions" class="save-row" role="group" aria-label="Reading actions">
               <button id="save" type="submit" disabled aria-describedby="reading-destination">Save readings</button>
@@ -228,7 +228,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <legend>Total volume</legend>
               <div class="field-grid">
               <label for="volume-unit">Volume unit<select id="volume-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
-              <div><label for="volume">Total volume in this vessel</label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
+              <div><label for="volume">Total volume in this vessel <span id="volume-number-unit"></span></label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
               </div>
               <details class="field-help"><summary>Volume or an addition?</summary><p class="muted">The measured total, including your initial strike water. Record a later top-up separately as Extra water under additions; it does not change this reading automatically.</p></details>
               <p id="flow" class="calculation" hidden></p>
@@ -260,7 +260,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <p class="field-caption">Instrument and scale are remembered; existing drafts keep their own choices.</p>
               <div class="reading-pair">
                 <div>
-                  <label for="gravity">Gravity reading</label>
+                  <label for="gravity">Gravity reading <span id="gravity-number-unit"></span></label>
                   <input id="gravity" type="number" inputmode="decimal" step="any" placeholder="e.g. 12 Brix" aria-describedby="gravity-conversion">
                 </div>
                 <div>

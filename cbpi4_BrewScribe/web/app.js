@@ -166,6 +166,22 @@ function updatePhaseLayout() {
     delete document.body.dataset.editingForm;
   }
   const phase = waterTreatmentPhase();
+  const support = ["stage-guidance", "ph-reminder-status", "retry-reminder", "phase-water-shortcuts"].map($);
+  const desktop = matchMedia("(min-width: 1001px)").matches;
+  const target = $(desktop ? "phase-additions-slot" : "stage-navigation");
+  if (support[0].parentElement !== target) {
+    const focused = document.activeElement;
+    if (desktop) target.prepend(...support);
+    else for (const node of support) target.insertBefore(node, target.querySelector(".reading-jumps"));
+    if (support.some(node => node.contains(focused))) focused.focus({preventScroll: true});
+  }
+  const vesselField = $("vessel").closest(".vessel-field");
+  const vesselHost = desktop ? $("composer").querySelector(".section-heading") : $("stage-navigation");
+  if (vesselField.parentElement !== vesselHost) {
+    const focused = document.activeElement;
+    vesselHost.append(vesselField);
+    if (vesselField.contains(focused)) focused.focus({preventScroll: true});
+  }
   const host = phase ? $("phase-water-shortcuts") : $("addition-shortcuts");
   if ($("water-presets").parentElement !== host) host.append($("water-presets"));
   $("phase-water-shortcuts").hidden = !phase;
@@ -240,10 +256,20 @@ function renderRecipeChoices(items, prefix, kind, form) {
       const slot = item.key.split(":").at(-1).replace(/^Hop_(\d+)_text$/, hops ? "Hop $1" : "Addition $1");
       const recorded = recordedRecipeAdditions.has(item.key);
       const quantity = hops ? item.quantity_input : `${item.amount} ${unit(item.unit, item.amount)}`;
+      const timing = item.recipe_minutes !== undefined
+        ? item.recipe_minutes === 0 ? "Recipe: end of boil"
+          : `Recipe: ${item.recipe_minutes} min before boil ends`
+        : item.kind === "first_wort" ? "First wort (recipe)" : "";
       button.textContent = `${recorded ? "Recorded: " : "Record "}${item.name} · ${quantity}${repeated ? ` (${slot})` : ""}`;
+      if (timing) {
+        const label = document.createElement("span");
+        label.className = "recipe-choice-timing";
+        label.textContent = timing;
+        button.append(label);
+      }
       button.disabled = !canRecord || saving || recorded;
       button.title = recorded ? "This recipe addition is already recorded. Use Other for an additional dose."
-        : `Record ${item.quantity_input} ${item.name} now, from ${item.step_name}.`;
+        : `Record ${item.quantity_input} ${item.name} as actually added, from ${item.step_name}.${timing ? ` ${timing}.` : ""}`;
       button.addEventListener("click", () => run(() => saveEntries([kind], item), $(form)));
       container.append(button);
     }
@@ -362,8 +388,8 @@ function updateStageNavigation(entries) {
     : index < 0 ? recordingPrompt || followingStep ? "CURRENT RECIPE STEP" : "GENERAL ENTRY" : `STAGE ${index + 1} OF ${manualCheckpoints.length}`);
   setText("stage-title", recipeHeading ? followingStep.name
     : index < 0 ? (recordingPrompt?.step_name || followingStep?.name || "General entry") : manualCheckpoints[index].name);
-  $("previous-stage").disabled = !canRecord || !navigation.previous;
-  $("next-stage").disabled = !canRecord || !navigation.next;
+  $("previous-stage").disabled = !canRecord || saving || !navigation.previous;
+  $("next-stage").disabled = !canRecord || saving || !navigation.next;
   const recorded = entries.filter(entry => id ? entry.data.measurement_stage === id
     : recordingPrompt ? entry.data.recipe_prompt_id === recordingPrompt.prompt_id : !entry.data.measurement_stage && !entry.data.recipe_prompt_id);
   const measurements = recorded.filter(entry => Object.hasOwn(kindNames, entry.kind));
@@ -378,6 +404,7 @@ function updateStageNavigation(entries) {
   $("stage-records").hidden = !summary;
 }
 async function navigateStage(direction) {
+  if (saving) throw new Error("Wait for the current save before changing recording worksheets.");
   const navigation = stageNavigation(), target = direction < 0 ? navigation.previous : navigation.next;
   const stage = manualCheckpoints.find(item => item.id === target);
   if (!canRecord || !stage) return;
@@ -916,7 +943,7 @@ function describe(entry) {
   const data = entry.data;
   if (entry.kind === "volume") return `${data.vessel}: ${data.value} ${unit(data.unit)}`;
   if (entry.kind === "gravity") {
-    const reading = data.scale === "sg" ? Number(data.value).toFixed(3) : data.value;
+    const reading = String(data.value);
     const raw = `${data.vessel}: ${reading} ${data.scale === "sg" ? "SG" : data.scale === "brix" ? "°Bx" : data.scale}, ${data.instrument}${data.temperature !== undefined ? `; sample ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
     if (data.instrument !== "refractometer" || data.scale !== "brix") return raw;
     try {
@@ -942,7 +969,9 @@ function describe(entry) {
 function updateFields() {
   syncReadingControls();
   updatePhaseLayout();
-  $("vessel").disabled = !vessels.length;
+  $("vessel").disabled = !canRecord || saving || !vessels.length;
+  $("use-mash-vessel").disabled = !canRecord || saving;
+  $("confirm-mash-target").disabled = !canRecord || saving;
   const transfer = (recordingPrompt?.measurement_stage || manualStage?.id) === "transfer";
   $("vessel-label").textContent = isRunnings() ? "Receiving vessel" : transfer ? "Measured vessel (source or receiver)" : "Vessel";
   $("transfer-vessel-help").hidden = !transfer;
@@ -978,11 +1007,22 @@ function updateFields() {
   renderFlowTrend();
   setText("save", saving ? "Saving..." : "Save readings");
   const vessel = vessels.find(item => item.id === $("vessel").value);
+  setText("volume-number-unit", `(${unit($("volume-unit").value)})`);
+  setText("gravity-number-unit", `(${$("scale").value === "sg" ? "SG" : $("scale").value === "brix" ? "°Bx" : "choose scale"})`);
+  setText("gravity-format-summary", `${$("instrument").selectedOptions[0]?.textContent || "Choose instrument"} · ${$("scale").selectedOptions[0]?.textContent || "Choose scale"}`);
   const destination = `${contextLabel()} · ${vessel?.name || "choose a vessel"}`;
   for (const id of ["reading-destination", "addition-destination", "hops-destination"]) {
     setText(id, `To: ${destination}`);
   }
   setText("note-destination", `To: ${contextLabel()} · note (no vessel)`);
+  for (const [status, description] of [
+    ["save-status", "reading-destination"], ["addition-save-status", "addition-destination"],
+    ["hops-save-status", "hops-destination"], ["note-save-status", "note-destination"],
+  ]) {
+    const text = $(description).textContent;
+    setText(`${status}-context`, text);
+    $(`${status}-context`).title = text;
+  }
   for (const id of ["save", "save-hops", "save-addition"]) $(id).disabled = !canRecord || saving || !vessels.length;
   $("save-note").disabled = !canRecord || saving;
   updateAdditionContext();
@@ -1477,6 +1517,8 @@ async function render() {
     ? "No configured vessels available. Connect to CraftBeerPi or configure its kettles. Notes can still be recorded."
     : !vesselsRefreshed ? "Using the last saved CraftBeerPi vessel list." : "");
   setText("vessel-status", [resolved.reason, availability].filter(Boolean).join(" "));
+  $("vessel-status").hidden = !!resolved.id && !availability && !contextWarning &&
+    (recordingPrompt?.measurement_stage || manualStage?.id) !== "transfer";
   renderEquipmentRoles(state);
   setText("status", connection === offlineMessage && !state.commands.length
     ? "Offline or connection interrupted. Nothing is waiting to send."
@@ -1553,6 +1595,9 @@ async function render() {
       : "Your recorded entries are kept in Saved brew days. You can review or download them without starting another day.");
   setText("log-eyebrow", day?.status === "finished" ? "REVIEWING A FINISHED BREW DAY" : "CURRENT BREW DAY");
   setText("log-title", day?.name || "Ready when you are");
+  $("day-state").classList.toggle("sr-only", day?.status !== "finished");
+  const backupHost = $(day?.status === "finished" ? "selected-log" : "tools-panel");
+  if ($("log-tools").parentElement !== backupHost) backupHost.append($("log-tools"));
   setText("log-badge", day ? ({active: "Open", interrupted: "Interrupted", finished: "Closed"}[day.status] || day.status) : "Not started");
   setText("day-state", day
     ? `${day.status === "finished" ? "Read-only brew log." : day.status === "interrupted" ? "Recording is available; resume this interrupted log when ready." : "Record what you measure. A recipe is optional."} ${dayCommands.length ? waitingStatus(dayCommands, state.entries.filter(entry => entry.day_id === selected)) : "All saved changes sent."}`
@@ -1574,7 +1619,7 @@ async function render() {
     if (receipt.dayId !== selected) continue;
     const saved = receipt.ids.map(id => state.entries.find(entry => entry.entry_id === id));
     const synced = saved.every(entry => entry && !entry.pending && Number.isSafeInteger(entry.sequence));
-    setText(`${status}-brief`, synced ? "Saved · synced" : "Saved on this browser · waiting to send");
+    setText(`${status}-brief`, synced ? "Synced" : "Saved locally");
     setText(status, `Saved ${receipt.names} to ${receipt.destination} on this device. ${synced
       ? `Synced to BrewScribe (server receipts ${saved.map(entry => `#${entry.sequence}`).join(", ")}).`
       : "Waiting to sync; sending retries automatically when connected."}${saved.length > 1 ? ` All ${saved.length} entries saved together.` : ""}`);
@@ -2665,11 +2710,22 @@ for (const [bar, destination, status] of [
   brief.id = `${status}-brief`;
   brief.className = "save-brief";
   $(bar).append(brief);
+  const context = document.createElement("span");
+  context.id = `${status}-context`;
+  context.className = "save-context";
+  context.setAttribute("aria-hidden", "true");
+  $(bar).append(context);
+  if (destination) $(destination).classList.add("sr-only");
 }
-const readingDestination = document.createElement("div");
-readingDestination.className = "reading-destination-row";
-$("reading-destination").before(readingDestination);
-readingDestination.append($("reading-destination"), $("clear-readings"));
+$("volume").closest(".field-grid").prepend($("volume").parentElement);
+const gravityFormat = document.createElement("details"), gravityFormatTitle = document.createElement("summary");
+gravityFormat.className = "field-help";
+gravityFormatTitle.id = "gravity-format-summary";
+gravityFormatTitle.textContent = "Instrument & scale";
+gravityFormat.append(gravityFormatTitle, $("instrument").closest(".field-grid"),
+  $("gravity-group").querySelector(".field-caption"));
+$("gravity-group").append(gravityFormat);
+matchMedia("(min-width: 1001px)").addEventListener("change", updatePhaseLayout);
 $("recipe-details").append($("recipe-context-tools"), $("recipe-work"), $("stop-following"), $("recipe-link-help"));
 $("stage-actions").append($("follow-current-step"));
 $("composer").querySelector(".section-heading").append($("stage-actions"));

@@ -50,7 +50,7 @@ class BrowserCheckHandler(Handler):
             page = self.dashboard()
             content = page.content.replace(b'="./', b'="/')
             self._send(200, Asset(content, page.content_type))
-        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js", "/__tests__/additions.js", "/__tests__/navigation.js", "/__tests__/stages.js", "/__tests__/hops.js", "/__tests__/finished-review.js", "/__tests__/reminder.js"}:
+        elif self.path in {"/__tests__/checks.js", "/__tests__/ui.js", "/__tests__/layout.js", "/__tests__/kettle.js", "/__tests__/recipe.js", "/__tests__/additions.js", "/__tests__/navigation.js", "/__tests__/stages.js", "/__tests__/hops.js", "/__tests__/finished-review.js", "/__tests__/reminder.js", "/__tests__/logger.js"}:
             name = {
                 "/__tests__/checks.js": "browser_storage_checks.js",
                 "/__tests__/ui.js": "browser_ui_checks.js",
@@ -63,6 +63,7 @@ class BrowserCheckHandler(Handler):
                 "/__tests__/hops.js": "browser_hop_checks.js",
                 "/__tests__/finished-review.js": "browser_finished_review_checks.js",
                 "/__tests__/reminder.js": "browser_reminder_checks.js",
+                "/__tests__/logger.js": "browser_logger_checks.js",
             }[self.path]
             content = Path(__file__).with_name(name).read_bytes()
             self._send(200, Asset(content, "text/javascript; charset=utf-8"))

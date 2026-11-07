@@ -69,7 +69,15 @@ try {
     "Irrelevant acid instructions are shown before an acid is selected");
   check(!document.querySelector('select[id$="temperature-unit"],select#calibration-unit') &&
     !$("preferred-temperature-unit"), "Temperature units still ask for a second preference");
-  for (const [unit, number] of [["volume-unit", "volume"], ["instrument", "gravity"], ["scale", "gravity"],
+  check($("volume").labels[0].contains($("volume-number-unit")) &&
+    $("volume-number-unit").textContent.includes("US") &&
+    $("gravity").labels[0].contains($("gravity-number-unit")) &&
+    $("gravity-number-unit").textContent.includes("Bx"),
+    "Primary reading labels do not show their active units");
+  check($("volume-group").contains($("volume-unit")) && $("gravity-group").contains($("instrument")) &&
+    $("gravity-group").contains($("scale")) && $("gravity-format-summary"),
+    "Format controls are detached from their readings");
+  for (const [unit, number] of [
     ["gravity-temperature-unit", "gravity-temperature"], ["ph-temperature-unit", "ph-temperature"]]) {
     check(!!($(unit).compareDocumentPosition($(number)) & Node.DOCUMENT_POSITION_FOLLOWING),
       `${unit} must precede ${number} in reading and keyboard order`);

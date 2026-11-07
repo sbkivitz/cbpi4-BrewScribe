@@ -8,6 +8,21 @@ test("shared phase cases recognize sparge aliases and types, not hot water prepa
   for (const {phase, ...step} of cases) assert.equal(recipeStepPhase(step), phase ?? undefined, JSON.stringify(step));
 });
 
+test("recipe timing distinguishes repeated additions without changing dose or slot identity", () => {
+  const recipe = {steps: [{id: "boil", name: "Boil", type: "BoilStep", props: {
+    Hop_1: 15, Hop_1_text: "2 oz Citra", Hop_2: "5", Hop_2_text: "2 oz Citra",
+    Hop_3: 0, Hop_3_text: "1 oz Cascade",
+  }}]};
+  const plan = recipeHopPlan(recipe);
+  assert.deepEqual(plan.map(item => item.recipe_minutes), [15, 5, 0]);
+  assert.deepEqual(plan.map(item => item.key), ["boil:Hop_1_text", "boil:Hop_2_text", "boil:Hop_3_text"]);
+  assert.deepEqual(plan.map(item => item.quantity_input), ["2 oz", "2 oz", "1 oz"]);
+  for (const value of [undefined, null, "", " ", true, -1, "later", Infinity]) {
+    recipe.steps[0].props.Hop_1 = value;
+    assert.equal(recipeHopPlan(recipe)[0].recipe_minutes, undefined);
+  }
+});
+
 test("an imported Sparge MashStep opens first runnings then last runnings without rewriting old prompts", () => {
   const recipe = {name: "Imported multi-rest", steps: [
     {id: "protein", name: "Protein rest", type: "MashStep", status: "D"},

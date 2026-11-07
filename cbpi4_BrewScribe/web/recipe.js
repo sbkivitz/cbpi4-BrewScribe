@@ -134,8 +134,13 @@ export function recipeAdditionPlan(recipe) {
   for (const step of recipe?.steps || []) {
     const add = (field, text, kind, instruction) => {
       if (text === null || text === undefined || !String(text).trim()) return;
+      const rawTime = kind === "boil" ? step.props?.[field.replace(/_text$/, "")] : undefined;
+      const recipeMinutes = (typeof rawTime === "number" || typeof rawTime === "string") &&
+        /^\d+(?:\.\d+)?$/.test(String(rawTime).trim()) && Number.isFinite(Number(rawTime))
+        ? Number(rawTime) : undefined;
       result.push({key: `${step.id}:${field}`, step_id: step.id, step_name: step.name,
         step_type: step.type, kind,
+        ...(recipeMinutes !== undefined ? {recipe_minutes: recipeMinutes} : {}),
         instruction: instruction?.length > 500 ? instruction.slice(0, 500) + "…" : instruction,
         ...parseRecipeAddition(text)});
     };
