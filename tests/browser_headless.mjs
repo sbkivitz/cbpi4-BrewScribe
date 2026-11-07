@@ -173,6 +173,9 @@ try {
     await shot("logger-visible-destination-320x480");
     result = await suite("sg-first");
     result = await suite("sg-second");
+    await viewport(1280, 1000);
+    await evaluate('(()=>{const p=document.createElement("p");p.className="notice";p.textContent="PRIVATE REGRESSION DATA: exact SG observations, not real brew records.";document.getElementById("history-heading").before(p);p.scrollIntoView({block:"start"});return true;})()');
+    await shot("logger-exact-sg-records");
     await viewport(1280, 800);
     result = await suite("timing");
     await shot("logger-recipe-times");

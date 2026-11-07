@@ -1020,7 +1020,9 @@ function updateFields() {
     ["hops-save-status", "hops-destination"], ["note-save-status", "note-destination"],
   ]) {
     const text = $(description).textContent;
-    setText(`${status}-context`, text);
+    setText(`${status}-context`, status === "note-save-status"
+      ? `Note · ${contextLabel()}`
+      : `${vessel?.name || "Choose vessel"} · ${contextLabel()}`);
     $(`${status}-context`).title = text;
   }
   for (const id of ["save", "save-hops", "save-addition"]) $(id).disabled = !canRecord || saving || !vessels.length;

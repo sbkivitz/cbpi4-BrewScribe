@@ -64,6 +64,11 @@ export async function runLoggerCase(which) {
     check(context.textContent.includes("Mash Tun") &&
       context.textContent.includes("Saccharification") &&
       box.top >= 0 && box.bottom <= innerHeight, "Scrolled Save does not retain its actual stage/vessel context");
+    const visibleName = document.createRange();
+    visibleName.setStart(context.firstChild, 0);
+    visibleName.setEnd(context.firstChild, "Mash Tun".length);
+    check(context.textContent.startsWith("Mash Tun") && visibleName.getBoundingClientRect().right <= box.right,
+      "The actual vessel name is truncated behind the recipe-step text");
     check($("save").getAttribute("aria-describedby").includes("reading-destination"),
       "Save lost its full accessible destination");
     const save = $("save").getBoundingClientRect(), field = $("ph").getBoundingClientRect();
