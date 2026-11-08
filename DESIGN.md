@@ -118,8 +118,10 @@ steps show short summaries of actual entries, not invented completion states.
 At `1001px` and above, three reading groups occupy the left of a `2.2fr / 1fr`
 working grid. The right contains explicit recipe additions, a visible note
 form, and manual additions. Routine guidance follows the actual input fields;
-strike-water shortcuts and their shared amount/Save form stay together in
-the water-preparation step.
+HLT preparation and mash pH adjustment each keep shortcuts and their shared
+amount/Save form together. Initial salts are not promoted as mash adjustments.
+The HLT form has a local return-to-mash action. Detailed preferences and target
+explanations remain inside More rather than above the entry controls.
 
 Below the desktop boundary the work stacks vertically. The vessel and input
 jumps precede support material. At the `540px` boundary, compact navigation

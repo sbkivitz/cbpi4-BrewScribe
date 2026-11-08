@@ -201,6 +201,20 @@ try {
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")',
       "Paused logger did not reload");
     result = await suite("paused-restored");
+    result = await suite("water-flow-ready");
+    await click(result.point);
+    result = await suite("water-flow-hlt-entry");
+    await shot("logger-hlt-treatment-local");
+    await click(result.point);
+    result = await suite("water-flow-hlt-saved");
+    await click(result.point);
+    result = await suite("water-flow-mash-ready");
+    await click(result.point);
+    result = await suite("water-flow-mash-entry");
+    await shot("logger-mash-acid-local");
+    await click(result.point);
+    result = await suite("water-flow-mash-saved");
+    await shot("logger-mash-acid-receipt");
     result.checks += beforeReload;
     check(!pageErrors.length, pageErrors.join("; "));
     if (output) await writeFile(join(output, "logger-evidence.json"), JSON.stringify(result, null, 2));
@@ -469,9 +483,9 @@ try {
     await viewport(1280, 900);
     await evaluate('(async()=>{const s=await import("/__tests__/stages.js");await s.chooseWorksheet("mash_start");return true;})()');
     await waitFor('document.getElementById("composer").dataset.context==="manual:mash_start"', "Mash phase did not select");
-    const mash = await evaluate('(()=>{document.getElementById("phase-recording").scrollIntoView({block:"start"});const p=document.getElementById("ph").getBoundingClientRect(),a=document.getElementById("amount").getBoundingClientRect();return {ph:{top:p.top,bottom:p.bottom},amount:{top:a.top,bottom:a.bottom}};})()');
+    const mash = await evaluate('(async()=>{document.getElementById("phase-recording").scrollIntoView({block:"start"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const p=document.getElementById("ph").getBoundingClientRect(),a=document.getElementById("amount").getBoundingClientRect();return {ph:{top:p.top,bottom:p.bottom},amount:{top:a.top,bottom:a.bottom}};})()');
     check(mash.ph.top >= 0 && mash.ph.bottom <= 900 && mash.amount.top >= 0 && mash.amount.bottom <= 900,
-      "Mash pH and acid quantity are not visible in the same desktop phase viewport");
+      "Mash pH and acid quantity are not visible in the same desktop phase viewport: " + JSON.stringify(mash));
     await shot("mash-ph-and-addition");
     await evaluate('(async()=>{const s=await import("/__tests__/stages.js");await s.chooseWorksheet("strike_water");return true;})()');
     await waitFor('document.getElementById("composer").dataset.context==="manual:strike_water"', "Strike phase did not return");

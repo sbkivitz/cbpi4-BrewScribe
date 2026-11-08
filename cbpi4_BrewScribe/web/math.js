@@ -22,6 +22,10 @@ export function additionPreset(name) {
 }
 
 export function waterShortcutNames(stage, remembered = []) {
+  if (["mash", "mash_start", "mash_end"].includes(stage)) {
+    return [...new Set(["Lactic acid", "Phosphoric acid", ...remembered.filter(name =>
+      ["Lactic acid", "Phosphoric acid"].includes(additionPreset(name)?.name))])];
+  }
   return [...new Set([
     ...(stage === "strike_water" ? ["Campden tablet"] : []),
     ...(stage === "boil" ? ["Whirlfloc"] : []),

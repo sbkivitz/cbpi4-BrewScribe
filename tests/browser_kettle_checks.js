@@ -151,9 +151,10 @@ export async function runKettleCase(name) {
       ]};
       await saveRoles(roles);
       await host({recipe});
-      for (const [stage, id] of [["strike_water", roles.mash], ["mash_start", roles.boil], ["last_runnings", roles.hlt]]) {
+      for (const [stage, id] of [["strike_water", roles.hlt], ["mash_start", roles.boil], ["last_runnings", roles.hlt]]) {
         await choose(stage);
-        check($("vessel").value === id && $("vessel-status").textContent.includes("recipe"), "Recipe did not precede roles/names/direct-heating conventions");
+        check($("vessel").value === id && $("vessel-status").textContent.includes(stage === "strike_water" ? "role" : "recipe"),
+          "HLT preparation or the recipe's actual mash/receiving target was confused with a heating vessel");
       }
       recipe.steps[1].status = "A";
       await host({recipe});

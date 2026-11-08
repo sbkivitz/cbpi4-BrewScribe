@@ -176,7 +176,10 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <p id="ph-reminder-status" class="muted" role="status" hidden></p>
               <button id="retry-reminder" class="quiet" type="button" hidden>Retry reminder status</button>
               <div id="phase-water-shortcuts" hidden>
-                <p class="muted">Water-treatment shortcuts — record only what you actually use.</p>
+                <div class="treatment-context">
+                <p id="water-shortcuts-description" class="muted">Initial water treatments go in the HLT.</p>
+                <button id="open-water-preparation" class="quiet" type="button" title="Log initial water treatments in the HLT" hidden>HLT treatments</button>
+                </div>
               </div>
               <div class="reading-jumps" role="group" aria-label="Go to a reading">
                 <a id="jump-volume" class="secondary-link" href="#volume">Volume</a>
@@ -320,7 +323,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
           </div>
           <div id="secondary-entries" class="secondary-areas">
             <details id="additions-area">
-              <summary>Treatments &amp; additions</summary>
+              <summary id="additions-heading">Treatments &amp; additions</summary>
               <form id="addition-form" novalidate aria-label="Actual water or other addition">
                 <div class="save-row" id="addition-actions">
                   <button id="save-addition" type="submit" class="secondary" disabled aria-describedby="addition-destination">Save addition</button>
@@ -344,10 +347,11 @@ Isolated logger implementation for review; no analysis redesign or live install.
                 <p id="ingredient-shortcut-status" class="muted" role="status">Choices from More stay in your shortcuts on this browser for later brew days. Amounts and bottle strengths are not remembered.</p>
                 <label for="addition-name">Ingredient or product</label>
                 <input id="addition-name" maxlength="128" placeholder="Gypsum, DME, lactic acid (88%)...">
-                <p id="acid-strength-help" class="muted" hidden>For acid, include the bottle strength in the product name if known (for example, lactic acid 88%). If unknown, say “strength unknown”. BrewScribe never guesses strength or a dose.</p>
+                <p id="acid-strength-help" class="muted" hidden>Include bottle strength if known, e.g. lactic acid 88%. If unknown, write “strength unknown”. No strength or dose is inferred.</p>
                 <label for="amount">Amount added <span id="addition-unit-hint" class="optional">(g by default)</span></label>
                 <input id="amount" type="text" maxlength="128" placeholder="e.g. 3 g" autocomplete="off" spellcheck="false" aria-describedby="addition-quantity-preview">
                 <p id="addition-quantity-preview" class="muted" role="status" hidden></p>
+                <div id="addition-follow-actions" class="inline-return"></div>
                 <label id="custom-unit-label" class="checkbox-label" hidden><input id="custom-unit" type="checkbox"><span id="custom-unit-text"></span></label>
               </form>
             </details>

@@ -7,9 +7,12 @@ related_targets: []
 
 # Chronological brew-day journal
 
-Strike-water treatment entry is local to its ingredient shortcuts: selecting
-Gypsum keeps the shared amount and Save controls immediately nearby, with
-nearest scrolling only if they are not already visible.
+Water preparation and mash pH adjustment follow distinct physical jobs.
+Initial salts target the HLT role; mash acid adjustments follow measured pH
+and target the mash. Both keep shortcuts, amount and Save together, with
+nearest scrolling only if necessary. A local return action avoids scrolling
+back from HLT treatment to the mash view. Other ingredients stay available
+without crowding the default mash-acid choices.
 
 Mode: Operate. Desktop/laptop first; phone secondary. Scope is current/new
 recording, not post-brew analysis or equipment operation.

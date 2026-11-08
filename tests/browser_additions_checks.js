@@ -49,7 +49,7 @@ export async function runAdditionsCase(name) {
       $("phase-recording").contains($("entry-form")), "Additions still follow the entire reading worksheet");
     const campden = find("water-presets", "Campden tablet");
     check(!!campden && $("phase-water-shortcuts").contains(campden) &&
-      $("stage-guidance").textContent.includes("Campden"), "Campden is still hidden away from the strike description");
+      $("stage-guidance").textContent.includes("HLT"), "Campden is hidden away from the HLT preparation area");
     check($("volume-group").querySelector("legend").textContent === "Total volume" &&
       $("amount").labels[0].textContent.includes("Amount added") &&
       !find("water-presets", "Water") && !find("water-presets", "Extra water") &&

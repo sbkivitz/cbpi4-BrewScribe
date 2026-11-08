@@ -49,6 +49,10 @@ its screens, organization, or entire feature list in the redesign.
 - Provide a visible free-form note box in every recording step. An observation
   such as "Forgot to add Whirlfloc" is a note for that step, not proof of an
   ingredient addition.
+- Initial water additions are made in the HLT, not in the mash. Later lactic
+  acid adjustment is made in the mash after measuring pH. Keep these jobs and
+  vessel targets distinct, with local quantity/Save/receipt controls and no
+  trips to a distant section.
 - The human selected steps stacked chronologically down one page, with the
   current recording step expanded and earlier records available. Follow
   established human-computer interaction guidance rather than visual trends

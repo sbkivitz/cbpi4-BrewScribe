@@ -103,6 +103,10 @@ p { margin: .75rem 0; }
 #phase-recipe-plans p { margin-block: .35rem; }
 #phase-recipe-plans .ingredient-presets { margin-bottom: .35rem; }
 .draft-brief { color: var(--amber); background: var(--amber-soft); padding: .35rem .5rem; font-size: .85rem; margin-block: .35rem; }
+.inline-return:not(:empty) { margin-top: .5rem; }
+.treatment-context { display: flex; align-items: center; gap: .5rem; }
+.treatment-context > p { flex: 1 1 0; }
+.treatment-context > button { flex: 0 0 auto; padding-inline: .4rem; }
 #stage-actions { margin-top: 1rem; justify-content: space-between; }
 .composer #stage-title { font-size: 2rem; line-height: 1.2; font-weight: 700; }
 .stage-position { color: var(--muted); font-size: .85rem; margin: 0 0 .5rem; }

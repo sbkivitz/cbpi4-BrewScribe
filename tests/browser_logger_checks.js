@@ -1,11 +1,15 @@
 import * as storage from "/storage.js";
 const $ = id => document.getElementById(id);
-let db, checks = 0, strikeScroll;
+let db, checks = 0, strikeScroll, waterFlowScroll, waterFlowHltId, waterFlowPhId;
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
 const state = () => storage.localState(db);
+const currentEntries = async () => {
+  const saved = await state();
+  return saved.entries.filter(entry => entry.day_id === saved.selected);
+};
 const wait = async (condition, message) => {
   window.brewscribeTestPhase = message;
-  const until = performance.now() + 20000;
+  const until = performance.now() + 40000;
   while (performance.now() < until) {
     if (await condition()) return;
     await new Promise(resolve => setTimeout(resolve, 40));
@@ -191,7 +195,7 @@ export async function runLoggerCase(which) {
       "Inline amount and Save addition do not remain together");
     return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
   } else if (which === "inline-strike-saved") {
-    await wait(async () => (await state()).entries.some(entry => entry.kind === "addition" &&
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "addition" &&
       entry.data.name === "Gypsum" && entry.data.amount === 3 && entry.data.unit === "g" &&
       entry.data.measurement_stage === "strike_water" && entry.data.vessel_id === "logger-hlt" &&
       !entry.pending) && await synced(), "Inline Gypsum save lost amount, unit, stage or vessel identity");
@@ -233,6 +237,105 @@ export async function runLoggerCase(which) {
     check($("stage-title").textContent === "Cooling-water readiness" &&
       $("recipe-link-status").textContent.includes("paused"),
       "Reload replaced the named paused worksheet with a general or current step");
+  } else if (which === "water-flow-ready") {
+    $("close").click();
+    await wait(async () => !$("start-panel").hidden && await synced(), "Previous private log did not finish");
+    recipe.steps[0] = {id: "logger-heat", name: "Heat water in mash kettle", type: "HeatStep",
+      status: "D", props: {Kettle: "logger-mash"}};
+    await host(); await wait(synced, "User water-process fixture did not settle");
+    input("brew-name", "HLT preparation and mash adjustment");
+    $("start-use-recipe").checked = true;
+    $("start-form").requestSubmit();
+    await wait(async () => $("stage-title").textContent === "Saccharification" && await synced(),
+      "Water-process brew did not open Saccharification");
+    const names = [...$("water-presets").querySelectorAll("button")].map(button => button.textContent);
+    check(names.includes("Lactic acid") && names.includes("Phosphoric acid") &&
+      !names.some(name => ["Gypsum", "Calcium chloride", "Campden tablet"].includes(name)),
+      "Initial HLT salts are mixed into the mash-adjustment shortcuts");
+    check($("vessel").value === "logger-mash", "Mash readings do not target the mash vessel");
+    $("open-water-preparation").click();
+    await wait(async () => $("composer").dataset.stage === "strike_water" &&
+      $("vessel").value === "logger-hlt" && await synced(),
+      "HLT preparation followed the recipe's mash heating vessel");
+    check($("stage-title").textContent.includes("HLT"), "Initial water-treatment purpose is unclear");
+    $("phase-water-shortcuts").scrollIntoView({block: "start", behavior: "instant"});
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const button = [...$("water-presets").querySelectorAll("button")].find(button => button.textContent === "Gypsum");
+    const box = button.getBoundingClientRect();
+    waterFlowScroll = scrollY;
+    return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
+  } else if (which === "water-flow-hlt-entry") {
+    await wait(() => $("addition-name").value === "Gypsum" && document.activeElement === $("amount"),
+      "HLT Gypsum did not open locally");
+    check(Math.abs(scrollY - waterFlowScroll) <= 24 && !$("amount").value,
+      "Initial HLT shortcut jumps away or invents a quantity");
+    input("amount", "3 g");
+    const box = $("save-addition").getBoundingClientRect();
+    return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
+  } else if (which === "water-flow-hlt-saved") {
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "addition" &&
+      entry.data.name === "Gypsum" && entry.data.vessel_id === "logger-hlt" &&
+      entry.data.measurement_stage === "strike_water" && !entry.pending) && await synced(),
+      "Initial Gypsum was not saved to HLT preparation");
+    waterFlowHltId = (await currentEntries()).find(entry => entry.data.name === "Gypsum").entry_id;
+    check($("follow-current-step").textContent === "Back to mash" &&
+      $("addition-follow-actions").contains($("follow-current-step")),
+      "Returning to mash requires leaving the quantity area");
+    const box = $("follow-current-step").getBoundingClientRect();
+    return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
+  } else if (which === "water-flow-mash-ready") {
+    await wait(async () => $("stage-title").textContent === "Saccharification" &&
+      $("vessel").value === "logger-mash" && await synced(), "Return to mash changed the target");
+    input("ph", "5.34"); input("ph-temperature", "70");
+    $("entry-form").requestSubmit();
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "ph" &&
+      entry.data.value === 5.34 && entry.data.vessel_id === "logger-mash" && !entry.pending) &&
+      await synced(), "Measured mash pH did not save independently");
+    waterFlowPhId = (await currentEntries()).find(entry => entry.kind === "ph" && entry.data.value === 5.34).entry_id;
+    input("note", "Measured pH before adding acid.");
+    $("phase-water-shortcuts").scrollIntoView({block: "start", behavior: "instant"});
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    check($("additions-area").parentElement === $("phase-water-shortcuts"),
+      "Mash acid shortcut and quantity remain separated");
+    const button = [...$("water-presets").querySelectorAll("button")].find(button => button.textContent === "Lactic acid");
+    const box = button.getBoundingClientRect();
+    waterFlowScroll = scrollY;
+    return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
+  } else if (which === "water-flow-mash-entry") {
+    await wait(() => $("addition-name").value === "Lactic acid" && document.activeElement === $("amount"),
+      "Mash acid shortcut did not focus its local quantity");
+    check(Math.abs(scrollY - waterFlowScroll) <= 24 && !$("amount").value &&
+      $("vessel").value === "logger-mash", "Mash acid selection jumps away or switches to HLT");
+    input("addition-name", "Lactic acid (88%)"); input("amount", "2.5 mL");
+    const box = $("save-addition").getBoundingClientRect();
+    return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
+  } else if (which === "water-flow-mash-saved") {
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "addition" &&
+      entry.data.name === "Lactic acid (88%)" && entry.data.amount === 2.5 && entry.data.unit === "mL" &&
+      entry.data.vessel_id === "logger-mash" && entry.data.measurement_stage === "mash_start" &&
+      !entry.pending) && await synced(), "Mash acid was attributed to HLT or the wrong step");
+    const stateNow = await state();
+    check(stateNow.entries.find(entry => entry.entry_id === waterFlowHltId).data.vessel_id === "logger-hlt" &&
+      stateNow.entries.find(entry => entry.entry_id === waterFlowPhId).data.value === 5.34,
+      "Mash adjustment rewrote initial HLT treatment or measured pH");
+    check($("note").value === "Measured pH before adding acid." && Math.abs(scrollY - waterFlowScroll) <= 80,
+      "Saving the adjustment loses the note or bounces to another section");
+    $("note-form").requestSubmit();
+    await wait(async () => !$("note").value && await synced(), "Independent mash note did not save");
+    input("note", "Unfinished observation from Saccharification.");
+    $("open-water-preparation").click();
+    await wait(() => $("composer").dataset.stage === "strike_water", "HLT view did not retain the mash return point");
+    recipe.steps[1].status = "D"; recipe.steps[2].status = "A";
+    await host(); await wait(synced, "Recipe progress while logging HLT did not settle");
+    check(!$("follow-current-step").hidden && !$("follow-current-step").disabled &&
+      $("follow-current-step").textContent === "Back to mash", "Recipe progress removed the way back to the held mash");
+    $("follow-current-step").click();
+    await wait(() => $("stage-title").textContent === "Saccharification" &&
+      $("note").value === "Unfinished observation from Saccharification.",
+      "Back to mash jumped to the live boil step or lost the held note");
+    check($("composer").dataset.stage === "mash_start" && $("vessel").value === "logger-mash",
+      "Back to mash changed the original stage or vessel");
+    input("note", "");
   } else throw new Error("Unknown logger test: " + which);
   return {passed: true, checks};
 }

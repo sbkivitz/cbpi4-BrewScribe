@@ -40,6 +40,7 @@ let reportView = {key: "", dayId: "", loaded: false, blocked: false, offline: fa
 let reportTimer;
 let reportResizeObserver;
 let followingRecipe = false, recipeFollowNotice = "";
+let waterReturnContext;
 const activeReadingPointers = new Set();
 const renderKeys = new Map();
 const readingControls = new Map();
@@ -59,7 +60,7 @@ const lifecycleLabels = {
 };
 const stepStates = {I: "not started", A: "active", S: "stopped", D: "done", E: "error"};
 const manualCheckpoints = [
-  {id: "strike_water", name: "Strike water", guidance: "Prepare strike water. Record Campden, salts or acid actually used; shortcuts never choose a dose."},
+  {id: "strike_water", name: "HLT water prep", guidance: "Initial water treatments go in the HLT. Record only what you added; shortcuts never choose a dose."},
   {id: "mash_start", name: "Early mash", guidance: "Check mash pH about 15 minutes after mixing grain and water, not immediately at dough-in."},
   {id: "mash_end", name: "End of mash", guidance: "Check mash pH again before mash-out or transfer."},
   {id: "first_runnings", name: "First runnings",
@@ -160,7 +161,7 @@ function updatePhaseLayout() {
   $("phase-recipe-plans").hidden = !expectedHops.length && !expectedFinings.length;
   const primary = $(hopPhase ? "hops-area" : "additions-area");
   const secondary = $(hopPhase ? "additions-area" : "hops-area");
-  const primaryHost = $(phase === "strike_water" && !hopPhase ? "phase-water-shortcuts" : "phase-additions-slot");
+  const primaryHost = $(phase && !hopPhase ? "phase-water-shortcuts" : "phase-additions-slot");
   if (primary.parentElement !== primaryHost) {
     const focused = document.activeElement;
     primaryHost.append(primary);
@@ -171,7 +172,9 @@ function updatePhaseLayout() {
   if (!$("additions-area").open && document.body.dataset.editingForm === "addition-form") {
     delete document.body.dataset.editingForm;
   }
-  const support = ["stage-guidance", "ph-reminder-status", "retry-reminder", "phase-water-shortcuts"].map($);
+  const support = (phase === "mash"
+    ? ["phase-water-shortcuts", "stage-guidance", "ph-reminder-status", "retry-reminder"]
+    : ["stage-guidance", "ph-reminder-status", "retry-reminder", "phase-water-shortcuts"]).map($);
   const desktop = matchMedia("(min-width: 1001px)").matches;
   const historyHost = desktop ? $("composer").querySelector(".section-heading") : $("stage-actions");
   if ($("jump-history").parentElement !== historyHost) historyHost.append($("jump-history"));
@@ -200,10 +203,22 @@ function updatePhaseLayout() {
   }
   const host = phase ? $("phase-water-shortcuts") : $("addition-shortcuts");
   if ($("water-presets").parentElement !== host) host.append($("water-presets"));
-  if (phase === "strike_water" && !hopPhase && $("water-presets").nextElementSibling !== primary) {
+  if (phase && !hopPhase && $("water-presets").nextElementSibling !== primary) {
     primary.before($("water-presets"));
   }
   $("phase-water-shortcuts").hidden = !phase;
+  setText("water-shortcuts-description", phase === "mash"
+    ? "Mash pH first, then acid actually added."
+    : "Initial water treatments — HLT, not the mash.");
+  $("open-water-preparation").hidden = phase !== "mash" || !canRecord;
+  $("open-water-preparation").disabled = saving;
+  setText("additions-heading", phase === "strike_water" ? "Initial HLT water treatment"
+    : phase === "mash" ? "Mash pH adjustment" : "Treatments & additions");
+  const live = availableRecipe(recipeForFollowing) ? currentRecipeContext(recipeForFollowing) : {};
+  const heldMash = waterReturnContext?.dayId === selected;
+  const returnToMash = phase === "strike_water" && (heldMash || ["mash", "mash_start", "mash_end"].includes(live.stage));
+  const followHost = $(returnToMash ? "addition-follow-actions" : "stage-actions");
+  if ($("follow-current-step").parentElement !== followHost) followHost.append($("follow-current-step"));
   setText("jump-addition", hopPhase ? "Hops" : "Additions");
   $("jump-addition").href = hopPhase ? "#hop-name" : "#addition-name";
   const order = phase === "mash" ? ["ph", "volume", "gravity"] : ["volume", "gravity", "ph"];
@@ -234,11 +249,14 @@ function renderIngredientShortcuts(state) {
             await render();
             if (vesselChoiceKey(selected, contextId()) !== target) return;
             $("more-ingredients").open = false;
-            setText("ingredient-shortcut-status", `${name} is now in your shortcuts for later brew days on this browser. No amount or bottle strength was remembered.`);
+            setText("ingredient-shortcut-status", waterTreatmentPhase() === "mash" &&
+              !waterShortcutNames("mash", [name]).includes(name)
+              ? `${name} is remembered for HLT water preparation. This entry still targets the vessel shown above.`
+              : `${name} is remembered on this browser. No amount or bottle strength was remembered.`);
           }
 
           updateDraftNotice();
-          focusReading($("amount"), waterTreatmentPhase() === "strike_water" ? "nearest" : "center");
+          focusReading($("amount"), waterTreatmentPhase() ? "nearest" : "center");
         }, $("addition-form")));
         container.append(button);
       }
@@ -304,6 +322,7 @@ function renderRecipeAdditions(entries) {
 
 function contextLabel() {
   const stage = recordingPrompt?.measurement_stage || manualStage?.id;
+  if (stage === "strike_water") return stageName(stage);
   return recordingPrompt ? `${recordingPrompt.step_name}${stage && recordingPrompt.step_name !== stageName(stage) ? ` / ${stageName(stage)}` : ""}`
     : manualStage?.name || followingStep?.name || "General entry";
 }
@@ -352,7 +371,8 @@ function restoreDraft() {
   for (const id of ["gravity-temperature", "ph-temperature"]) {
     if (!$(id).value) $(`${id}-unit`).value = preferredTemperatureUnit;
   }
-  waterUnitDefault = draft?.waterUnit || "g";
+  waterUnitDefault = draft?.waterUnit || (waterTreatmentPhase() === "mash" ? "mL" : "g");
+  if (waterTreatmentPhase() === "mash" && !$("amount").value && !$("addition-name").value) waterUnitDefault = "mL";
   quantityGuard = draft?.quantityGuard || "";
   quantityOriginUnit = draft?.quantityOriginUnit || "";
   quantityExplicitUnits = {...draft?.quantityExplicitUnits};
@@ -410,7 +430,7 @@ function updateStageNavigation(entries) {
   setText("stage-position", recipeHeading
     ? `${earlier ? "EARLIER RECIPE STEP" : "CURRENT RECIPE STEP"}${index >= 0 ? ` · ${manualCheckpoints[index].name}` : ""}`
     : index < 0 ? recordingPrompt || followingStep ? "CURRENT RECIPE STEP" : "GENERAL ENTRY" : `STAGE ${index + 1} OF ${manualCheckpoints.length}`);
-  setText("stage-title", recipeHeading ? followingStep.name
+  setText("stage-title", id === "strike_water" ? stageName(id) : recipeHeading ? followingStep.name
     : index < 0 ? (recordingPrompt?.step_name || followingStep?.name || "General entry") : manualCheckpoints[index].name);
   $("previous-stage").disabled = !canRecord || saving || !navigation.previous;
   $("next-stage").disabled = !canRecord || saving || !navigation.next;
@@ -576,6 +596,10 @@ function resolveVessel(state) {
       ? {id, reason: "Your explicit choice, remembered for this log and stage."}
       : {id: "", reason: id ? "Your previously chosen vessel is no longer configured. Choose the actual vessel."
         : "Choose the actual vessel for this checkpoint."};
+  }
+  if (stage === "strike_water") {
+    // Water preparation follows the HLT role, not a recipe's heating vessel.
+    return defaultVessel({vessels, stage, roles: state.equipmentRoles});
   }
   const mashOutHeater = stage === "mash_end" && followingStep?.type !== "MashStep" &&
     recipeStepPhase(followingStep) === "mash_out";
@@ -1120,6 +1144,8 @@ function updateFields() {
   }
   renderFlowTrend();
   setText("save", saving ? "Saving..." : "Save readings");
+  setText("save-addition", saving ? "Saving..." : waterTreatmentPhase() === "mash"
+    ? "Save mash adjustment" : waterTreatmentPhase() === "strike_water" ? "Save HLT treatment" : "Save addition");
   const vessel = vessels.find(item => item.id === $("vessel").value);
   setText("volume-number-unit", `(${unit($("volume-unit").value)})`);
   setText("gravity-number-unit", `(${$("scale").value === "sg" ? "SG" : $("scale").value === "brix" ? "°Bx" : "choose scale"})`);
@@ -1397,10 +1423,16 @@ function renderRecipeConnection(state, day) {
   $("stop-following").disabled = saving || !followingRecipe;
   $("unlink-recipe").hidden = $("stop-following").hidden;
   $("unlink-recipe").disabled = saving;
-  $("follow-current-step").hidden = !same || (followingRecipe && !recipeFollowNotice);
+  const heldMash = waterTreatmentPhase() === "strike_water" && waterReturnContext?.dayId === selected;
+  $("follow-current-step").hidden = !heldMash && (!same || (followingRecipe && !recipeFollowNotice));
   const liveTarget = currentRecipeContext(loaded || {});
-  $("follow-current-step").disabled = saving || !!liveTarget.warning;
-  setText("follow-current-step", liveTarget.step ? `Follow ${liveTarget.step.name}` : "Follow current recipe step");
+  $("follow-current-step").disabled = saving || !heldMash && !!liveTarget.warning;
+  const returnToMash = waterTreatmentPhase() === "strike_water" &&
+    (heldMash || ["mash", "mash_start", "mash_end"].includes(liveTarget.stage));
+  setText("follow-current-step", returnToMash ? "Back to mash"
+    : liveTarget.step ? `Follow ${liveTarget.step.name}` : "Follow current recipe step");
+  $("follow-current-step").title = returnToMash
+    ? `Return to ${heldMash ? waterReturnContext.label : liveTarget.step.name}. This only changes the recording view.` : "";
   setText("recipe-link-status", activeRecipeLink?.recipe
     ? `Recipe: ${activeRecipeLink.recipe.name || "(unnamed)"}.${activeRecipeLink.pending ? " Link saved here; waiting for confirmation." : ""}${recipeFollowNotice ? ` ${recipeFollowNotice}` : followingRecipe ? " Following recipe steps automatically." : ""}`
     : availableRecipe(loaded) ? `CraftBeerPi has "${loaded.name || "(unnamed)"}" open. Confirm it once to follow this brew day.`
@@ -2355,7 +2387,8 @@ async function saveEntries(kinds, recipeAddition) {
       if (kinds.includes("gravity")) $("atc-range").checked = false;
       if (kinds.includes("addition") && !recipeAddition) {
         $("confirm-mash-target").checked = false;
-        waterUnitDefault = "g"; quantityGuard = ""; quantityOriginUnit = ""; presetOnlyName = ""; $("custom-unit").checked = false;
+        waterUnitDefault = waterTreatmentPhase() === "mash" ? "mL" : "g";
+        quantityGuard = ""; quantityOriginUnit = ""; presetOnlyName = ""; $("custom-unit").checked = false;
       }
       stashDraft(false);
       const names = entries.map((entry, index) => {
@@ -2535,7 +2568,24 @@ async function resumeRecipeFollowing() {
   if (target.warning) throw new Error(target.warning);
   await chooseContext(target.prompt, manualCheckpoints.find(stage => stage.id === target.stage), true, true);
 }
-$("follow-current-step").addEventListener("click", () => run(resumeRecipeFollowing));
+$("follow-current-step").addEventListener("click", () => run(async () => {
+  if (waterTreatmentPhase() !== "strike_water" || waterReturnContext?.dayId !== selected) {
+    return resumeRecipeFollowing();
+  }
+  const previous = waterReturnContext;
+  const live = currentRecipeContext(recipeForFollowing || {}, recipePrompts);
+  const resume = previous.followRecipe && previous.recipeLinkId === activeRecipeLink?.entry_id &&
+    previous.step?.id === live.step?.id;
+  await chooseContext(previous.prompt, previous.stage, true, resume);
+  if (!resume && previous.step && previous.recipeLinkId === activeRecipeLink?.entry_id) {
+    followingStep = previous.step;
+    await rememberContext(db, selected, {stage_id: previous.stage?.id || "",
+      prompt_id: previous.prompt?.prompt_id || "", recipe_step_id: previous.step.id,
+      recipe_link_id: previous.recipeLinkId, follow_recipe: false});
+    await render();
+  }
+  waterReturnContext = undefined;
+}));
 $("confirm-recipe").addEventListener("click", () => run(async () => {
   const state = await localState(db);
   if (!availableRecipe(state.recipe)) throw new Error("Load a brewing recipe in CraftBeerPi first.");
@@ -2597,6 +2647,12 @@ $("jump-addition").addEventListener("click", event => {
   focusReading(recipeChoice ? $("recipe-hop-choices").querySelector("button:not(:disabled)") ||
     $("other-hops").querySelector("summary") : $(hops ? "hop-name" : "addition-name"));
 });
+$("open-water-preparation").addEventListener("click", () => run(async () => {
+  waterReturnContext = {dayId: selected, label: contextLabel(), prompt: recordingPrompt,
+    stage: manualCheckpoints.find(stage => stage.id === (recordingPrompt?.measurement_stage || manualStage?.id)),
+    step: followingStep, recipeLinkId: activeRecipeLink?.entry_id, followRecipe: followingRecipe};
+  await chooseContext(undefined, manualCheckpoints.find(stage => stage.id === "strike_water"), true);
+}));
 function openNoteEntry() {
   if (!canRecord || saving) return;
   focusReading($("note"));
@@ -2874,7 +2930,8 @@ $("step-support").insertBefore($("notes-area"), $("phase-additions-slot"));
 $("phase-recording").append($("entry-form"), $("step-support"));
 $("addition-actions").after(document.querySelector('label[for="addition-name"]'), $("addition-name"),
   document.querySelector('label[for="amount"]'), $("amount"), $("addition-quantity-preview"),
-  $("custom-unit-label"), $("acid-strength-help"));
+  $("addition-follow-actions"), $("custom-unit-label"), $("acid-strength-help"));
+$("more-ingredients").append($("addition-target"), $("addition-context"), $("ingredient-shortcut-status"));
 for (const [bar, destination, status] of [
   ["reading-actions", "reading-destination", "save-status"],
   ["addition-actions", "addition-destination", "addition-save-status"],

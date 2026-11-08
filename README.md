@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.5`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.6`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -65,6 +65,18 @@ Strike-water ingredient shortcuts and their shared quantity/Save form stay
 together. Choosing Gypsum focuses the nearby amount field without centering
 the page on a distant form. No dose is supplied automatically, and returning
 to another recording step keeps the original shared form and draft behavior.
+
+The water-treatment workflow follows the human's brewing process. Initial
+Campden, salts and other water treatments belong to **HLT water preparation**,
+using the configured HLT role rather than a recipe's strike-heating kettle.
+Explicit vessel choices and historical entries are not overwritten.
+Saccharification presents measured pH and local acid-adjustment shortcuts,
+not initial HLT salt buttons. Other ingredients remain available through More.
+
+Both preparation and mash adjustment keep shortcuts, amount and Save together.
+The mash view has an explicit link to initial HLT treatment, and the HLT form
+provides a local Back to mash action. Detailed target/preference explanations
+are subordinate to the actual entry controls; notes remain visible.
 
 Temperature-source status is available through the existing protected API at
 `GET /api/temperature-status`, optionally with one `day_id`. It checks actual

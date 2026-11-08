@@ -15,11 +15,13 @@ test("strike water exposes Campden and remembered ingredients stay in primary sh
   for (const stage of ["", "strike_water", "mash", "pre_boil", "boil"]) {
     const primary = waterShortcutNames(stage, remembered);
     assert.ok(primary.includes("Phosphoric acid"));
-    assert.ok(primary.includes("Epsom salt"));
+    assert.equal(primary.includes("Epsom salt"), stage !== "mash");
     assert.equal(new Set(primary).size, primary.length);
     assert.ok(primary.every(name => waterAdditions.some(preset => preset.name === name)));
   }
   assert.deepEqual(remembered, original);
+  assert.deepEqual(waterShortcutNames("mash", ["Gypsum", "Calcium chloride", "Campden tablet"]),
+    ["Lactic acid", "Phosphoric acid"]);
 });
 
 test("close unit misses suggest corrections without saving them as custom units", () => {
