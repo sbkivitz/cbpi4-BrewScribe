@@ -184,6 +184,8 @@ try {
     result = await suite("fining-clear");
     result = await suite("notes-handoff");
     await shot("logger-note-and-reading-receipts");
+    result = await suite("chronological-notes");
+    await shot("logger-chronological-steps");
     result = await suite("pause");
     await shot("logger-paused-recipe");
     const beforeReload = result.checks;
@@ -449,7 +451,7 @@ try {
     const views = [];
     for (const width of [1280, 768, 390, 320]) {
       await viewport(width, 700);
-      const placement = await evaluate(`(()=>{const $=id=>document.getElementById(id);$("stage-title").scrollIntoView({block:"start"});const button=[...$("water-presets").querySelectorAll("button")].find(b=>b.textContent==="Campden tablet"),b=button.getBoundingClientRect(),g=$("stage-guidance").getBoundingClientRect();return {width:innerWidth,content:document.documentElement.scrollWidth,button:{top:b.top,bottom:b.bottom,width:b.width,height:b.height},guidance:{top:g.top,bottom:g.bottom}};})()`);
+      const placement = await evaluate(`(async()=>{const $=id=>document.getElementById(id);$("stage-title").scrollIntoView({block:"start"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const button=[...$("water-presets").querySelectorAll("button")].find(b=>b.textContent==="Campden tablet"),b=button.getBoundingClientRect(),g=$("stage-guidance").getBoundingClientRect();return {width:innerWidth,content:document.documentElement.scrollWidth,button:{top:b.top,bottom:b.bottom,width:b.width,height:b.height},guidance:{top:g.top,bottom:g.bottom}};})()`);
       check(placement.content <= width + 1 && placement.button.top >= 0 && placement.button.bottom <= 700 &&
         placement.guidance.top >= 0 && placement.guidance.bottom <= 700 &&
         placement.button.width >= 44 && placement.button.height >= 44,
@@ -718,7 +720,7 @@ try {
     const density = [];
     for (const width of [320,390,1280]) {
       await viewport(width, 1000);
-      density.push(await evaluate(`(()=>{for(const id of ["hops-area","notes-area","additions-area","more-ingredients","earlier-reminders","recipe-details"])document.getElementById(id).open=false;document.getElementById("composer").scrollIntoView({block:"start"});return {width:innerWidth,pageHeight:document.documentElement.scrollHeight,worksheetHeight:Math.round(document.getElementById("composer").getBoundingClientRect().height),recipeDetailsVisible:document.getElementById("recipe-work").checkVisibility()};})()`));
+      density.push(await evaluate(`(()=>{for(const id of ["hops-area","additions-area","more-ingredients","earlier-reminders","recipe-details"])document.getElementById(id).open=false;document.getElementById("composer").scrollIntoView({block:"start"});return {width:innerWidth,pageHeight:document.documentElement.scrollHeight,worksheetHeight:Math.round(document.getElementById("composer").getBoundingClientRect().height),recipeDetailsVisible:document.getElementById("recipe-work").checkVisibility()};})()`));
       await shot(`stage-work-${width}`);
     }
     console.log(JSON.stringify({density}));
@@ -735,7 +737,7 @@ try {
           if(kind==="readings")set("volume","20.125");
           if(kind==="addition"){$("additions-area").open=true;set("addition-name","Lactic acid, strength unknown");set("amount","2.5 mL");}
           if(kind==="hops"){$("hops-area").open=true;set("hop-name","Native packet");set("hop-amount","0.5 oz");}
-          if(kind==="note"){$("notes-area").open=true;set("note","Native phone receipt ${width}");}
+          if(kind==="note"){set("note","Native phone receipt ${width}");}
           const field=$({readings:"volume",addition:"amount",hops:"hop-amount",note:"note"}[kind]);
           field.scrollIntoView({block:"start",behavior:"instant"});
           await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
@@ -920,6 +922,7 @@ try {
   const diagnostic = await evaluate(`(async()=>{const f=document.getElementById("finished-report-frame"),s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);db.close();return {phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents,selected:state.selected,logTitle:document.getElementById("log-title")?.textContent,logChoice:document.getElementById("days")?.value,frame:f?{src:f.src,url:f.contentDocument?.URL,hidden:f.hidden,day:f.contentDocument?.querySelector("main[data-day-id]")?.dataset.dayId,error:document.getElementById("finished-report-error")?.textContent}:null};})()`).catch(() => null);
   if (diagnostic) diagnostic.reportResponses = responses.filter(response => response.url.includes("/summary/view")).map(({url,status,mimeType}) => ({url,status,mimeType}));
   if (diagnostic) diagnostic.networkFailures = networkFailures;
+  if (pageErrors.length) console.error(JSON.stringify({pageErrors}));
   if (output && diagnostic) await writeFile(join(output, "failure.json"), JSON.stringify(diagnostic, null, 2));
   if (diagnostic) console.error(JSON.stringify(diagnostic));
   if (pageErrors.length) console.error(JSON.stringify({pageErrors}));

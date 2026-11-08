@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-08T04:47:19.0118535Z",
+  "title": "Design System: BrewScribe",
+  "extensions": {
+    "colorMeta": {
+      "ink": {"role": "neutral", "displayName": "Green-black ink"},
+      "muted": {"role": "neutral", "displayName": "Muted green-gray"},
+      "accent": {"role": "primary", "displayName": "Working green"},
+      "paper": {"role": "neutral", "displayName": "Light paper"},
+      "surface": {"role": "neutral", "displayName": "White working surface"},
+      "surface-muted": {"role": "neutral", "displayName": "Soft green surface"},
+      "line": {"role": "neutral", "displayName": "Green-gray rule"},
+      "amber": {"role": "state", "displayName": "Amber warning ink"},
+      "amber-soft": {"role": "state", "displayName": "Pale amber warning"}
+    },
+    "typographyMeta": {
+      "display": {"displayName": "Open step", "purpose": "Current recording-step heading."},
+      "body": {"displayName": "Body", "purpose": "Ordinary working text."},
+      "label": {"displayName": "Field label", "purpose": "Explicit field identity and units."},
+      "reading": {"displayName": "Measured value", "purpose": "Desktop numeric readings."}
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": [
+      {"name": "desktop", "value": "1001px"},
+      {"name": "phone", "value": "540px"}
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary save",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The current form's explicit save action.",
+      "html": "<button class=\"ds-primary\">Save readings</button>",
+      "css": ".ds-primary{font:600 16px/1.35 system-ui;min-height:46px;padding:.65rem .75rem;border:1px solid var(--accent,#365b40);border-radius:6px;background:var(--accent,#365b40);color:#fff;cursor:pointer}.ds-primary:hover{background:#24432c}.ds-primary:focus-visible{outline:3px solid var(--accent,#365b40);outline-offset:3px}.ds-primary:disabled{opacity:.58;cursor:not-allowed}"
+    },
+    {
+      "name": "Secondary choice",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Explicit recipe quantities and secondary actions.",
+      "html": "<button class=\"ds-secondary\">Record Whirlfloc · 1 tablet</button>",
+      "css": ".ds-secondary{font:600 16px/1.35 system-ui;min-height:46px;padding:.65rem .75rem;border:1px solid var(--accent,#365b40);border-radius:6px;background:#fff;color:var(--accent,#365b40);cursor:pointer}.ds-secondary:hover{background:var(--surface-muted,#edf2eb)}.ds-secondary:focus-visible{outline:3px solid var(--accent,#365b40);outline-offset:3px}.ds-secondary:disabled{opacity:.58;cursor:not-allowed}"
+    },
+    {
+      "name": "Quiet action",
+      "kind": "button",
+      "description": "Nonprimary actions remain labeled and keyboard-operable.",
+      "html": "<button class=\"ds-quiet\">Clear</button>",
+      "css": ".ds-quiet{font:600 16px/1.35 system-ui;min-height:46px;padding:.65rem .75rem;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--accent,#365b40);text-decoration:underline;text-underline-offset:.2em;cursor:pointer}.ds-quiet:hover{background:var(--surface-muted,#edf2eb);border-color:var(--accent,#365b40)}.ds-quiet:focus-visible{outline:3px solid var(--accent,#365b40);outline-offset:3px}"
+    },
+    {
+      "name": "Measured value",
+      "kind": "input",
+      "refersTo": "reading-input",
+      "description": "Large direct entry with an explicit nearby unit.",
+      "html": "<label class=\"ds-label\">Gravity (SG)<input class=\"ds-reading\" type=\"text\" placeholder=\"1.050\"></label>",
+      "css": ".ds-label{display:block;font:600 16px/1.45 system-ui;color:var(--ink,#202d24)}.ds-reading{display:block;box-sizing:border-box;width:100%;min-height:48px;margin-top:.4rem;padding:.45rem .6rem;border:1px solid #879787;border-radius:6px;background:#fff;color:var(--ink,#202d24);font:600 24px/1.2 system-ui;font-variant-numeric:tabular-nums}.ds-reading:focus-visible{outline:3px solid var(--accent,#365b40);outline-offset:3px}"
+    },
+    {
+      "name": "Chronological step",
+      "kind": "nav",
+      "description": "A visible ordered recording-step heading and record summary.",
+      "html": "<div class=\"ds-step\"><button class=\"ds-step-button\" aria-expanded=\"false\">3. End of mash</button><span class=\"ds-step-count\">2 recorded entries</span></div>",
+      "css": ".ds-step{padding:0 1rem;border-top:1px solid var(--line,#d3ddd2);background:#fff}.ds-step-button{font:600 17.6px/1.35 system-ui;min-height:44px;padding:.15rem 0;border:1px solid transparent;background:transparent;color:var(--accent,#365b40);text-align:left;cursor:pointer}.ds-step-button:hover{background:var(--surface-muted,#edf2eb)}.ds-step-button:focus-visible{outline:3px solid var(--accent,#365b40);outline-offset:3px}.ds-step-count{margin-left:1rem;font:14px/1.45 system-ui;color:var(--muted,#536157)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Kitchen prep sheet",
+    "overview": "Green ink, white working surfaces and clearly grouped observations make this a tool for recording beside the brewing equipment. The chronology is visible; one recording step is open at a time. Its readings, recipe quantities and notes are the working content, not decorative statistics.\n\nThis document records the implemented isolated preview. The human selected the chronological structure; visual details remain provisional for human review. It does not authorize installation or claim an approved visual composition.",
+    "keyCharacteristics": [
+      "Familiar step names and recognizable recorded-entry summaries.",
+      "Readable numeric values with explicit units.",
+      "Distinct unsaved, local-save and server-receipt states.",
+      "Detailed setup and explanations subordinate to recording controls."
+    ],
+    "rules": [
+      {"name": "The Current Work Rule", "body": "Make the open step recognizable and keep its real controls exposed. Do not place essential current controls inside a closed disclosure merely to reduce the page height.", "section": "layout"}
+    ],
+    "dos": [
+      "Do keep actual quantities, units and destinations recognizable.",
+      "Do distinguish current work from earlier recorded entries.",
+      "Do keep free-form notes visible in the open step.",
+      "Do keep uncertainty visible without making every explanation primary."
+    ],
+    "donts": [
+      "Don't use a saved-state appearance for unrecorded fields.",
+      "Don't imply physical completion from a recording checkpoint.",
+      "Don't replace explicit recipe quantities with decorative metrics.",
+      "Don't hide the current form's essential controls to achieve density."
+    ]
+  }
+}

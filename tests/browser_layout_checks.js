@@ -18,7 +18,7 @@ try {
     ![...page.querySelectorAll("details:not([open])")].some(d => d.contains(node) && !d.querySelector("summary").contains(node));
   for (const width of [320, 390, 768, 1280]) {
     frame.width = width; frame.style.width = `${width}px`;
-    for (const id of ["hops-area", "other-hops", "additions-area", "notes-area"]) $(id).open = true;
+    for (const id of ["hops-area", "other-hops", "additions-area"]) $(id).open = true;
     await settle();
     check(page.documentElement.scrollWidth <= width + 1, `Horizontal overflow at ${width}`);
     for (const control of page.querySelectorAll("button,select,input:not([type=checkbox]),textarea,summary,a.secondary-link")) {
@@ -37,7 +37,7 @@ try {
       : groups[0].top < groups[1].top && groups[1].top < groups[2].top,
       "The phase readings lost their ordered desktop columns or narrow-screen stack");
     if (width === 1280) {
-      const additions = $("additions-area").getBoundingClientRect();
+      const additions = $("step-support").getBoundingClientRect();
       check(Math.abs(additions.top - $("entry-form").getBoundingClientRect().top) < 2 &&
         additions.left >= $("entry-form").getBoundingClientRect().right,
         "Water additions are not beside readings in the desktop logger");

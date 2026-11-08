@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.3`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.4`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -43,6 +43,23 @@ is removed. Matching IDs with altered content retain the original entry and retr
 New Whirlfloc/Whirfloc additions must be tablet finings, including submissions
 through manual Hops. Exact retries of previously accepted records do not rewrite
 or revalidate their historical product classification.
+
+The human-selected recording layout is a chronological journal. Open a step
+to record readings, additions and free-form notes; earlier steps retain short
+summaries of actual entries. These are recording checkpoints, not claims that
+the equipment completed a process. The open step exposes its note box without
+a disclosure. "Forgot to add Whirlfloc" is a note, never an ingredient receipt.
+Recipe hop and tablet-fining choices are both alongside the readings. Editing
+fields removes the prior success feedback without removing the saved entry.
+
+The interaction rationale follows
+[Nielsen's visibility, real-world order and recognition principles](https://www.nngroup.com/articles/ten-usability-heuristics/),
+[progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/),
+and the [W3C accordion and keyboard pattern](https://www.w3.org/WAI/ARIA/apg/patterns/accordion/).
+[GOV.UK's warning against hiding essential content](https://design-system.service.gov.uk/components/accordion/)
+is why current readings, recipe doses and notes remain exposed. These sources
+guide the design; they do not prove a universal best layout or replace human
+testing during a brew.
 
 Temperature-source status is available through the existing protected API at
 `GET /api/temperature-status`, optionally with one `day_id`. It checks actual

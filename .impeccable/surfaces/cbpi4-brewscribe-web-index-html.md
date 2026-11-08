@@ -5,35 +5,36 @@ primary_target: "cbpi4_BrewScribe/web/index.html"
 related_targets: []
 ---
 
-# Desktop-first brew-day logger
+# Chronological brew-day journal
 
-Mode: Operate. Scope: the current/new brew-day recording workflow, not a new
-post-brew analysis interface.
+Mode: Operate. Desktop/laptop first; phone secondary. Scope is current/new
+recording, not post-brew analysis or equipment operation.
 
-The primary job confirmed by the user is recording measurements, additions,
-and observations during brewing. Laptop/desktop is primary; phone is a distant
-second. Current brew handles starting and recording. Brew days stays read-only.
-The user authorized implementation on an isolated side branch and delegated
-design guidance to their prior answers; merge and installation are not approved.
+The human selected steps stacked down one page, with the current recording
+step expanded. Keep earlier actual entries recognizable in their step
+summaries; opening another step preserves drafts and never changes CraftBeerPi.
+The step order describes recording checkpoints, not proof of physical progress.
 
-Use the actual installed Impeccable 4.0.3 workflow. Its direction seed f38db544
-assigned candidate 3, Kitchen prep sheet: clear working columns, real units,
-and phase additions alongside readings. The direction is provisional for
-later human review, not a claim of approved visual fidelity.
+The open step exposes actual volume/gravity/pH with independent samples,
+both recipe hop and tablet-fining choices, and a visible free-form note box.
+"Forgot to add Whirlfloc" is a note, not a fining receipt. Planned dose buttons
+record only explicit clicks; no reminder implies an ingredient was added.
 
-Prior confirmed needs: explicit one-click recipe additions with manual Other;
-Whirlfloc as tablets, not hops; independent gravity/pH sample temperatures;
-correct configured-vessel identity; robust recipe following without moving
-drafts; explicit local versus server receipt status; retry-safe offline saves;
-all actionable reminders in CraftBeerPi; no equipment operation, fermentation,
-automatic brew start/finish, invented data, or second continuous temperature logger.
+This is a new composition within the actual Impeccable 4.0.3 Kitchen prep sheet
+world, seed f38db544: green ink, white working surfaces, aligned measurements,
+clear chronological headings, and honest save states. The human approved this
+structural direction; the working UI still needs human review. No approved
+visual comp or chosen QUALITY BAR card is claimed.
 
-Show temperature-log file availability and retained selection honestly before
-relying on a final archive. File data is not proof of valid sensor samples.
-Historical temperature recovery and new review graphs are deliberately deferred.
+HCI rationale: familiar process order and recognition instead of recall;
+nearby unsaved/local/server feedback; progressive disclosure only for details,
+not essential current controls; keyboard-operable step headings with explicit
+expanded state. See Nielsen's heuristics, W3C accordion/form grouping, and
+GOV.UK's cautions about hidden content. Research guides decisions, not a claim
+of a universally best layout or verified human usability.
 
-Review process: once demo-ready, run three independent parallel reviewers with
-isolated test data. Evaluate and accept or decline their findings with reasons.
-Repeat three bounded rounds, then present the working branch for human review,
-including any remaining issues. Passing tests or AI reviews are not perfection
-or human usability approval.
+Preserve configured vessel IDs, independent host-unit samples, recipe/manual
+choices and drafts, exact offline retries, manual start/finish, and read-only
+saved-day selection with date/time. Keep source-byte availability distinct
+from complete validated temperature data. No fermentation, second logger,
+inferred measurements, new analysis, merge or installation.

@@ -139,7 +139,7 @@ try {
     await sleep(50);
   };
   const save = async (kind, values) => {
-    if (kind !== "readings") $({addition: "additions-area", hops: "hops-area", note: "notes-area"}[kind]).open = true;
+    if (["addition", "hops"].includes(kind)) $({addition: "additions-area", hops: "hops-area"}[kind]).open = true;
     for (const [id, value] of Object.entries(values)) input(id, value);
     const before = (await manual()).map(e => e.entry_id);
     $(forms[kind]).requestSubmit();
@@ -347,7 +347,8 @@ try {
   check($("reading-errors").hidden && !$("reading-errors").textContent, "Clear retained the aggregate error summary");
   input("instrument", "refractometer");
   input("gravity", "12"); input("scale", "sg");
-  check($("gravity").placeholder.includes("SG") && !$("gravity").placeholder.includes("Brix"),
+  check($("gravity").placeholder === "1.050" && $("gravity-number-unit").textContent.includes("SG") &&
+    !$("gravity-number-unit").textContent.includes("Bx"),
     "Gravity's example contradicts its selected scale");
   await reject("readings", "gravity", /unit or scale changed/);
   check($("gravity-confirm-unit").hidden && $("gravity-error").textContent.includes("0.9 to 1.5") &&

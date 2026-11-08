@@ -78,6 +78,32 @@ p { margin: .75rem 0; }
 .tools-panel { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .5rem; }
 .tools-panel > summary { color: var(--accent); }
 .composer .section-heading { margin-bottom: .65rem; }
+.brew-sequence { margin-top: .5rem; }
+.sequence-help { margin-block: .25rem .5rem; }
+.brew-step-list { list-style: none; margin: 0; padding: 0; }
+.brew-step { border-top: 1px solid var(--line); padding: .65rem 1rem; background: #fff; }
+.brew-step:last-child { border-bottom: 1px solid var(--line); }
+.brew-step-heading { margin: 0; }
+.brew-step-button { width: 100%; min-height: 44px; padding: .15rem 0; background: transparent; color: var(--accent); border-color: transparent; text-align: left; font-size: 1.1rem; }
+.brew-step-button:hover:not(:disabled) { background: var(--surface-muted); color: var(--accent); }
+.brew-step-count { margin: 0; color: var(--muted); font-size: .875rem; }
+.brew-step-records { margin: .4rem 0 0; padding-left: 1.25rem; font-size: .875rem; }
+.brew-step-records li { margin-bottom: .25rem; overflow-wrap: anywhere; }
+.brew-step.current { padding: .3rem 1rem 1rem; border-top-color: var(--accent); }
+.brew-step.current > .brew-step-heading { display: none; }
+.brew-step.current > .brew-step-count { display: none; }
+.composer { padding: .25rem 0 0; min-width: 0; }
+.note-area { padding-block: .5rem; border-block: 1px solid var(--line); }
+.note-area h3 { margin: .25rem 0 .5rem; }
+.note-area form { padding: 0; }
+.note-area .save-row { position: static; margin-bottom: .5rem; }
+.note-area .muted { margin-block: .4rem; }
+.step-support, #phase-recipe-plans { min-width: 0; }
+#phase-recipe-plans > section { margin-bottom: .8rem; }
+#phase-recipe-plans p { margin-block: .35rem; }
+#phase-recipe-plans .ingredient-presets { margin-bottom: .35rem; }
+.draft-brief { color: var(--amber); background: var(--amber-soft); padding: .35rem .5rem; font-size: .85rem; margin-block: .35rem; }
+#stage-actions { margin-top: 1rem; justify-content: space-between; }
 .composer #stage-title { font-size: 2rem; line-height: 1.2; font-weight: 700; }
 .stage-position { color: var(--muted); font-size: .85rem; margin: 0 0 .5rem; }
 .composer #jump-history { border-color: transparent; padding-inline: 0; text-decoration: underline; background: transparent; }
@@ -139,11 +165,26 @@ input:disabled, select:disabled, textarea:disabled { background: #f1f3f0; color:
 #addition-actions, #hops-actions { position: static; margin-bottom: .75rem; }
 #phase-water-shortcuts .ingredient-presets { margin-block: .5rem .75rem; }
 @media (min-width: 1001px) {
+  .app-header { padding-block: .4rem; }
+  .app-header > div:first-child { display: flex; align-items: baseline; gap: .75rem; }
+  .app-header p { margin: 0; font-size: .875rem; }
+  main { padding-top: .55rem; }
+  .connection { padding-bottom: .35rem; margin-bottom: .4rem; }
+  .logger-health > #clock-warning { padding: .35rem .65rem; margin-bottom: .45rem; }
+  .capture-status { padding: .25rem .65rem; margin-bottom: .45rem; gap: .15rem .75rem; }
+  .capture-status summary { font-size: 1rem; padding-block: .2rem; }
+  .log-overview { margin-bottom: .4rem; }
+  .log-overview > .recipe-link-panel { grid-column: 1; margin: 0; }
+  .recipe-link-panel p { margin-block: 0; }
+  .brew-step { padding-block: 0; }
+  .brew-step-count { display: inline; }
+  .brew-step-button { min-height: 44px; }
+  .brew-step-heading { display: inline-block; margin-right: 1rem; }
   .reading-pair { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: end; }
   .reading-pair > div > label { font-size: .875rem; line-height: 1.3; }
   .reading-group #ph, .reading-group #gravity, .reading-group #volume { min-height: 48px; font-size: 1.5rem; line-height: 1.2; padding: .45rem .6rem; }
   .reading-pair #ph-temperature, .reading-pair #gravity-temperature { min-height: 48px; font-size: 1.1rem; line-height: 1.2; padding: .45rem .45rem; }
-  .composer .section-heading > .vessel-field { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .25rem .65rem; align-items: center; flex: 1 1 18rem; max-width: 24rem; margin: 0; }
+  .composer .section-heading > .vessel-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 1.4fr); gap: .25rem .65rem; align-items: center; flex: 1 1 18rem; max-width: 24rem; margin: 0; }
   .composer .section-heading > .vessel-field > * { grid-column: 1 / -1; }
   .composer .section-heading > .vessel-field > label:first-child { grid-column: 1; grid-row: 1; margin: 0; }
   .composer .section-heading > .vessel-field > select { grid-column: 2; grid-row: 1; }
@@ -316,7 +357,7 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
   .ingredient-presets button { flex-basis: calc(50% - .5rem); padding-inline: .5rem; }
   .save-row { gap: .25rem; }
   .save-context { flex-basis: 100%; order: 3; }
-  .save-brief { flex: 1 1 0; min-width: 0; }
+  .save-brief { flex: 0 0 auto; white-space: nowrap; }
   .save-row .save-status { font-size: .85rem; }
   .support-column > :first-child { grid-column: auto; }
   .actions button { flex: 1 1 100%; }

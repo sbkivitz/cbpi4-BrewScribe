@@ -1,13 +1,13 @@
 <!doctype html>
 <!--
-THESIS: A desktop-first working sheet for actual brew-day observations, not
-an instruction backlog or equipment-control dashboard.
+THESIS: A chronological brew-day journal: open a recording step, capture what
+actually happened, and continue down the page.
 OWN-WORLD: White work surfaces, dark green ink, restrained olive actions,
 aligned measurement columns, explicit units and receipt states.
-STORY: See the step and vessel, record a reading or addition, and know whether
-it is saved locally or received. Keep drafts when context changes.
-FIRST VIEWPORT: Compact brew header; readings beside phase additions;
-secondary setup behind Tools. Sticky actions never carry tall destination text.
+STORY: Earlier steps keep their records; the open step has readings, explicit
+recipe additions, and a visible free-form note box. Drafts are not receipts.
+FIRST VIEWPORT: Compact status above ordered steps; the expanded step pairs
+readings with recipe doses and notes. Detailed setup stays behind Tools.
 FORM: Kitchen prep sheet, candidate 3, Impeccable seed f38db544, operate mode.
 Isolated logger implementation for review; no analysis redesign or live install.
 -->
@@ -153,7 +153,12 @@ Isolated logger implementation for review; no analysis redesign or live install.
 
   <div id="brew-workspace" class="brew-workspace" hidden>
     <div class="record-column">
-      <section id="composer" class="card composer" aria-labelledby="stage-title" tabindex="-1">
+      <section id="brew-sequence" class="brew-sequence" aria-labelledby="sequence-title">
+        <h2 id="sequence-title" class="sr-only">Brew-day journal</h2>
+        <p class="muted sequence-help">Brew steps run top to bottom. Open any step to record what happened.</p>
+        <ol id="brew-step-list" class="brew-step-list"></ol>
+      </section>
+      <section id="composer" class="composer" aria-labelledby="stage-title" tabindex="-1">
         <div class="section-heading">
           <div><h2 id="stage-title" tabindex="-1">General entry</h2></div>
           <a id="jump-history" class="secondary-link" href="#history-heading">Recent entries</a>
@@ -214,7 +219,10 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <label id="confirm-mash-target-label" class="checkbox-label" hidden><input id="confirm-mash-target" type="checkbox"><span id="confirm-mash-target-text">I have checked the actual target vessel for this addition.</span></label>
             </div>
           <div id="phase-recording" class="phase-recording">
-          <div id="phase-additions-slot"></div>
+          <aside id="step-support" class="step-support" aria-label="Step additions and notes">
+            <div id="phase-recipe-plans" aria-label="Explicit recipe additions"></div>
+            <div id="phase-additions-slot"></div>
+          </aside>
           <form id="entry-form" novalidate aria-label="Volume, gravity and pH readings">
             <p class="sr-only">Record what you measured. Blank fields are not saved.</p>
             <p id="temperature-setting-status" class="notice" role="status" hidden></p>
@@ -225,6 +233,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <p id="reading-destination" class="save-destination"></p>
               <p id="save-status" class="save-status" role="status" aria-live="polite" aria-atomic="true"></p>
             </div>
+            <p id="draft-brief" class="draft-brief" role="status" hidden></p>
             <div id="reading-errors" class="field-error" role="alert" hidden></div>
             <div class="reading-groups">
             <fieldset id="volume-group" class="reading-group">
@@ -291,7 +300,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <div class="reading-pair">
                 <div>
                   <label for="ph">pH reading</label>
-                  <input id="ph" type="number" inputmode="decimal" min="0" max="14" step="any" placeholder="e.g. 5.35" aria-describedby="ph-help">
+                  <input id="ph" type="number" inputmode="decimal" min="0" max="14" step="any" placeholder="5.35" aria-describedby="ph-help">
                 </div>
                 <div>
                   <label for="ph-temperature">Sample temperature <span id="ph-temperature-unit-label"></span> <span class="optional">(optional)</span></label>
@@ -309,7 +318,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
             </div>
           </form>
           </div>
-          <div class="secondary-areas">
+          <div id="secondary-entries" class="secondary-areas">
             <details id="additions-area">
               <summary>Treatments &amp; additions</summary>
               <form id="addition-form" novalidate aria-label="Actual water or other addition">
@@ -325,6 +334,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
                   <p id="recipe-addition-instruction" class="muted" hidden></p>
                   <div id="recipe-addition-choices" class="ingredient-presets"></div>
                   <p id="recipe-addition-status" class="muted" role="status"></p>
+                  <p id="recipe-addition-receipt" class="save-status" role="status"></p>
                 </section>
                 <div id="addition-shortcuts"><div id="water-presets" class="ingredient-presets" role="group" aria-label="Common water additions"></div></div>
                 <details id="more-ingredients"><summary>More ingredient shortcuts</summary>
@@ -349,6 +359,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
                   <p id="recipe-hop-instruction" class="muted" hidden></p>
                   <div id="recipe-hop-choices" class="ingredient-presets"></div>
                   <p id="recipe-hop-status" class="muted" role="status"></p>
+                  <p id="recipe-hop-receipt" class="save-status" role="status"></p>
                 </section>
                 <p id="hops-destination" class="save-destination"></p>
                 <p id="hops-save-status" class="save-status" role="status" aria-live="polite"></p>
@@ -368,18 +379,19 @@ Isolated logger implementation for review; no analysis redesign or live install.
                 </details>
               </form>
             </details>
-            <details id="notes-area">
-              <summary>Notes</summary>
+            <section id="notes-area" class="note-area" aria-labelledby="note-heading">
+              <h3 id="note-heading">Note for this step</h3>
               <form id="note-form" novalidate aria-label="Stage note">
                 <div class="save-row" id="note-actions">
                   <button id="save-note" type="submit" class="secondary" disabled aria-describedby="note-destination">Save note</button>
                   <p id="note-destination" class="save-destination"></p>
                   <p id="note-save-status" class="save-status" role="status" aria-live="polite"></p>
                 </div>
-                <label for="note">Note<textarea id="note" rows="4" maxlength="4000" placeholder="What is worth remembering?"></textarea></label>
+                <p id="note-draft-state" class="draft-brief" role="status" hidden></p>
+                <label for="note">What happened?<textarea id="note" rows="3" maxlength="4000" placeholder="Forgot to add Whirlfloc, took a sample, changed a hose..."></textarea></label>
                 <p class="muted">Notes keep this stage or checkpoint, but do not require a vessel.</p>
               </form>
-            </details>
+            </section>
           </div>
           <details id="recipe-details" class="recipe-disclosure"><summary>Recipe details &amp; history</summary></details>
           </fieldset>

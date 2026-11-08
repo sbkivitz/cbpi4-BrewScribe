@@ -46,6 +46,13 @@ its screens, organization, or entire feature list in the redesign.
   approval.
 - Start the redesign from the user's jobs, not assumptions about the old UI.
 - Current brew handles current/new brewing; Brew days is strictly for review.
+- Provide a visible free-form note box in every recording step. An observation
+  such as "Forgot to add Whirlfloc" is a note for that step, not proof of an
+  ingredient addition.
+- The human selected steps stacked chronologically down one page, with the
+  current recording step expanded and earlier records available. Follow
+  established human-computer interaction guidance rather than visual trends
+  alone; make the result natural and intuitive through human review.
 - Show meaningful temperature-versus-time graphs for each kettle and other
   meaningful recorded brew-day information.
 - Use the actual installed Impeccable skill, not a substitute.

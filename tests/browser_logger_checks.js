@@ -49,7 +49,7 @@ export async function runLoggerCase(which) {
     const hidden = fixtureBanner.hidden;
     fixtureBanner.hidden = true;
     try {
-      for (const id of ["volume", "gravity", "ph", "gravity-temperature", "ph-temperature", "save", "quick-note"]) {
+      for (const id of ["volume", "gravity", "ph", "gravity-temperature", "ph-temperature", "save", "quick-note", "note"]) {
         const box = $(id).getBoundingClientRect();
         check(box.top >= 0 && box.bottom <= innerHeight, `${id} is outside the first ${innerWidth}x${innerHeight} viewport`);
       }
@@ -118,8 +118,8 @@ export async function runLoggerCase(which) {
   } else if (which === "notes-handoff") {
     input("volume", "7.65");
     $("quick-note").click();
-    check($("notes-area").open && document.activeElement === $("note"),
-      "First-screen Notes action did not open and focus the independent form");
+    check($("note").checkVisibility() && document.activeElement === $("note"),
+      "First-screen Notes action did not focus the visible independent form");
     input("note", "Private note with an unfinished volume");
     $("note-form").requestSubmit();
     await wait(async () => !$("note").value && document.body.dataset.editingForm === "entry-form" &&
@@ -127,6 +127,8 @@ export async function runLoggerCase(which) {
     check($("volume").value === "7.65" && getComputedStyle($("reading-actions")).visibility === "visible",
       "Note completion hides remaining readings or discards their draft");
     input("note", "A second private note");
+    check(!$("note-save-status").textContent && !$("note-save-status-brief").textContent &&
+      !$("note-draft-state").hidden, "An old Synced receipt appears to acknowledge the new unsaved note");
     check(document.body.dataset.editingForm === "note-form" &&
       getComputedStyle($("reading-actions")).visibility === "hidden",
       "Typing another note exposes the wrong reading Save");
@@ -134,6 +136,31 @@ export async function runLoggerCase(which) {
     await wait(async () => !$("note").value && await synced(), "Second independent note did not save");
     $("entry-form").requestSubmit();
     await wait(async () => !$("volume").value && await synced(), "Retained volume draft did not save");
+  } else if (which === "chronological-notes") {
+    const expected = ["strike_water", "mash_start", "mash_end", "first_runnings", "last_runnings",
+      "pre_boil", "boil", "post_boil", "transfer"];
+    check([...$("brew-step-list").children].map(item => item.dataset.step).join() === expected.join(),
+      "The journal does not present recording steps in chronological order");
+    const additions = (await state()).entries.filter(entry => entry.kind === "addition").length;
+    for (const stage of expected) {
+      const row = [...$("brew-step-list").children].find(item => item.dataset.step === stage);
+      row.querySelector("button").click();
+      await wait(async () => (await state()).selectedContexts[(await state()).selected]?.stage_id === stage &&
+        row.getAttribute("aria-current") === "step" && await synced(), "Chronological step did not open: " + stage);
+      check($("note").checkVisibility() && row.contains($("note")) &&
+        $("notes-area").tagName === "SECTION", "The note box is hidden or absent in step " + stage);
+      input("vessel", "");
+      const text = stage === "boil" ? "Forgot to add Whirlfloc." : `Private observation for ${stage}`;
+      input("note", text);
+      check(!$("note-draft-state").hidden && !$("note-save-status-brief").textContent,
+        "A new step note is presented as already saved");
+      $("note-form").requestSubmit();
+      await wait(async () => (await state()).entries.some(entry => entry.kind === "note" &&
+        entry.data.text === text && entry.data.measurement_stage === stage && !entry.pending) &&
+        await synced(), "A vessel-free note was not saved to step " + stage);
+    }
+    check((await state()).entries.filter(entry => entry.kind === "addition").length === additions,
+      "A note about missing Whirlfloc recorded an ingredient addition");
   } else if (which === "pause") {
     recipe.steps[2].status = "D";
     recipe.steps.push({id: "logger-hold", name: "Cooling-water readiness", type: "CustomStep",
