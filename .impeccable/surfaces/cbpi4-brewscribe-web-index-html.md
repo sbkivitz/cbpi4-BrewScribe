@@ -7,6 +7,10 @@ related_targets: []
 
 # Chronological brew-day journal
 
+Strike-water treatment entry is local to its ingredient shortcuts: selecting
+Gypsum keeps the shared amount and Save controls immediately nearby, with
+nearest scrolling only if they are not already visible.
+
 Mode: Operate. Desktop/laptop first; phone secondary. Scope is current/new
 recording, not post-brew analysis or equipment operation.
 

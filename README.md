@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.4`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.5`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -60,6 +60,11 @@ and the [W3C accordion and keyboard pattern](https://www.w3.org/WAI/ARIA/apg/pat
 is why current readings, recipe doses and notes remain exposed. These sources
 guide the design; they do not prove a universal best layout or replace human
 testing during a brew.
+
+Strike-water ingredient shortcuts and their shared quantity/Save form stay
+together. Choosing Gypsum focuses the nearby amount field without centering
+the page on a distant form. No dose is supplied automatically, and returning
+to another recording step keeps the original shared form and draft behavior.
 
 Temperature-source status is available through the existing protected API at
 `GET /api/temperature-status`, optionally with one `day_id`. It checks actual

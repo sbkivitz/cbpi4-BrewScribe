@@ -186,6 +186,14 @@ try {
     await shot("logger-note-and-reading-receipts");
     result = await suite("chronological-notes");
     await shot("logger-chronological-steps");
+    await viewport(1280, 800);
+    result = await suite("inline-strike-ready");
+    await click(result.point);
+    result = await suite("inline-strike-entered");
+    await shot("logger-inline-strike-quantity");
+    await click(result.point);
+    result = await suite("inline-strike-saved");
+    await shot("logger-inline-strike-receipt");
     result = await suite("pause");
     await shot("logger-paused-recipe");
     const beforeReload = result.checks;

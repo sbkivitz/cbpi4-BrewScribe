@@ -1,6 +1,6 @@
 import * as storage from "/storage.js";
 const $ = id => document.getElementById(id);
-let db, checks = 0;
+let db, checks = 0, strikeScroll;
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
 const state = () => storage.localState(db);
 const wait = async (condition, message) => {
@@ -161,6 +161,42 @@ export async function runLoggerCase(which) {
     }
     check((await state()).entries.filter(entry => entry.kind === "addition").length === additions,
       "A note about missing Whirlfloc recorded an ingredient addition");
+  } else if (which === "inline-strike-ready") {
+    const row = [...$("brew-step-list").children].find(item => item.dataset.step === "strike_water");
+    row.querySelector("button").click();
+    await wait(async () => $("composer").dataset.stage === "strike_water" && await synced(),
+      "Strike-water inline-entry fixture did not open");
+    input("vessel", "logger-hlt");
+    await wait(synced, "Strike-water vessel choice did not settle");
+    $("phase-water-shortcuts").scrollIntoView({block: "start", behavior: "instant"});
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const gypsum = [...$("water-presets").querySelectorAll("button")].find(button => button.textContent === "Gypsum");
+    const box = gypsum.getBoundingClientRect(), amount = $("amount").getBoundingClientRect();
+    check($("additions-area").parentElement === $("phase-water-shortcuts"),
+      "Strike-water quantity entry remains in a distant section");
+    check(box.top >= 0 && box.bottom <= innerHeight && amount.top >= 0 && amount.bottom <= innerHeight,
+      "Ingredient button and inline quantity do not share the laptop viewport");
+    const point = {x: box.x + box.width / 2, y: box.y + box.height / 2};
+    check(document.elementFromPoint(point.x, point.y) === gypsum, "Gypsum is not the real pointer hit target");
+    strikeScroll = scrollY;
+    return {passed: true, checks, point};
+  } else if (which === "inline-strike-entered") {
+    await wait(() => document.activeElement === $("amount") && $("addition-name").value === "Gypsum",
+      "Gypsum did not focus its inline amount field");
+    check(Math.abs(scrollY - strikeScroll) <= 24, "Selecting Gypsum jumps away from its strike-water controls");
+    check(!$("amount").value, "Selecting Gypsum invented a dose");
+    input("amount", "3 g");
+    const box = $("save-addition").getBoundingClientRect(), amount = $("amount").getBoundingClientRect();
+    check(box.top >= 0 && box.bottom <= innerHeight && amount.top >= 0 && amount.bottom <= innerHeight,
+      "Inline amount and Save addition do not remain together");
+    return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
+  } else if (which === "inline-strike-saved") {
+    await wait(async () => (await state()).entries.some(entry => entry.kind === "addition" &&
+      entry.data.name === "Gypsum" && entry.data.amount === 3 && entry.data.unit === "g" &&
+      entry.data.measurement_stage === "strike_water" && entry.data.vessel_id === "logger-hlt" &&
+      !entry.pending) && await synced(), "Inline Gypsum save lost amount, unit, stage or vessel identity");
+    check(!$("amount").value && $("addition-save-status").textContent.includes("server receipts"),
+      "Inline quantity did not clear only after an actual save receipt");
   } else if (which === "pause") {
     recipe.steps[2].status = "D";
     recipe.steps.push({id: "logger-hold", name: "Cooling-water readiness", type: "CustomStep",

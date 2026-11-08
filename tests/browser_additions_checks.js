@@ -45,7 +45,7 @@ export async function runAdditionsCase(name) {
     await start("Water-treatment visibility");
     firstDay = (await state()).selected;
     await choose("strike_water");
-    check($("additions-area").open && $("additions-area").parentElement === $("phase-additions-slot") &&
+    check($("additions-area").open && $("additions-area").parentElement === $("phase-water-shortcuts") &&
       $("phase-recording").contains($("entry-form")), "Additions still follow the entire reading worksheet");
     const campden = find("water-presets", "Campden tablet");
     check(!!campden && $("phase-water-shortcuts").contains(campden) &&

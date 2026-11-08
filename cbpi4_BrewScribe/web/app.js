@@ -155,19 +155,22 @@ function waterTreatmentPhase() {
 
 function updatePhaseLayout() {
   const stage = recordingPrompt?.measurement_stage || manualStage?.id;
+  const phase = waterTreatmentPhase();
   const hopPhase = stage === "boil" || expectedHops.length > 0;
   $("phase-recipe-plans").hidden = !expectedHops.length && !expectedFinings.length;
   const primary = $(hopPhase ? "hops-area" : "additions-area");
   const secondary = $(hopPhase ? "additions-area" : "hops-area");
-  if (primary.parentElement !== $("phase-additions-slot")) {
-    $("phase-additions-slot").append(primary);
+  const primaryHost = $(phase === "strike_water" && !hopPhase ? "phase-water-shortcuts" : "phase-additions-slot");
+  if (primary.parentElement !== primaryHost) {
+    const focused = document.activeElement;
+    primaryHost.append(primary);
     $("secondary-entries").prepend(secondary);
+    if (primary.contains(focused) || secondary.contains(focused)) focused.focus({preventScroll: true});
   }
   $("phase-recording").dataset.additionsOpen = String(primary.open);
   if (!$("additions-area").open && document.body.dataset.editingForm === "addition-form") {
     delete document.body.dataset.editingForm;
   }
-  const phase = waterTreatmentPhase();
   const support = ["stage-guidance", "ph-reminder-status", "retry-reminder", "phase-water-shortcuts"].map($);
   const desktop = matchMedia("(min-width: 1001px)").matches;
   const historyHost = desktop ? $("composer").querySelector(".section-heading") : $("stage-actions");
@@ -197,6 +200,9 @@ function updatePhaseLayout() {
   }
   const host = phase ? $("phase-water-shortcuts") : $("addition-shortcuts");
   if ($("water-presets").parentElement !== host) host.append($("water-presets"));
+  if (phase === "strike_water" && !hopPhase && $("water-presets").nextElementSibling !== primary) {
+    primary.before($("water-presets"));
+  }
   $("phase-water-shortcuts").hidden = !phase;
   setText("jump-addition", hopPhase ? "Hops" : "Additions");
   $("jump-addition").href = hopPhase ? "#hop-name" : "#addition-name";
@@ -232,7 +238,7 @@ function renderIngredientShortcuts(state) {
           }
 
           updateDraftNotice();
-          focusReading($("amount"));
+          focusReading($("amount"), waterTreatmentPhase() === "strike_water" ? "nearest" : "center");
         }, $("addition-form")));
         container.append(button);
       }
@@ -703,10 +709,10 @@ function revealDetails(element) {
     if (ancestor.tagName === "DETAILS") ancestor.open = true;
   }
 }
-function focusReading(input) {
+function focusReading(input, block = "center") {
   revealDetails(input);
   input.focus({preventScroll: true});
-  input.scrollIntoView({block: "center", behavior: "instant"});
+  input.scrollIntoView({block, behavior: "instant"});
 }
 
 async function run(action, form) {
