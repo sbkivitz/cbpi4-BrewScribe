@@ -164,6 +164,8 @@ consistent input sizes and one shared slider. The nearby status identifies the
 entered value and scale; calculated equivalents remain display-only. Longer
 conversion assumptions are available in a disclosure. An error in a linked
 field spans the gravity group rather than wrapping inside a narrow input column.
+Calculated SG uses exactly three decimal places. Manually entered originals
+retain their precision; formatting does not rewrite observations.
 
 ### Step navigation
 

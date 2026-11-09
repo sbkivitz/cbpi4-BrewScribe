@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.7`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.8`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -1041,6 +1041,9 @@ buttons update all three; **Slider scale** chooses the slider's increments.
 Save records one gravity observation with the original entered scale, value,
 instrument and optional sample temperature. The two calculated fields are not
 stored as additional measurements. Existing records are not rewritten.
+Calculated SG and SG slider adjustments use three decimal places, for example
+`1.053`. The original precision of a manually entered observation and the
+internal conversion/calculator values are retained.
 
 The linked fields use the uncorrected sucrose-reference relation below and its
 inverse, over 0-40 °Bx/°P. Brix and Plato have the same displayed extract value

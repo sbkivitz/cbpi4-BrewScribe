@@ -69,7 +69,7 @@ export async function runLoggerCase(which) {
     const field = scale => $("scale").value === scale ? $("gravity")
       : [...$("gravity-scale-fields").querySelectorAll("input")].find(input => input.dataset.scale === scale);
     input("instrument", "refractometer"); input("scale", "brix"); input("gravity", "13.2");
-    check(Math.abs(Number(field("sg").value) - 1.05344) < .00001 &&
+    check(field("sg").value === "1.053" &&
       Number(field("plato").value) === 13.2, "Brix does not populate both linked scales");
     for (const raw of ["1.0496", "1.0524"]) {
       input(field("sg").id, raw);
@@ -116,6 +116,17 @@ export async function runLoggerCase(which) {
       "An invalid linked scale was saved or the typed value was discarded");
     $("clear-readings").click();
     input("scale", "sg");
+    input(field("brix").id, "13.2");
+    check($("gravity").value === "1.053" && field("plato").value === "13.2",
+      "The SG slider scale did not display a calculated SG with exactly three decimals");
+    $("entry-form").requestSubmit();
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "gravity" &&
+      entry.data.scale === "brix" && entry.data.value === 13.2 && !entry.pending) && await synced(),
+      "Rounded SG display replaced the original Brix measurement");
+    input("gravity", "1.053");
+    $("gravity-range").nextElementSibling.click();
+    check($("gravity").value === "1.054", "The SG fine adjustment exceeded three decimals");
+    $("clear-readings").click();
     input(field("brix").id, "1.050");
     $("entry-form").requestSubmit();
     await wait(() => document.getElementById(`${field("brix").id}-error`)?.textContent.includes("Specific Gravity"),
@@ -141,7 +152,7 @@ export async function runLoggerCase(which) {
     return {passed: true, checks};
   } else if (which === "linked-slider") {
     check(Number($("gravity").value) > 13.2 &&
-      Math.abs(Number($("gravity-equivalent-1").value) - gravityScales(Number($("gravity").value), "brix").sg) < .00001 &&
+      $("gravity-equivalent-1").value === gravityScales(Number($("gravity").value), "brix").sg.toFixed(3) &&
       Number($("gravity-equivalent-2").value) === Number($("gravity").value),
       "The actual shared slider did not update all three scales");
     const cells = [...$("gravity-scale-fields").children].map(cell => cell.querySelector("label").textContent.trim());

@@ -895,7 +895,7 @@ function readingRange(id) {
   if (id === "alpha-acid") return {label: "alpha acid percent", min: 0, max: 25, step: .1, nudge: .01, anchor: 10, low: 0, high: 100};
   if (id === "gravity") return $("scale").value !== "sg"
     ? {label: $("scale").value === "plato" ? "Plato" : "Brix", min: 0, max: 25, step: .1, nudge: .1, anchor: 12, low: 0, high: 100}
-    : {label: "SG", min: 1, max: 1.12, step: .001, nudge: .0001, anchor: 1.05, low: .9, high: 1.5};
+    : {label: "SG", min: 1, max: 1.12, step: .001, nudge: .001, anchor: 1.05, low: .9, high: 1.5};
   if (id === "volume") return $("volume-unit").value === "l"
     ? {label: "liters", min: 0, max: 80, step: .5, nudge: .1, anchor: 20, low: 0}
     : {label: "US gallons", min: 0, max: 20, step: .1, nudge: .01, anchor: 5, low: 0};
@@ -966,7 +966,8 @@ function syncGravityScales() {
     input.min = scale === "sg" ? ".9" : "0";
     input.max = scale === "sg" ? "1.5" : "100";
     if (gravityOrigin?.scale !== scale) {
-      input.value = converted ? String(Number(converted[scale].toFixed(scale === "sg" ? 5 : 3))) : "";
+      input.value = !converted ? "" : scale === "sg"
+        ? converted.sg.toFixed(3) : String(Number(converted[scale].toFixed(3)));
     }
   }
   const cells = [...$("gravity-scale-fields").children].sort((a, b) => Number(a.style.order) - Number(b.style.order));
@@ -981,7 +982,7 @@ function syncGravityScales() {
   const control = readingControls.get("gravity");
   if (control && converted) {
     control.range.setAttribute("aria-valuetext",
-      `${converted.sg.toFixed(5)} SG, ${converted.brix.toFixed(3)} degrees Brix, ${converted.plato.toFixed(3)} degrees Plato. One observation.`);
+      `${converted.sg.toFixed(3)} SG, ${converted.brix.toFixed(3)} degrees Brix, ${converted.plato.toFixed(3)} degrees Plato. One observation.`);
   }
   if (control && gravityOrigin && !converted) {
     control.range.disabled = control.minus.disabled = control.plus.disabled = true;
@@ -996,7 +997,10 @@ function enterEquivalentGravity(input) {
   } else {
     let canonical = "";
     if (!input.validity.badInput) {
-      try { canonical = String(gravityScales(Number(raw), scale)[$("scale").value]); }
+      try {
+        const equivalent = gravityScales(Number(raw), scale)[$("scale").value];
+        canonical = $("scale").value === "sg" ? equivalent.toFixed(3) : String(equivalent);
+      }
       catch (error) { if (!(error instanceof RangeError)) throw error; }
     }
     $("gravity").value = canonical;
@@ -1154,14 +1158,17 @@ function setupReadingControls() {
     });
     range.addEventListener("input", () => {
       if (range.disabled) return;
-      $(id).value = range.value; entered();
+      $(id).value = id === "gravity" && $("scale").value === "sg"
+        ? Number(range.value).toFixed(3) : range.value;
+      entered();
     });
     for (const [button, direction] of [[minus, -1], [plus, 1]]) {
       button.addEventListener("click", () => {
         const config = readingRange(id), raw = $(id).value;
         if (button.disabled || $(id).validity.badInput) return;
         const initial = raw === "" ? Number(range.value) : Number(raw);
-        const precision = Math.min(15, Math.max(decimalPlaces(raw), decimalPlaces(config.nudge)));
+        const precision = id === "gravity" && $("scale").value === "sg"
+          ? 3 : Math.min(15, Math.max(decimalPlaces(raw), decimalPlaces(config.nudge)));
         $(id).value = String(Number((initial + direction * config.nudge).toFixed(precision)));
         entered();
       });
@@ -1196,7 +1203,7 @@ function describe(entry) {
     if (data.instrument !== "refractometer" || data.scale !== "brix") return raw;
     try {
       const estimate = refractometerEstimate(data);
-      return `${raw}; estimated SG ${estimate.estimated_sg.toFixed(4)}${estimate.suitable_for_advice ? "" : " (uncorrected or temperature not confirmed)"}`;
+      return `${raw}; estimated SG ${estimate.estimated_sg.toFixed(3)}${estimate.suitable_for_advice ? "" : " (uncorrected or temperature not confirmed)"}`;
     } catch (error) { return `${raw}; SG estimate unavailable: ${error.message}`; }
   }
   if (entry.kind === "ph") return `${data.vessel}: pH ${data.value}${data.temperature !== undefined ? ` at ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
@@ -1453,7 +1460,7 @@ function updateGravityPreview() {
       gravityPreview = undefined;
       return;
     }
-    setText("gravity-conversion", `Estimated SG: ${gravityPreview.estimated_sg.toFixed(4)}. ${gravityPreview.warnings.join(" ")}${gravityPreview.suitable_for_advice ? " Wort factor and temperature conditions supplied." : " Raw Brix can be saved; this estimate is not ready for dilution advice."}`);
+    setText("gravity-conversion", `Estimated SG: ${gravityPreview.estimated_sg.toFixed(3)}. ${gravityPreview.warnings.join(" ")}${gravityPreview.suitable_for_advice ? " Wort factor and temperature conditions supplied." : " Raw Brix can be saved; this estimate is not ready for dilution advice."}`);
     $("use-gravity").disabled = !gravityPreview.suitable_for_advice;
   } catch (error) { setText("gravity-conversion", `SG estimate unavailable: ${error.message}. The raw reading can still be recorded if valid.`); }
 }
@@ -2855,7 +2862,7 @@ for (const event of ["input", "change"]) {
 $("use-gravity").addEventListener("click", () => run(async () => {
   updateGravityPreview();
   if (!gravityPreview?.suitable_for_advice) throw new Error("Confirm the wort factor and temperature conditions first.");
-  $("dilution-sg").value = gravityPreview.estimated_sg.toFixed(4);
+  $("dilution-sg").value = gravityPreview.estimated_sg.toFixed(3);
   $("dilution-sg").dataset.originalValue = String(gravityPreview.estimated_sg);
   $("dilution-sg").dataset.displayValue = $("dilution-sg").value;
   revealDetails($("dilution-form"));

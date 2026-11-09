@@ -440,7 +440,7 @@ try {
   input("gravity", "12"); $("atc-range").checked = true; $("atc-range").dispatchEvent(new Event("change", {bubbles: true}));
   await wait(() => !$("use-gravity").disabled, "Corrected SG advice unavailable");
   $("use-gravity").click();
-  await wait(() => $("dilution-sg").value === "1.0464", "Dilution SG is not rounded to four displayed decimals");
+  await wait(() => $("dilution-sg").value === "1.046", "Dilution SG is not rounded to three displayed decimals");
   check(Number($("dilution-sg").dataset.originalValue) > 1.0464, "Full-precision SG was discarded");
   input("dilution-volume", "5"); input("target-sg", "1.04");
   $("dilution-form").requestSubmit();

@@ -37,6 +37,9 @@ its screens, organization, or entire feature list in the redesign.
 ## Confirmed Constraints
 
 - Get the logger right before beginning the post-brew analysis portion.
+- Keep the latest user-facing BrewScribe demo at `http://127.0.0.1:52196/`
+  across updates and restarts. Other ports are for internal checks, not new
+  addresses for the user to track. Preserve the demo's saved records on updates.
 - Use prior confirmed answers instead of repeating settled discovery questions.
 - Once demo-ready, run three independent agents in parallel, evaluate their
   findings, implement justified changes, and repeat a few bounded rounds before
