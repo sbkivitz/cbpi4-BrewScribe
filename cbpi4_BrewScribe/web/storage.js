@@ -152,8 +152,8 @@ export async function savePreferredVolumeUnit(db, value) {
 
 export async function savePreferredGravity(db, value) {
   if (!value || !["refractometer", "hydrometer"].includes(value.instrument) ||
-      !["brix", "sg"].includes(value.scale) || (value.instrument === "hydrometer" && value.scale !== "sg")) {
-    throw new Error("Choose a gravity instrument and its measured scale; hydrometers use SG.");
+      !["brix", "sg", "plato"].includes(value.scale)) {
+    throw new Error("Choose a gravity instrument and its measured scale: SG, Brix or Plato.");
   }
   return transact(db, ["settings"], "readwrite", tx =>
     tx.objectStore("settings").put({id: "preferred-gravity", value: {instrument: value.instrument, scale: value.scale}}));

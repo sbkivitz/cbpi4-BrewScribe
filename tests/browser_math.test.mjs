@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "../cbpi4_BrewScribe/web/math.js";
+import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "../cbpi4_BrewScribe/web/math.js";
+
+test("linked SG, Brix and Plato use one invertible uncorrected reference basis", () => {
+  assert.deepEqual(gravityScales(0, "brix"), {sg: 1, brix: 0, plato: 0});
+  assert.ok(Math.abs(gravityScales(13.2, "brix").sg - 1.0534434743338852) < 1e-12);
+  for (const brix of [0, .1, 5, 12, 13.237, 25, 40]) {
+    const result = gravityScales(brix, "brix");
+    assert.ok(Math.abs(gravityScales(result.sg, "sg").brix - brix) < 1e-10);
+    assert.deepEqual(gravityScales(brix, "plato"), result);
+  }
+  for (const [number, scale] of [[-1,"brix"], [41,"plato"], [.99,"sg"], [1.5,"sg"],
+    [NaN,"sg"], [Infinity,"brix"], [12,"unknown"], ["12","brix"]]) {
+    assert.throws(() => gravityScales(number, scale), RangeError);
+  }
+});
 
 test("strike water exposes Campden and remembered ingredients stay in primary shortcuts", () => {
   assert.equal(waterShortcutNames("strike_water")[0], "Campden tablet");

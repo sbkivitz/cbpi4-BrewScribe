@@ -270,19 +270,33 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <legend>Gravity</legend>
               <div class="field-grid">
                 <label for="instrument">Instrument<select id="instrument"><option value="refractometer">Refractometer</option><option value="hydrometer">Hydrometer</option></select></label>
-                <label for="scale">Scale<select id="scale"><option value="brix">Brix</option><option value="sg">Specific gravity</option></select></label>
+                <label for="scale">Slider scale<select id="scale"><option value="brix">Brix</option><option value="sg">Specific gravity</option><option value="plato">Plato</option></select></label>
               </div>
               <p class="field-caption">Instrument and scale are remembered; existing drafts keep their own choices.</p>
-              <div class="reading-pair">
-                <div>
-                  <label for="gravity">Gravity reading <span id="gravity-number-unit"></span></label>
-                  <input id="gravity" type="number" inputmode="decimal" step="any" placeholder="e.g. 12 Brix" aria-describedby="gravity-conversion">
+              <div class="reading-pair gravity-pair">
+                <div id="gravity-scale-fields" class="gravity-scale-fields" role="group" aria-label="Linked gravity scales">
+                  <div id="gravity-primary-cell" class="gravity-scale-cell">
+                    <label for="gravity"><span class="sr-only">Gravity reading </span><span id="gravity-number-unit"></span></label>
+                    <input id="gravity" type="number" inputmode="decimal" step="any" placeholder="12" aria-describedby="gravity-linked-status">
+                  </div>
+                  <div class="gravity-scale-cell">
+                    <label for="gravity-equivalent-1" id="gravity-equivalent-1-label">SG</label>
+                    <input id="gravity-equivalent-1" type="number" inputmode="decimal" step="any" aria-describedby="gravity-linked-status">
+                  </div>
+                  <div class="gravity-scale-cell">
+                    <label for="gravity-equivalent-2" id="gravity-equivalent-2-label">°P</label>
+                    <input id="gravity-equivalent-2" type="number" inputmode="decimal" step="any" aria-describedby="gravity-linked-status">
+                  </div>
                 </div>
                 <div>
                   <label for="gravity-temperature">Sample temperature <span id="gravity-temperature-unit-label"></span> <span class="optional">(optional)</span></label>
                   <input id="gravity-temperature-unit" type="hidden" value="" aria-label="Gravity sample unit from CraftBeerPi">
                   <input id="gravity-temperature" type="number" inputmode="decimal" step="any">
                 </div>
+                <p id="gravity-linked-status" class="muted" role="status">Enter any scale; the other two are calculated.</p>
+                <details class="field-help"><summary>About the linked scales</summary>
+                  <p class="muted">The three fields describe one observation using an unfermented sucrose-reference conversion; °Bx and °P are equivalent on that basis. Alcohol, sample-temperature and wort-factor corrections are excluded. Refractometer-specific corrected SG remains separate below. The entered scale and number are saved unchanged.</p>
+                </details>
               </div>
               <div id="refractometer-fields" hidden>
                 <details class="instrument-summary"><summary>Refractometer setup &amp; estimate details</summary>

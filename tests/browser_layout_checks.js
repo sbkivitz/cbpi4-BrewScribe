@@ -62,7 +62,8 @@ try {
     for (const height of width < 400 ? [1000, 480] : [1000]) {
       frame.height = height; await settle();
       for (const [fieldId, buttonId] of [
-        ["volume", "save"], ["gravity", "save"], ["gravity-temperature", "save"], ["ph", "save"], ["ph-temperature", "save"],
+        ["volume", "save"], ["gravity", "save"], ["gravity-equivalent-1", "save"], ["gravity-equivalent-2", "save"],
+        ["gravity-temperature", "save"], ["ph", "save"], ["ph-temperature", "save"],
         ["addition-name", "save-addition"], ["amount", "save-addition"],
         ["hop-name", "save-hops"], ["hop-amount", "save-hops"], ["alpha-acid", "save-hops"], ["note", "save-note"],
       ]) {

@@ -288,6 +288,23 @@ export function gravityScaleWarning(raw, scale) {
     : "";
 }
 
+export function gravityScales(value, scale) {
+  if (!["sg", "brix", "plato"].includes(scale) || typeof value !== "number" || !Number.isFinite(value)) {
+    throw new RangeError("Choose SG, Brix or Plato and enter a finite number.");
+  }
+  const coefficient = 227.1 / 258.2;
+  const extract = scale === "sg" ? 258.6 * (value - 1) / (1 + coefficient * (value - 1)) : value;
+  if (extract < -1e-10 || extract > 40 + 1e-10 || scale === "sg" && value < 1) {
+    throw new RangeError("Linked scale conversion supports unfermented readings from 0 to 40 °Bx/°P. Other valid readings can still be saved in their entered scale.");
+  }
+  const amount = Math.max(0, Math.min(40, extract));
+  return {
+    sg: scale === "sg" ? value : 1 + amount / (258.6 - coefficient * amount),
+    brix: amount,
+    plato: amount,
+  };
+}
+
 export function formatDuration(minutes) {
   if (!Number.isFinite(minutes) || minutes < 0) return "an unknown interval";
   if (minutes > 0 && minutes * 60 < 1) return "less than 1 second";

@@ -29,7 +29,7 @@ STAGES = {
 STEP_STATES = {"I": "not started", "A": "active", "S": "stopped", "D": "done", "E": "error"}
 UNITS = {
     "us_gal": "US gal", "l": "L", "ml": "mL",
-    "c": "°C", "f": "°F", "sg": "SG", "brix": "°Bx",
+    "c": "°C", "f": "°F", "sg": "SG", "brix": "°Bx", "plato": "°P",
 }
 LIFECYCLE = {
     "started": "Brew log started", "finished": "Brew log closed",

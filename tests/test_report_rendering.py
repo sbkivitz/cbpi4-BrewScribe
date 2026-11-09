@@ -68,6 +68,16 @@ def report_entry(kind, data, sequence=1, **overrides):
 
 
 class ReportRenderingTests(unittest.TestCase):
+    def test_plato_is_labeled_as_plato_without_becoming_a_brix_measurement(self):
+        entry = report_entry("gravity", {"vessel": "Mash Tun", "instrument": "hydrometer",
+                                         "scale": "plato", "value": 12.3456})
+        original = copy.deepcopy(entry)
+        report = render_report(report_summary([entry]), "")
+        if isinstance(report, bytes):
+            report = report.decode()
+        self.assertIn("12.35 °P", report)
+        self.assertEqual(entry, original)
+
     def primary(self, summary):
         return " ".join(PrimaryContent(render_report(summary, "")).text)
 

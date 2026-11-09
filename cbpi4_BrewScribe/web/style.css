@@ -154,6 +154,15 @@ input:disabled, select:disabled, textarea:disabled { background: #f1f3f0; color:
 .paired-adjustments { margin-top: .65rem; }
 .paired-adjustments .field-caption { margin-block: .35rem .15rem; }
 .reading-pair > div { min-width: 0; }
+.gravity-scale-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
+.gravity-scale-cell { min-width: 0; }
+.gravity-scale-cell input { font-variant-numeric: tabular-nums; }
+.gravity-scale-cell label { font-size: .875rem; white-space: nowrap; }
+.reading-pair.gravity-pair { grid-template-columns: minmax(0, 1fr); gap: .4rem; }
+.gravity-pair > .reading-adjustment { margin-top: 0; }
+.reading-group .gravity-scale-fields input, .reading-group .gravity-scale-fields #gravity { font-size: 1rem; padding: .45rem .25rem; min-height: 48px; }
+.gravity-pair > div > label { margin-bottom: .35rem; }
+#gravity-linked-status { font-size: .8rem; margin-block: .4rem; }
 @container (min-width: 340px) {
   .reading-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -141,11 +141,11 @@ def validate_manual_entry(value: dict) -> Entry:
         if scale == "sg":
             if not 0.9 <= reading <= 1.5:
                 raise ValueError("Enter SG as a decimal, for example 1.050")
-        elif scale == "brix" and instrument == "refractometer":
+        elif scale in ("brix", "plato"):
             if not 0 <= reading <= 100:
-                raise ValueError("Brix must be between 0 and 100")
+                raise ValueError("Brix and Plato must be between 0 and 100")
         else:
-            raise ValueError("Use SG for a hydrometer, or SG/Brix for a refractometer")
+            raise ValueError("Use SG, Brix or Plato for a gravity reading")
         _temperature(data)
         if "calibration_temperature" in data:
             if "temperature_unit" not in data:

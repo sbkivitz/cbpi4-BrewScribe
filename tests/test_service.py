@@ -111,7 +111,7 @@ class ServiceTests(unittest.TestCase):
             self.entry(data={"vessel": "BK", "value": 5, "unit": "gal"}),
             self.entry(data={"vessel": "BK", "value": 5, "unit": "l", "temperature": 100}),
             self.entry(data={"vessel": "BK", "value": 5, "unit": "l", "temperature": -300, "temperature_unit": "c"}),
-            self.entry("gravity", {"vessel": "BK", "instrument": "hydrometer", "value": 12, "scale": "brix"}),
+            self.entry("gravity", {"vessel": "BK", "instrument": "hydrometer", "value": 12, "scale": "unknown"}),
             self.entry("note", {"text": ""}),
             self.entry("sensor", {"value": 150}),
             self.entry(kind=[]),
@@ -123,6 +123,21 @@ class ServiceTests(unittest.TestCase):
                     {"entries": [self.entry(), value]},
                 )
         self.assertEqual(len(self.store.entries(self.day["day_id"])), 1)
+
+    def test_all_gravity_scales_keep_the_original_value_and_instrument(self):
+        for instrument in ("hydrometer", "refractometer"):
+            for scale, value in (("sg", 1.05347), ("brix", 13.237), ("plato", 12.9876)):
+                with self.subTest(instrument=instrument, scale=scale):
+                    submitted = self.entry("gravity", {"vessel": "BK", "instrument": instrument,
+                                                      "scale": scale, "value": value})
+                    _, result = self.service.handle("POST", self.path + "/entries", {"entries": [submitted]})
+                    self.assertEqual(result["entries"][0]["data"], submitted["data"])
+                    _, retry = self.service.handle("POST", self.path + "/entries", {"entries": [submitted]})
+                    self.assertEqual(result["entries"][0]["sequence"], retry["entries"][0]["sequence"])
+        for bad in (-1, 101, True):
+            submitted = self.entry("gravity", {"vessel": "BK", "instrument": "hydrometer",
+                                              "scale": "plato", "value": bad})
+            self.assert_error(400, "POST", self.path + "/entries", {"entries": [submitted]})
 
     def test_unknown_fields_and_spoofed_automatic_events_are_rejected(self):
         self.assert_error(400, "POST", "/api/days", {**self.start, "origin": "recipe"})

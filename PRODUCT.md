@@ -64,6 +64,9 @@ its screens, organization, or entire feature list in the redesign.
 - Equipment control and actionable reminders belong to CraftBeerPi.
 - Temperature units follow CraftBeerPi. Do not mix units, incompatible volume
   bases, or uncertain clocks when plotting or calculating.
+- Show SG, Brix and Plato together, with editable values and one shared slider.
+  Keep the originally entered observation rather than recording its calculated
+  equivalents as additional measurements.
 - No fermentation features, invented measurements, automatic log start/finish,
   or duplicate continuous temperature logger.
 - The requested redesign is a mockup for approval, not authorization to change

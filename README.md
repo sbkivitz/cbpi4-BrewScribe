@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.6`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.7`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -1032,6 +1032,23 @@ Use **Clear checkpoint** to record independently. The summary warns about
 checkpoints with neither a recorded response nor an explicit dismissal;
 new receipts/dismissals update its revision. A connection
 failure is reported and the last saved recipe/checkpoints remain available.
+
+## Linked SG, Brix and Plato entry
+
+The gravity group shows editable **SG**, **°Bx** and **°P** fields together.
+Typing any of them updates the other two. One gravity slider and its fine-adjustment
+buttons update all three; **Slider scale** chooses the slider's increments.
+Save records one gravity observation with the original entered scale, value,
+instrument and optional sample temperature. The two calculated fields are not
+stored as additional measurements. Existing records are not rewritten.
+
+The linked fields use the uncorrected sucrose-reference relation below and its
+inverse, over 0-40 °Bx/°P. Brix and Plato have the same displayed extract value
+on this reference basis. These are related scales, not equal-number scales or
+interchangeable instruments. The linked display applies no wort factor, alcohol
+or temperature correction. Readings outside that conversion interval can still
+be saved within the raw validation range; calculated equivalents remain blank.
+Any instrument-specific corrected refractometer estimate is displayed separately.
 
 ## Refractometer Brix readings
 

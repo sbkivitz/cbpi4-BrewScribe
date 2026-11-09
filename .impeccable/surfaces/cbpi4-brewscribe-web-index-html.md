@@ -24,6 +24,9 @@ The step order describes recording checkpoints, not proof of physical progress.
 
 The open step exposes actual volume/gravity/pH with independent samples,
 both recipe hop and tablet-fining choices, and a visible free-form note box.
+Gravity keeps SG, Brix and Plato visible and editable together, with one shared
+slider. Preserve the entered scale and number; label the other two as calculated
+views of that observation, with uncorrected reference assumptions in a disclosure.
 "Forgot to add Whirlfloc" is a note, not a fining receipt. Planned dose buttons
 record only explicit clicks; no reminder implies an ingredient was added.
 

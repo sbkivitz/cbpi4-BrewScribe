@@ -159,6 +159,11 @@ and supporting text.
 Group labels identify volume, gravity and pH. Units stay beside the numeric
 fields; independent sample-temperature fields remain associated with their
 own readings. Fine adjustments follow the direct-entry inputs.
+Gravity exposes SG, Brix and Plato in that keyboard and visual order, with
+consistent input sizes and one shared slider. The nearby status identifies the
+entered value and scale; calculated equivalents remain display-only. Longer
+conversion assumptions are available in a disclosure. An error in a linked
+field spans the gravity group rather than wrapping inside a narrow input column.
 
 ### Step navigation
 

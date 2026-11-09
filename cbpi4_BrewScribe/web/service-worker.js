@@ -1,5 +1,5 @@
 const prefix = `brewscribe-shell-${encodeURIComponent(self.registration.scope)}-`;
-const cacheName = prefix + "0.1.0.dev33+logger.6";
+const cacheName = prefix + "0.1.0.dev33+logger.7";
 const assets = ["./", "./app.js", "./storage.js", "./math.js", "./vessels.js", "./recipe.js", "./style.css"];
 const urls = new Set(assets.map(path => new URL(path, self.registration.scope).href));
 self.addEventListener("install", event => {

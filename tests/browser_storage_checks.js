@@ -74,6 +74,11 @@ try {
   await storage.rememberContext(db, day.day_id, {stage_id: "mash_end", prompt_id: ""});
   await storage.savePreferredTemperatureUnit(db, "c");
   const preferenceQueue = (await storage.localState(db)).commands;
+  for (const scale of ["brix", "plato"]) {
+    await storage.savePreferredGravity(db, {instrument: "hydrometer", scale});
+    check((await storage.localState(other)).preferredGravity.scale === scale,
+      `The ${scale} gravity preference was not shared across tabs`);
+  }
   await storage.savePreferredVolumeUnit(db, "l");
   await storage.savePreferredGravity(db, {instrument: "hydrometer", scale: "sg"});
   state = await storage.localState(other);
@@ -88,7 +93,7 @@ try {
   catch (error) { check(error.message.includes("Fahrenheit"), "Wrong preference validation"); }
   try { await storage.savePreferredVolumeUnit(db, "liters"); throw new Error("Invalid volume preference accepted"); }
   catch (error) { check(error.message.includes("US gallons"), "Wrong volume preference validation"); }
-  for (const invalid of [null, {instrument: "hydrometer", scale: "brix"}, {instrument: "guessed", scale: "sg"}]) {
+  for (const invalid of [null, {instrument: "hydrometer", scale: "unknown"}, {instrument: "guessed", scale: "sg"}]) {
     try { await storage.savePreferredGravity(db, invalid); throw new Error("Invalid gravity preference accepted"); }
     catch (error) { check(error.message.includes("gravity instrument"), "Wrong gravity preference validation"); }
   }

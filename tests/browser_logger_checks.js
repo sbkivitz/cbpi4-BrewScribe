@@ -1,4 +1,6 @@
 import * as storage from "/storage.js";
+import {gravityScales} from "/math.js";
+import {chooseWorksheet} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let db, checks = 0, strikeScroll, waterFlowScroll, waterFlowHltId, waterFlowPhId;
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
@@ -63,6 +65,105 @@ export async function runLoggerCase(which) {
     check(!$("gravity-number-unit").textContent.includes("choose") &&
       $("gravity-number-unit").textContent.includes("Bx"), "The collapsed format settings hide the active gravity unit");
     check($("volume-number-unit").textContent.trim().length > 2, "The volume input has no visible unit");
+  } else if (which === "linked-gravity") {
+    const field = scale => $("scale").value === scale ? $("gravity")
+      : [...$("gravity-scale-fields").querySelectorAll("input")].find(input => input.dataset.scale === scale);
+    input("instrument", "refractometer"); input("scale", "brix"); input("gravity", "13.2");
+    check(Math.abs(Number(field("sg").value) - 1.05344) < .00001 &&
+      Number(field("plato").value) === 13.2, "Brix does not populate both linked scales");
+    for (const raw of ["1.0496", "1.0524"]) {
+      input(field("sg").id, raw);
+      check(field("sg").value === raw && Number($("gravity-range").value) > 10 &&
+        Number(field("plato").value) > 10, "Typing SG did not update Brix, Plato and their shared slider");
+      const before = (await currentEntries()).filter(entry => entry.kind === "gravity").length;
+      $("entry-form").requestSubmit();
+      await wait(async () => (await currentEntries()).filter(entry => entry.kind === "gravity").length === before + 1 &&
+        await synced(), "Linked SG did not save exactly one observation");
+      const actual = (await currentEntries()).find(entry => entry.kind === "gravity" &&
+        entry.data.scale === "sg" && entry.data.value === Number(raw));
+      check(!!actual && actual.data.instrument === "refractometer" &&
+        $("save-status").textContent.includes(`${raw} SG`), "Entered SG was replaced by calculated Brix in the record");
+      check([...$("gravity-scale-fields").querySelectorAll("input")].every(input => !input.value),
+        "Saving one gravity observation left calculated values looking unsaved");
+    }
+    input(field("plato").id, "12.3456");
+    input("gravity-temperature", "68");
+    const slider = $("gravity-range"), beforeTouch = $("gravity").value;
+    slider.dispatchEvent(new PointerEvent("pointerdown", {pointerType: "touch", bubbles: true}));
+    input(slider.id, "14.1");
+    slider.dispatchEvent(new PointerEvent("pointercancel", {pointerType: "touch", bubbles: true}));
+    check(field("plato").value === "12.3456" && $("gravity").value === beforeTouch &&
+      $("gravity-linked-status").textContent.includes("12.3456 °P"),
+      "Canceling a touch-slider gesture lost the original Plato observation");
+    await chooseWorksheet("mash_end");
+    await chooseWorksheet("mash_start");
+    check(field("plato").value === "12.3456" && $("gravity-linked-status").textContent.includes("12.3456 °P") &&
+      $("gravity-temperature").value === "68", "A stage round trip lost the entered Plato scale, precision or sample");
+    $("entry-form").requestSubmit();
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "gravity" &&
+      entry.data.scale === "plato" && entry.data.value === 12.3456 && !entry.pending) &&
+      await synced(), "Plato was not saved in its original scale");
+    check($("save-status").textContent.includes("12.3456 °P") &&
+      (await currentEntries()).find(entry => entry.kind === "gravity" && entry.data.scale === "plato").data.temperature === 68,
+      "Plato receipt or independent sample was mislabeled");
+    input("volume", "5");
+    input(field("plato").id, "-1");
+    const beforeInvalid = (await currentEntries()).length;
+    $("entry-form").requestSubmit();
+    await wait(() => document.getElementById(`${field("plato").id}-error`)?.textContent.includes("0 to 100"),
+      "Invalid Plato did not get a local validation error");
+    check((await currentEntries()).length === beforeInvalid && field("plato").value === "-1",
+      "An invalid linked scale was saved or the typed value was discarded");
+    $("clear-readings").click();
+    input("scale", "sg");
+    input(field("brix").id, "1.050");
+    $("entry-form").requestSubmit();
+    await wait(() => document.getElementById(`${field("brix").id}-error`)?.textContent.includes("Specific Gravity"),
+      "An SG-shaped number in the linked Brix field bypassed the scale warning");
+    check(!$("gravity-confirm-sample").hidden && $("gravity-confirm-sample").textContent.includes("1.050 °Bx"),
+      "The linked Brix confirmation did not name the original entered scale");
+    $("clear-readings").click();
+    input(field("sg").id, "1.05");
+    input(field("sg").id, "");
+    check([...$("gravity-scale-fields").querySelectorAll("input")].every(input => !input.value),
+      "Clearing one scale left stale calculated observations");
+    input("scale", "sg");
+    input(field("brix").id, "45");
+    check($("gravity-linked-status").textContent.includes("0 to 40") && $("gravity-range").disabled,
+      "Out-of-conversion-range Brix produced a fabricated equivalent");
+    $("entry-form").requestSubmit();
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "gravity" &&
+      entry.data.scale === "brix" && entry.data.value === 45 && !entry.pending) && await synced(),
+      "A valid raw Brix outside the conversion range was discarded");
+    input("scale", "brix");
+    input("gravity", "13.2");
+    $("gravity-range").focus();
+    return {passed: true, checks};
+  } else if (which === "linked-slider") {
+    check(Number($("gravity").value) > 13.2 &&
+      Math.abs(Number($("gravity-equivalent-1").value) - gravityScales(Number($("gravity").value), "brix").sg) < .00001 &&
+      Number($("gravity-equivalent-2").value) === Number($("gravity").value),
+      "The actual shared slider did not update all three scales");
+    const cells = [...$("gravity-scale-fields").children].map(cell => cell.querySelector("label").textContent.trim());
+    check(cells[0].includes("SG") && cells[1].includes("Bx") && cells[2].includes("P"),
+      "Visual and keyboard order are not SG, Brix, Plato");
+    $("clear-readings").click();
+    $("follow-current-step").click();
+    await wait(() => $("stage-title").textContent === "Saccharification",
+      "Gravity fixture did not resume the live recipe after its draft round trip");
+  } else if (which === "linked-offline-save") {
+    input("instrument", "refractometer");
+    const plato = [...$("gravity-scale-fields").querySelectorAll("input")].find(input => input.dataset.scale === "plato");
+    input(plato.id, "13.234567");
+    $("entry-form").requestSubmit();
+    await wait(async () => (await currentEntries()).some(entry => entry.kind === "gravity" &&
+      entry.data.scale === "plato" && entry.data.value === 13.234567 && entry.pending),
+      "Offline Plato entry did not reach the durable local queue");
+    const queued = await state();
+    check(queued.commands.length === 1, "One offline gravity save produced multiple commands");
+    return {passed: true, checks, commands: queued.commands,
+      entry: queued.entries.find(entry => entry.kind === "gravity" && entry.data.scale === "plato" &&
+        entry.data.value === 13.234567)};
   } else if (which === "destination") {
     const context = $("save-status-context"), box = context.getBoundingClientRect();
     check(context.textContent.includes("Mash Tun") &&

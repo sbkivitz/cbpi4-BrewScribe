@@ -164,6 +164,11 @@ try {
     await evaluate('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     let result = await suite("first-viewport");
     await shot("logger-first-viewport-1280x800");
+    result = await suite("linked-gravity");
+    await call("Input.dispatchKeyEvent", {type:"keyDown", key:"ArrowRight", code:"ArrowRight", windowsVirtualKeyCode:39});
+    await call("Input.dispatchKeyEvent", {type:"keyUp", key:"ArrowRight", code:"ArrowRight", windowsVirtualKeyCode:39});
+    await shot("logger-linked-gravity-scales");
+    result = await suite("linked-slider");
     await viewport(320, 480);
     await evaluate('document.getElementById("ph").focus();document.getElementById("ph").scrollIntoView({block:"start"});new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     const location = await evaluate('(()=>{const b=document.getElementById("ph").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
@@ -215,6 +220,24 @@ try {
     await click(result.point);
     result = await suite("water-flow-mash-saved");
     await shot("logger-mash-acid-receipt");
+    await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("offline"));true');
+    const linkedOffline = await suite("linked-offline-save");
+    const linkedState = '(async()=>{const s=await import("/storage.js");return s.localState(await s.openDatabase("brewscribe:/"));})()';
+    const linkedBeforeReload = await evaluate("performance.timeOrigin");
+    await call("Page.reload");
+    await waitFor(`performance.timeOrigin!==${linkedBeforeReload} && document.readyState==="complete" && document.getElementById("status")?.textContent.includes("Offline")`,
+      "Linked gravity did not reopen offline");
+    check(await evaluate(`(async()=>JSON.stringify((await ${linkedState}).commands)===${JSON.stringify(JSON.stringify(linkedOffline.commands))})()`),
+      "Offline reopen changed the Plato entry, original precision or retry identity");
+    await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
+    await evaluate('window.dispatchEvent(new Event("online"));true');
+    await waitFor(`document.getElementById("status").textContent.startsWith("Connected.") && !(await ${linkedState}).commands.length`,
+      "Original Plato retry did not reconnect");
+    check(await evaluate(`(async()=>{const entries=(await ${linkedState}).entries.filter(e=>e.entry_id===${JSON.stringify(linkedOffline.entry.entry_id)});
+      return entries.length===1 && entries[0].data.scale==="plato" && entries[0].data.value===13.234567 && !entries[0].pending;})()`),
+      "Reconnection duplicated or converted the original Plato observation");
+    result = {passed: true, checks: linkedOffline.checks, linkedGravityOfflineReload: true, exactOriginalScaleRetry: true};
     result.checks += beforeReload;
     check(!pageErrors.length, pageErrors.join("; "));
     if (output) await writeFile(join(output, "logger-evidence.json"), JSON.stringify(result, null, 2));

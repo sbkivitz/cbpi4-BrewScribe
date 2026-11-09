@@ -7,7 +7,7 @@ import {
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
+import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
 
 const $ = id => document.getElementById(id);
 const base = new URL("./", import.meta.url);
@@ -29,6 +29,7 @@ let preferredGravity = {instrument: "refractometer", scale: "brix"};
 let vessels = [], vesselsRefreshed = false, vesselError = "";
 let recipeRefreshed = false, recipeError = "", recordingPrompt, manualStage;
 let gravityPreview, instrumentSetup, canRecord = false, saving = false;
+let gravityOrigin;
 let volumeReadings = [];
 let lastDayView, errorSource, savingSetup = false;
 let recipePrompts = [];
@@ -48,7 +49,8 @@ const saveReceipts = new Map();
 const drafts = new Map();
 const stageContexts = new Map();
 const sequenceRows = new Map();
-const readingFields = ["volume", "gravity", "ph", "gravity-temperature", "ph-temperature"];
+const gravityEquivalentIds = ["gravity-equivalent-1", "gravity-equivalent-2"];
+const readingFields = ["volume", "gravity", ...gravityEquivalentIds, "ph", "gravity-temperature", "ph-temperature"];
 const draftFields = [...readingFields, "note", "amount", "addition-name", "hop-name", "hop-amount", "alpha-acid"];
 const draftPreferences = ["instrument", "scale", "volume-unit", "gravity-temperature-unit", "ph-temperature-unit"];
 const kindNames = {ph: "pH", volume: "volume", gravity: "gravity", addition: "addition", note: "note"};
@@ -345,6 +347,7 @@ function stashDraft(validate = true) {
     badInput: !!invalid, recipeLinkId: contextRecipeLinkId,
     values: Object.fromEntries([...draftFields, ...draftPreferences].map(id => [id, $(id).value])),
     atcRange: $("atc-range").checked, setup: JSON.stringify(instrumentSetup),
+    gravityOrigin: gravityOrigin ? {...gravityOrigin} : undefined,
     waterUnit: waterUnitDefault, quantityGuard, quantityOriginUnit, quantityExplicitUnits: {...quantityExplicitUnits}, presetOnlyName, customUnit: $("custom-unit").checked,
     unitWarnings: Object.fromEntries([...readingControls].map(([id, control]) => [id, !!control.unitChanged])),
     readingOrigins: Object.fromEntries([...readingControls].map(([id, control]) => [id, control.originUnit])),
@@ -361,6 +364,7 @@ function restoreDraft() {
     : activeRecipeLink?.recipe && recipeIdentity(activeRecipeLink.recipe) === recipeIdentity(recipeForFollowing)
       ? activeRecipeLink.entry_id : "";
   for (const id of draftFields) $(id).value = draft?.values[id] || "";
+  gravityOrigin = draft?.gravityOrigin ? {...draft.gravityOrigin} : undefined;
   if (draft) {
     for (const id of draftPreferences) $(id).value = draft.values[id];
   } else {
@@ -685,6 +689,7 @@ function showError(error, source = "action", form) {
       message.className = "field-error";
       message.setAttribute("role", "alert");
       if (target === form) { form.prepend(message); form.tabIndex = -1; }
+      else if (gravityEquivalentIds.includes(target.id)) $("gravity-scale-fields").after(message);
       else target.after(message);
     }
     const position = form.id === "entry-form" && errors.length > 1
@@ -888,8 +893,8 @@ function waitingStatus(commands, entries) {
 function readingRange(id) {
   if (id === "ph") return {label: "pH", min: 4, max: 7, step: .01, nudge: .01, anchor: 5.4, low: 0, high: 14};
   if (id === "alpha-acid") return {label: "alpha acid percent", min: 0, max: 25, step: .1, nudge: .01, anchor: 10, low: 0, high: 100};
-  if (id === "gravity") return $("scale").value === "brix"
-    ? {label: "Brix", min: 0, max: 25, step: .1, nudge: .1, anchor: 12, low: 0, high: 100}
+  if (id === "gravity") return $("scale").value !== "sg"
+    ? {label: $("scale").value === "plato" ? "Plato" : "Brix", min: 0, max: 25, step: .1, nudge: .1, anchor: 12, low: 0, high: 100}
     : {label: "SG", min: 1, max: 1.12, step: .001, nudge: .0001, anchor: 1.05, low: .9, high: 1.5};
   if (id === "volume") return $("volume-unit").value === "l"
     ? {label: "liters", min: 0, max: 80, step: .5, nudge: .1, anchor: 20, low: 0}
@@ -906,8 +911,105 @@ function decimalPlaces(value) {
 }
 
 function readingWarning(id) {
-  return id === "gravity" ? gravityScaleWarning($(id).value, $("scale").value)
-    : id.endsWith("-temperature") ? sampleTemperatureWarning(Number($(id).value), $(`${id}-unit`).value) : "";
+  if (id === "gravity") {
+    const observation = gravityObservation();
+    return gravityScaleWarning(observation.raw, observation.scale);
+  }
+  return id.endsWith("-temperature") ? sampleTemperatureWarning(Number($(id).value), $(`${id}-unit`).value) : "";
+}
+
+function readingConfirmationKey(id) {
+  const observation = id === "gravity" ? gravityObservation() : null;
+  return observation ? `${observation.raw}:${observation.scale}` : `${$(id).value}:${readingRange(id).label}`;
+}
+
+function gravityLabel(scale) {
+  return {sg: "SG", brix: "°Bx", plato: "°P"}[scale] || "unknown scale";
+}
+
+function gravityObservation() {
+  if (gravityOrigin && gravityOrigin.baseScale === $("scale").value &&
+      gravityOrigin.canonical === $("gravity").value) {
+    const field = gravityEquivalentIds[["sg", "brix", "plato"]
+      .filter(scale => scale !== gravityOrigin.baseScale).indexOf(gravityOrigin.scale)];
+    return {scale: gravityOrigin.scale, raw: gravityOrigin.raw, field,
+      invalid: gravityOrigin.invalid || !field || $(field).validity.badInput};
+  }
+  gravityOrigin = undefined;
+  return {scale: $("scale").value, raw: $("gravity").value, field: "gravity",
+    invalid: $("gravity").validity.badInput};
+}
+
+function hasGravityReading() {
+  const observation = gravityObservation();
+  return !!observation.raw.trim() || observation.invalid;
+}
+
+function syncGravityScales() {
+  const primaryScale = $("scale").value, source = gravityObservation();
+  const others = ["sg", "brix", "plato"].filter(scale => scale !== primaryScale);
+  let converted, unavailable = "";
+  if (source.raw.trim() && !source.invalid) {
+    try { converted = gravityScales(Number(source.raw), source.scale); }
+    catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      unavailable = error.message;
+    }
+  }
+  $("gravity-primary-cell").style.order = String(["sg", "brix", "plato"].indexOf(primaryScale));
+  for (const [index, id] of gravityEquivalentIds.entries()) {
+    const input = $(id), scale = others[index];
+    input.dataset.scale = scale;
+    input.parentElement.style.order = String(["sg", "brix", "plato"].indexOf(scale));
+    setText(`${id}-label`, gravityLabel(scale));
+    input.placeholder = scale === "sg" ? "1.050" : "12";
+    input.min = scale === "sg" ? ".9" : "0";
+    input.max = scale === "sg" ? "1.5" : "100";
+    if (gravityOrigin?.scale !== scale) {
+      input.value = converted ? String(Number(converted[scale].toFixed(scale === "sg" ? 5 : 3))) : "";
+    }
+  }
+  const cells = [...$("gravity-scale-fields").children].sort((a, b) => Number(a.style.order) - Number(b.style.order));
+  if ([...$("gravity-scale-fields").children].some((cell, index) => cell !== cells[index])) {
+    $("gravity-scale-fields").append(...cells);
+  }
+  const sourceDescription = source.raw.trim() || source.invalid
+    ? source.invalid ? "Finish or clear the entered gravity number."
+      : `Entered ${source.raw} ${gravityLabel(source.scale)}; the other scales are calculated.`
+    : "Enter SG, °Bx or °P. The other scales are calculated.";
+  setText("gravity-linked-status", unavailable ? `${sourceDescription} ${unavailable}` : sourceDescription);
+  const control = readingControls.get("gravity");
+  if (control && converted) {
+    control.range.setAttribute("aria-valuetext",
+      `${converted.sg.toFixed(5)} SG, ${converted.brix.toFixed(3)} degrees Brix, ${converted.plato.toFixed(3)} degrees Plato. One observation.`);
+  }
+  if (control && gravityOrigin && !converted) {
+    control.range.disabled = control.minus.disabled = control.plus.disabled = true;
+  }
+}
+
+function enterEquivalentGravity(input) {
+  const scale = input.dataset.scale, raw = input.value;
+  if (!raw.trim() && !input.validity.badInput) {
+    $("gravity").value = "";
+    gravityOrigin = undefined;
+  } else {
+    let canonical = "";
+    if (!input.validity.badInput) {
+      try { canonical = String(gravityScales(Number(raw), scale)[$("scale").value]); }
+      catch (error) { if (!(error instanceof RangeError)) throw error; }
+    }
+    $("gravity").value = canonical;
+    gravityOrigin = {scale, raw, invalid: input.validity.badInput,
+      canonical, baseScale: $("scale").value};
+    readingControls.get("gravity").originUnit = readingRange("gravity").label;
+    readingControls.get("gravity").sampleConfirmed = undefined;
+  }
+  clearFormFeedback($("entry-form"));
+  syncReadingControls();
+  updateGravityPreview();
+  stashDraft(false);
+  updateDraftNotice();
 }
 
 function syncReadingControls() {
@@ -932,7 +1034,9 @@ function syncReadingControls() {
     const valid = entered && !input.validity.badInput && Number.isFinite(number) && number >= config.low &&
       (config.high === undefined || number <= config.high);
     const sampleWarning = valid ? readingWarning(id) : "";
-    const sampleConfirmed = control.sampleConfirmed === `${input.value}:${config.label}`;
+    const sampleConfirmed = control.sampleConfirmed === readingConfirmationKey(id);
+    const observed = id === "gravity" ? gravityObservation() : null;
+    const sampleDescription = observed ? `${observed.raw} ${gravityLabel(observed.scale)}` : `${input.value} ${config.label}`;
     const min = valid ? Math.min(config.min, number) : config.min;
     const max = valid ? Math.max(config.max, number) : config.max;
     const step = valid ? Math.min(config.step, 10 ** -Math.min(15, decimalPlaces(input.value))) : config.step;
@@ -958,15 +1062,16 @@ function syncReadingControls() {
       : input.validity.badInput ? "Finish or clear the number you are typing."
       : !valid ? `Typed value kept. Supported range: ${config.low}${config.high === undefined ? " or higher" : ` to ${config.high}`}.`
       : control.unitChanged ? "Not ready to save: the scale or unit changed. No conversion was made. Confirm the new meaning below, or re-enter the actual number."
-      : sampleWarning ? sampleConfirmed ? `Confirmed actual reading: ${input.value} ${config.label}. No conversion was made.`
+      : sampleWarning ? sampleConfirmed ? `Confirmed actual reading: ${sampleDescription}. No conversion was made.`
         : sampleWarning
       : `Fine adjustment: ${config.nudge}. Exact typed values are retained.`;
     control.confirm.hidden = !valid || !control.unitChanged;
     control.confirm.textContent = `Keep ${input.value} as ${config.label}`;
     control.help.classList.toggle("unit-warning", !!control.unitChanged);
     control.sampleConfirm.hidden = !sampleWarning || sampleConfirmed || !!control.unitChanged;
-    control.sampleConfirm.textContent = `I checked: keep ${input.value} as ${config.label}`;
+    control.sampleConfirm.textContent = `I checked: keep ${sampleDescription}`;
   }
+  syncGravityScales();
 }
 
 function setupReadingControls() {
@@ -1012,7 +1117,7 @@ function setupReadingControls() {
       $(id).focus({preventScroll: true});
     });
     sampleConfirm.addEventListener("click", () => {
-      control.sampleConfirmed = `${$(id).value}:${readingRange(id).label}`;
+      control.sampleConfirmed = readingConfirmationKey(id);
       syncReadingControls();
       updateGravityPreview();
       clearFormFeedback($("entry-form"));
@@ -1023,7 +1128,10 @@ function setupReadingControls() {
     range.addEventListener("pointerdown", event => {
       if (!range.disabled) activeReadingPointers.add(id);
       if (event.pointerType === "touch" && !range.disabled) {
-        touchDraft = {value: $(id).value, originUnit: control.originUnit, unitChanged: control.unitChanged, sampleConfirmed: control.sampleConfirmed};
+        touchDraft = {value: $(id).value, originUnit: control.originUnit, unitChanged: control.unitChanged,
+          sampleConfirmed: control.sampleConfirmed,
+          gravity: id === "gravity" ? {origin: gravityOrigin ? {...gravityOrigin} : undefined,
+            values: gravityEquivalentIds.map(field => $(field).value)} : undefined};
       }
     });
     range.addEventListener("pointerup", () => { activeReadingPointers.delete(id); touchDraft = undefined; });
@@ -1034,6 +1142,10 @@ function setupReadingControls() {
       control.originUnit = touchDraft.originUnit;
       control.unitChanged = touchDraft.unitChanged;
       control.sampleConfirmed = touchDraft.sampleConfirmed;
+      if (touchDraft.gravity) {
+        gravityOrigin = touchDraft.gravity.origin;
+        gravityEquivalentIds.forEach((field, index) => { $(field).value = touchDraft.gravity.values[index]; });
+      }
       touchDraft = undefined;
       syncReadingControls();
       updateGravityPreview();
@@ -1055,6 +1167,7 @@ function setupReadingControls() {
       });
     }
     $(id).addEventListener("input", () => {
+      if (id === "gravity") gravityOrigin = undefined;
       if (id.endsWith("-temperature") && !$(id).value && !$(id).validity.badInput) {
         $(`${id}-unit`).value = preferredTemperatureUnit;
       }
@@ -1079,7 +1192,7 @@ function describe(entry) {
   if (entry.kind === "volume") return `${data.vessel}: ${data.value} ${unit(data.unit)}`;
   if (entry.kind === "gravity") {
     const reading = String(data.value);
-    const raw = `${data.vessel}: ${reading} ${data.scale === "sg" ? "SG" : data.scale === "brix" ? "°Bx" : data.scale}, ${data.instrument}${data.temperature !== undefined ? `; sample ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
+    const raw = `${data.vessel}: ${reading} ${gravityLabel(data.scale)}, ${data.instrument}${data.temperature !== undefined ? `; sample ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
     if (data.instrument !== "refractometer" || data.scale !== "brix") return raw;
     try {
       const estimate = refractometerEstimate(data);
@@ -1148,7 +1261,7 @@ function updateFields() {
     ? "Save mash adjustment" : waterTreatmentPhase() === "strike_water" ? "Save HLT treatment" : "Save addition");
   const vessel = vessels.find(item => item.id === $("vessel").value);
   setText("volume-number-unit", `(${unit($("volume-unit").value)})`);
-  setText("gravity-number-unit", `(${$("scale").value === "sg" ? "SG" : $("scale").value === "brix" ? "°Bx" : "choose scale"})`);
+  setText("gravity-number-unit", gravityLabel($("scale").value));
   setText("gravity-format-summary", `${$("instrument").selectedOptions[0]?.textContent || "Choose instrument"} · ${$("scale").selectedOptions[0]?.textContent || "Choose scale"}`);
   const destination = `${contextLabel()} · ${vessel?.name || "choose a vessel"}`;
   for (const id of ["reading-destination", "addition-destination", "hops-destination"]) {
@@ -1287,8 +1400,9 @@ function renderFlowTrend() {
 }
 
 function refractometerData() {
+  const observation = gravityObservation();
   const data = {
-    value: value("gravity"), temperature_compensation: instrumentSetup?.temperature_compensation || "unknown",
+    value: value(observation.field), temperature_compensation: instrumentSetup?.temperature_compensation || "unknown",
     atc_range_confirmed: instrumentSetup?.temperature_compensation === "yes" && $("atc-range").checked,
   };
   if (instrumentSetup?.wort_correction_factor !== undefined) {
@@ -1312,8 +1426,9 @@ function refractometerData() {
 }
 
 function updateGravityPreview() {
-  const visible = $("instrument").value === "refractometer" && $("scale").value === "brix";
-  const entered = $("gravity").value.trim() || $("gravity").validity.badInput;
+  const observation = gravityObservation();
+  const visible = $("instrument").value === "refractometer" && observation.scale === "brix";
+  const entered = observation.raw.trim() || observation.invalid;
   $("refractometer-fields").hidden = !visible;
   $("gravity-conversion").hidden = $("use-gravity").hidden = !visible || !entered;
   $("hydrometer-help").hidden = $("instrument").value !== "hydrometer";
@@ -2249,14 +2364,15 @@ function entryData(kind, recipeAddition) {
     }
     return data;
   }
-  const instrument = $("instrument").value, scale = $("scale").value;
-  requireReadingMeaning("gravity");
+  const instrument = $("instrument").value, observation = gravityObservation(), scale = observation.scale;
+  if (!gravityOrigin) {
+    requireReadingMeaning("gravity");
+  }
   requireSampleConfirmation("gravity");
   if ($("gravity-temperature").value.trim() || $("gravity-temperature").validity.badInput) requireSampleTemperature("gravity-temperature");
-  const reading = value("gravity");
-  if (instrument === "hydrometer" && scale !== "sg") throw fieldError("scale", "Use SG for a hydrometer.");
+  const reading = value(observation.field);
   if (scale === "sg" ? reading < 0.9 || reading > 1.5 : reading < 0 || reading > 100) {
-    throw fieldError("gravity", "Use SG from 0.900 to 1.500, or Brix from 0 to 100.");
+    throw fieldError(observation.field, "Use SG from 0.900 to 1.500, or Brix/Plato from 0 to 100.");
   }
   const data = {vessel, vessel_id: vesselId, instrument, scale, value: reading};
   if (instrument === "refractometer" && scale === "brix") {
@@ -2289,13 +2405,14 @@ function requireSampleTemperature(id) {
   requireSampleConfirmation(id);
 }
 function requireSampleConfirmation(id) {
-  value(id);
+  const field = id === "gravity" ? gravityObservation().field : id;
+  value(field);
   const control = readingControls.get(id);
   let warning;
   try { warning = readingWarning(id); }
-  catch (error) { throw fieldError(id, error.message); }
-  if (warning && control.sampleConfirmed !== `${$(id).value}:${readingRange(id).label}`) {
-    throw fieldError(id, warning);
+  catch (error) { throw fieldError(field, error.message); }
+  if (warning && control.sampleConfirmed !== readingConfirmationKey(id)) {
+    throw fieldError(field, warning);
   }
 }
 function localBackupName(day) {
@@ -2376,7 +2493,7 @@ async function saveEntries(kinds, recipeAddition) {
     try {
       await addEntries(db, selected, entries);
       const fields = {
-        volume: ["volume"], gravity: ["gravity", "gravity-temperature"], ph: ["ph", "ph-temperature"],
+        volume: ["volume"], gravity: ["gravity", ...gravityEquivalentIds, "gravity-temperature"], ph: ["ph", "ph-temperature"],
         note: ["note"], addition: ["amount", "addition-name"], hops: ["hop-amount", "hop-name", "alpha-acid"],
       };
       if (!recipeAddition) for (const kind of kinds) for (const id of fields[kind]) $(id).value = "";
@@ -2384,7 +2501,7 @@ async function saveEntries(kinds, recipeAddition) {
         if (kind === "addition" && !recipeAddition) delete quantityExplicitUnits.amount;
         if (kind === "hops" && !recipeAddition) delete quantityExplicitUnits["hop-amount"];
       }
-      if (kinds.includes("gravity")) $("atc-range").checked = false;
+      if (kinds.includes("gravity")) { $("atc-range").checked = false; gravityOrigin = undefined; }
       if (kinds.includes("addition") && !recipeAddition) {
         $("confirm-mash-target").checked = false;
         waterUnitDefault = waterTreatmentPhase() === "mash" ? "mL" : "g";
@@ -2396,7 +2513,7 @@ async function saveEntries(kinds, recipeAddition) {
         const name = kinds[index] === "hops" ? "hops" : kindNames[entry.kind];
         if (entry.kind === "note") return name;
         const reading = entry.kind === "addition" ? `${data.amount} ${unit(data.unit, data.amount)} ${data.name}`
-          : `${data.value}${entry.kind === "volume" ? ` ${unit(data.unit)}` : entry.kind === "gravity" ? ` ${data.scale === "sg" ? "SG" : "°Bx"}` : ""}`;
+          : `${data.value}${entry.kind === "volume" ? ` ${unit(data.unit)}` : entry.kind === "gravity" ? ` ${gravityLabel(data.scale)}` : ""}`;
         return `${name} ${reading}${data.temperature !== undefined ? ` (sample ${data.temperature} ${data.temperature_unit.toUpperCase()})` : ""}`;
       }).join(", ");
       const status = kinds[0] === "addition" ? "addition-save-status" : kinds[0] === "hops" ? "hops-save-status"
@@ -2418,7 +2535,8 @@ async function saveEntries(kinds, recipeAddition) {
 }
 $("entry-form").addEventListener("submit", event => {
   event.preventDefault();
-  run(() => saveEntries(["volume", "gravity", "ph"].filter(id => $(id).value.trim() || $(id).validity.badInput)), $("entry-form"));
+  run(() => saveEntries(["volume", "gravity", "ph"].filter(id => id === "gravity"
+    ? hasGravityReading() : $(id).value.trim() || $(id).validity.badInput)), $("entry-form"));
 });
 for (const [form, kind] of [["hops-form", "hops"], ["addition-form", "addition"], ["note-form", "note"]]) {
   $(form).addEventListener("submit", event => {
@@ -2429,13 +2547,15 @@ for (const [form, kind] of [["hops-form", "hops"], ["addition-form", "addition"]
       const receipt = saveReceipts.get("note-save-status");
       if (kind === "note" && receipt?.dayId === selected && receipt.context === contextId() &&
           !$("note").value.trim() && document.body.dataset.editingForm === "note-form" &&
-          ["volume", "gravity", "ph"].some(id => $(id).value.trim() || $(id).validity.badInput)) {
+          ["volume", "gravity", "ph"].some(id => id === "gravity"
+            ? hasGravityReading() : $(id).value.trim() || $(id).validity.badInput)) {
         document.body.dataset.editingForm = "entry-form";
       }
     }, $(form));
   });
 }
 $("clear-readings").addEventListener("click", () => {
+  gravityOrigin = undefined;
   clearFormFeedback($("entry-form"));
   for (const id of readingFields) $(id).value = "";
   $("gravity-temperature-unit").value = $("ph-temperature-unit").value = preferredTemperatureUnit;
@@ -2711,7 +2831,6 @@ $("instrument").addEventListener("change", () => {
 $("scale").addEventListener("change", updateFields);
 for (const id of ["instrument", "scale"]) $(id).addEventListener("change", () => run(async () => {
   const choice = {instrument: $("instrument").value, scale: $("scale").value};
-  if (choice.instrument === "hydrometer" && choice.scale !== "sg") return;
   await savePreferredGravity(db, choice);
   preferredGravity = choice;
 }));
@@ -2723,6 +2842,7 @@ $("volume-unit").addEventListener("change", () => {
   });
 });
 for (const id of ["ph-temperature-unit", "gravity-temperature-unit"]) $(id).addEventListener("change", syncReadingControls);
+for (const id of gravityEquivalentIds) $(id).addEventListener("input", () => enterEquivalentGravity($(id)));
 for (const event of ["input", "change"]) {
   $("recording-fields").addEventListener(event, event => {
     if (!draftFields.includes(event.target.id) && !draftPreferences.includes(event.target.id) && event.target.id !== "atc-range") return;
