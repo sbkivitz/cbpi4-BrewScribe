@@ -178,7 +178,7 @@ function updatePhaseLayout() {
     ? ["phase-water-shortcuts", "stage-guidance", "ph-reminder-status", "retry-reminder"]
     : ["stage-guidance", "ph-reminder-status", "retry-reminder", "phase-water-shortcuts"]).map($);
   const desktop = matchMedia("(min-width: 1001px)").matches;
-  const historyHost = desktop ? $("composer").querySelector(".section-heading") : $("stage-actions");
+  const historyHost = desktop ? $("composer").querySelector(".section-heading") : $("stage-navigation");
   if ($("jump-history").parentElement !== historyHost) historyHost.append($("jump-history"));
   const target = $(desktop ? phase === "strike_water" ? "step-support" : "phase-additions-slot" : "stage-navigation");
   if (support[0].parentElement !== target || desktop && (phase === "strike_water"
@@ -219,7 +219,7 @@ function updatePhaseLayout() {
   const live = availableRecipe(recipeForFollowing) ? currentRecipeContext(recipeForFollowing) : {};
   const heldMash = waterReturnContext?.dayId === selected;
   const returnToMash = phase === "strike_water" && (heldMash || ["mash", "mash_start", "mash_end"].includes(live.stage));
-  const followHost = $(returnToMash ? "addition-follow-actions" : "stage-actions");
+  const followHost = $(returnToMash ? "addition-follow-actions" : "stage-navigation");
   if ($("follow-current-step").parentElement !== followHost) followHost.append($("follow-current-step"));
   setText("jump-addition", hopPhase ? "Hops" : "Additions");
   $("jump-addition").href = hopPhase ? "#hop-name" : "#addition-name";
@@ -436,6 +436,7 @@ function updateStageNavigation(entries) {
     : index < 0 ? recordingPrompt || followingStep ? "CURRENT RECIPE STEP" : "GENERAL ENTRY" : `STAGE ${index + 1} OF ${manualCheckpoints.length}`);
   setText("stage-title", id === "strike_water" ? stageName(id) : recipeHeading ? followingStep.name
     : index < 0 ? (recordingPrompt?.step_name || followingStep?.name || "General entry") : manualCheckpoints[index].name);
+  setText("stage-navigation-current", $("stage-title").textContent);
   $("previous-stage").disabled = !canRecord || saving || !navigation.previous;
   $("next-stage").disabled = !canRecord || saving || !navigation.next;
   const recorded = entries.filter(entry => id ? entry.data.measurement_stage === id
@@ -1802,6 +1803,7 @@ async function render() {
   $("start-panel").hidden = browsingBrewDays || day?.status === "finished" || !!openDay;
   $("selected-log").hidden = browsingBrewDays || !day;
   $("brew-workspace").hidden = browsingBrewDays || !day || day.status === "finished";
+  $("stage-actions").hidden = $("brew-workspace").hidden;
   $("log-history").hidden = !browsingBrewDays;
   const reviewDays = state.days.filter(item => item.status === "finished");
   $("brew-days-empty").hidden = !!reviewDays.length;
@@ -3088,10 +3090,17 @@ $("gravity-group").append(gravityFormat);
 matchMedia("(min-width: 1001px)").addEventListener("change", updatePhaseLayout);
 $("recipe-details").append($("recipe-context-tools"), $("recipe-work"),
   $("stop-following"), $("unlink-recipe"), $("recipe-link-help"));
-$("stage-actions").append($("follow-current-step"));
-$("recording-fields").append($("stage-actions"));
+$("stage-navigation").append($("follow-current-step"));
+document.querySelector(".app-navigation").append($("stage-actions"));
 $("stage-actions").setAttribute("role", "group");
 $("stage-actions").setAttribute("aria-label", "Recording worksheet navigation");
+$("stage-actions").hidden = true;
+const appNavigation = document.querySelector(".app-navigation");
+const updateNavigationHeight = () => document.documentElement.style.setProperty(
+  "--navigation-height", `${Math.ceil(appNavigation.getBoundingClientRect().height)}px`);
+if ("ResizeObserver" in window) new ResizeObserver(updateNavigationHeight).observe(appNavigation);
+else window.addEventListener("resize", updateNavigationHeight);
+updateNavigationHeight();
 $("stage-navigation").append($("vessel").closest(".vessel-field"));
 $("report-actions").append($("download"));
 setupReadingControls();

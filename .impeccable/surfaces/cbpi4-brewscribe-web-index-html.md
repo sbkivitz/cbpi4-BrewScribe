@@ -30,11 +30,16 @@ views of that observation, with uncorrected reference assumptions in a disclosur
 "Forgot to add Whirlfloc" is a note, not a fining receipt. Planned dose buttons
 record only explicit clicks; no reminder implies an ingredient was added.
 
-This is a new composition within the actual Impeccable 4.0.3 Kitchen prep sheet
-world, seed f38db544: green ink, white working surfaces, aligned measurements,
-clear chronological headings, and honest save states. The human approved this
-structural direction; the working UI still needs human review. No approved
-visual comp or chosen QUALITY BAR card is claimed.
+The chronological structure was selected in the Kitchen prep sheet exploration,
+seed f38db544. On 10 November Scott requested the actual Brew Day dashboard theme:
+slate canvas and panels, black input faces, blue selection/actions, clear amber
+warnings and condensed heading/button font choices. Its references are the
+dashboard worktree's DESIGN.md and proposal/brew-day.css. Keep the logger's
+workflow rather than copying equipment-control semantics or a new page layout.
+Previous and Next recording stage belong in the sticky app navigation; the
+active save row uses its measured height, including the two-row narrow layout.
+The working UI still needs human review. No approved visual comp or chosen
+QUALITY BAR card is claimed.
 
 HCI rationale: familiar process order and recognition instead of recall;
 nearby unsaved/local/server feedback; progressive disclosure only for details,

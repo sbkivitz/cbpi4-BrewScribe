@@ -37,6 +37,11 @@ its screens, organization, or entire feature list in the redesign.
 ## Confirmed Constraints
 
 - Get the logger right before beginning the post-brew analysis portion.
+- Match the Brew Day dashboard's dark slate theme, typography choices and
+  blue control styling while preserving the chronological recording workflow.
+- Keep Previous stage and Next stage visible in the sticky app navigation
+  rather than at the bottom of the worksheet. They preserve per-stage drafts
+  and do not operate CraftBeerPi's recipe.
 - Keep the latest user-facing BrewScribe demo at `http://127.0.0.1:8100/`
   across updates and restarts. Other ports are for internal checks, not new
   addresses for the user to track. Preserve the demo's saved records on updates.

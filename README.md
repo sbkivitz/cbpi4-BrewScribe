@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.8`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.9`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -1032,6 +1032,20 @@ Use **Clear checkpoint** to record independently. The summary warns about
 checkpoints with neither a recorded response nor an explicit dismissal;
 new receipts/dismissals update its revision. A connection
 failure is reported and the last saved recipe/checkpoints remain available.
+
+## Theme and recording-stage navigation
+
+The logger shares Brew Day's dark slate panel palette, black input faces, blue
+selection/actions and amber warning treatment. Barlow and Barlow Condensed
+font choices have local system fallbacks; no online font request is required.
+Existing standalone reports retain their report styling.
+
+**Previous stage** and **Next stage** stay in the sticky top navigation while
+recording, including when scrolled down to notes or history. They navigate
+recording worksheets only, preserve each worksheet's draft, and never advance
+CraftBeerPi. The current form's Save row stays below the navigation; resizing
+the app recalculates that offset. Stage navigation is hidden in saved-day
+browsing/review.
 
 ## Linked SG, Brix and Plato entry
 

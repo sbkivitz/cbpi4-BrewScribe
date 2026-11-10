@@ -2,23 +2,30 @@
 name: BrewScribe
 description: A clear working journal for actual brew-day observations.
 colors:
-  ink: "#202d24"
-  muted: "#536157"
-  accent: "#365b40"
-  paper: "#f3f6f2"
-  surface: "#ffffff"
-  surface-muted: "#edf2eb"
-  line: "#d3ddd2"
-  amber: "#70480f"
-  amber-soft: "#fff6e6"
+  ink: "#e8eef3"
+  muted: "#b6c3cf"
+  accent: "#8cc2ff"
+  action: "#1c5796"
+  on-action: "#ffffff"
+  paper: "#0f161d"
+  bar: "#0a1016"
+  surface: "#17212b"
+  surface-muted: "#1e2b37"
+  face: "#030609"
+  line: "#2a3b4b"
+  control-line: "#6f8194"
+  amber: "#fff1d2"
+  amber-soft: "#3a2a06"
+  error: "#ffc9c4"
+  error-soft: "#2b1315"
 typography:
   display:
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+    fontFamily: '"Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Segoe UI", sans-serif'
     fontSize: "2rem"
     fontWeight: 700
     lineHeight: 1.2
   body:
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+    fontFamily: '"Barlow", "Segoe UI", system-ui, sans-serif'
     fontSize: "16px"
     fontWeight: 400
     lineHeight: 1.45
@@ -30,9 +37,9 @@ typography:
     fontWeight: 600
     lineHeight: 1.2
 rounded:
-  control: "6px"
+  control: "4px"
   notice: "5px"
-  container: "9px"
+  container: "6px"
 spacing:
   tight: ".25rem"
   small: ".5rem"
@@ -40,17 +47,17 @@ spacing:
   section: "1rem"
 components:
   button-primary:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.surface}"
+    backgroundColor: "{colors.action}"
+    textColor: "{colors.on-action}"
     rounded: "{rounded.control}"
     padding: ".65rem .75rem"
   button-secondary:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.accent}"
+    backgroundColor: "{colors.surface-muted}"
+    textColor: "{colors.ink}"
     rounded: "{rounded.control}"
     padding: ".65rem .75rem"
   reading-input:
-    backgroundColor: "{colors.surface}"
+    backgroundColor: "{colors.face}"
     textColor: "{colors.ink}"
     typography: "{typography.reading}"
     rounded: "{rounded.control}"
@@ -61,12 +68,16 @@ components:
 
 ## Overview
 
-**Creative North Star: "Kitchen prep sheet"**
+**Creative North Star: "Brew Day panel journal"**
 
-Green ink, white working surfaces and clearly grouped observations make this a
-tool for recording beside the brewing equipment. The chronology is visible;
+Dark slate panels, black input faces, blue actions and clear warning states
+connect the journal to the Brew Day dashboard. The chronology remains visible;
 one recording step is open at a time. Its readings, recipe quantities and notes
-are the working content, not decorative statistics.
+remain the working content, not equipment controls or decorative statistics.
+
+Scott requested the shared theme on 10 November 2026. Its actual reference is
+`C:\src\personal\craftbeerpi4-ui-impeccable\DESIGN.md` and
+`proposal\brew-day.css`, rather than the older light worksheet proposal.
 
 This document records the implemented isolated preview. The human selected
 the chronological structure; visual details remain provisional for human review.
@@ -80,27 +91,35 @@ It does not authorize installation or claim an approved visual composition.
 
 ## Colors
 
-The palette uses one restrained green accent against light working surfaces.
+The palette shares Brew Day's slate surfaces, blue selection/action family,
+black input faces and amber warnings.
 
 ### Primary
 
-- **Working green:** actions, links, selected navigation and focus indicators.
+- **Blue:** selected navigation, save actions, links and focus indicators.
+  Filled actions use white text; links and focus use the lighter blue.
 
 ### Neutral
 
-- **Green-black ink:** ordinary text and headings.
-- **Muted green-gray:** supporting labels and recorded-entry summaries.
-- **Light paper and white:** the page and its working surfaces.
-- **Green-gray rules:** separate chronological steps and related field groups.
+- **Off-white:** ordinary text, readings and headings.
+- **Slate-tinted secondary text:** supporting labels and recorded-entry summaries.
+- **Dark canvas, raised slate panels and black faces:** separate page, working
+  surfaces and editable observations.
+- **Slate rules:** separate chronological steps and related field groups.
 
 ### State
 
-- **Amber ink and pale amber:** uncertainty, unrecorded fields and warnings.
+- **Light amber on dark amber:** uncertainty, unrecorded fields and warnings.
   Warning styling does not look like a successful receipt.
+- **Light red on dark red:** actual errors, with explicit corrective text.
+- Do not borrow the dashboard's red PV / green SV semantics for manual pH,
+  gravity or volume entry. BrewScribe does not operate the brewing equipment.
 
 ## Typography
 
-The system font stack keeps labels and actions familiar on the user's desktop.
+The family choices follow Brew Day: Barlow for body copy and Barlow Condensed
+for headings and buttons, with local Segoe UI / Arial Narrow fallbacks.
+The logger does not require a Google Fonts request or a live network.
 Step titles are bold and larger than field-group labels. Actual numbers use
 tabular numerals; display examples are short enough to fit the paired inputs.
 
@@ -133,10 +152,13 @@ disclosure merely to reduce the page height.
 
 ## Elevation & Depth
 
-This is a flat working interface. White surfaces, spacing and thin rules
+This is a flat working interface. Slate surfaces, spacing and thin rules
 separate the work; decorative shadows are not part of its vocabulary.
 Sticky navigation and the active form's save row have functional stacking
 levels. Only the form being edited receives the sticky secondary save action.
+The navigation keeps Previous stage and Next stage visible while scrolling.
+Its measured height controls the save-row offset, including the two-row
+narrow-screen navigation.
 
 ## Shapes
 
@@ -149,8 +171,9 @@ targets retain at least a `44px` height.
 
 ### Buttons
 
-Primary save actions are filled green. Secondary choices are white with green
-text and borders. Quiet actions use underlined text, not unlabeled icons.
+Primary save actions are blue with white text. Secondary choices use raised
+slate faces with light text. Quiet actions use underlined light-blue text,
+not unlabeled icons.
 Hover and visible keyboard focus preserve the distinction between an action
 and supporting text.
 
@@ -171,7 +194,9 @@ retain their precision; formatting does not rewrite observations.
 
 Each closed step has a keyboard-operable heading button with an associated
 panel and explicit expanded state. Opening a step exposes the same working
-editor without duplicating form controls. Previous/Next remains available.
+editor without duplicating form controls. Previous/Next lives in the sticky
+app navigation, outside the long worksheet. It disappears while browsing or
+reviewing saved days, preserves per-stage drafts, and never advances CraftBeerPi.
 
 ### Notes
 

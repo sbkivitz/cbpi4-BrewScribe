@@ -2,20 +2,20 @@
 <!--
 THESIS: A chronological brew-day journal: open a recording step, capture what
 actually happened, and continue down the page.
-OWN-WORLD: White work surfaces, dark green ink, restrained olive actions,
+OWN-WORLD: Brew Day's dark slate panels, blue selection and action controls,
 aligned measurement columns, explicit units and receipt states.
 STORY: Earlier steps keep their records; the open step has readings, explicit
 recipe additions, and a visible free-form note box. Drafts are not receipts.
 FIRST VIEWPORT: Compact status above ordered steps; the expanded step pairs
 readings with recipe doses and notes. Detailed setup stays behind Tools.
-FORM: Kitchen prep sheet, candidate 3, Impeccable seed f38db544, operate mode.
+FORM: Chronological journal in the shared Brew Day panel theme, operate mode.
 Isolated logger implementation for review; no analysis redesign or live install.
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f3f6f2">
+  <meta name="theme-color" content="#0f161d">
   <title>BrewScribe</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
@@ -170,6 +170,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <p id="stage-position" class="stage-position">NO STAGE SELECTED</p>
               <div id="stage-actions" class="stage-actions">
                 <button id="previous-stage" type="button" class="secondary" disabled>Previous stage</button>
+                <span id="stage-navigation-current" class="stage-navigation-current" aria-hidden="true"></span>
                 <button id="next-stage" type="button" class="secondary">Next stage</button>
               </div>
               <p id="stage-guidance" class="notice" hidden></p>

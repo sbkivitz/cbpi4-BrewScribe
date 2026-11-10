@@ -80,6 +80,7 @@ const shot = async name => {
 };
 const viewport = async (width, height) => {
   await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
+  await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
 };
 const click = async (point, touch = false) => {
   if (touch) {
@@ -164,6 +165,17 @@ try {
     await evaluate('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     let result = await suite("first-viewport");
     await shot("logger-first-viewport-1280x800");
+    result = await suite("theme");
+    for (const [width, height] of [[1280, 800], [390, 720], [320, 480]]) {
+      await viewport(width, height);
+      result = await suite("sticky-stage-ready");
+      await shot(`logger-persistent-stage-navigation-${width}`);
+      await click(result.point);
+      result = await suite("sticky-stage-next");
+      await click(result.point);
+      result = await suite("sticky-stage-returned");
+    }
+    await viewport(1280, 800);
     result = await suite("linked-gravity");
     await call("Input.dispatchKeyEvent", {type:"keyDown", key:"ArrowRight", code:"ArrowRight", windowsVirtualKeyCode:39});
     await call("Input.dispatchKeyEvent", {type:"keyUp", key:"ArrowRight", code:"ArrowRight", windowsVirtualKeyCode:39});

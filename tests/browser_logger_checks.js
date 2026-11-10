@@ -3,6 +3,7 @@ import {gravityScales} from "/math.js";
 import {chooseWorksheet} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let db, checks = 0, strikeScroll, waterFlowScroll, waterFlowHltId, waterFlowPhId;
+let stickyStageContext, stickyRecipe;
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
 const state = () => storage.localState(db);
 const currentEntries = async () => {
@@ -65,6 +66,76 @@ export async function runLoggerCase(which) {
     check(!$("gravity-number-unit").textContent.includes("choose") &&
       $("gravity-number-unit").textContent.includes("Bx"), "The collapsed format settings hide the active gravity unit");
     check($("volume-number-unit").textContent.trim().length > 2, "The volume input has no visible unit");
+  } else if (which === "theme") {
+    const luminance = color => {
+      const channels = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
+        .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+      return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+    };
+    const contrast = (foreground, background) => {
+      const pair = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+      return (pair[0] + .05) / (pair[1] + .05);
+    };
+    const background = element => {
+      for (let node = element; node; node = node.parentElement) {
+        const color = getComputedStyle(node).backgroundColor;
+        if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent") return color;
+      }
+      throw new Error("A themed element has no opaque background");
+    };
+    check(getComputedStyle(document.documentElement).colorScheme === "dark" &&
+      getComputedStyle(document.body).backgroundColor === "rgb(15, 22, 29)" &&
+      getComputedStyle($("gravity")).backgroundColor === "rgb(3, 6, 9)",
+      "BrewScribe is not using the actual Brew Day slate and black-face palette");
+    for (const element of [document.body, $("ph-help"), $("clock-warning"), $("gravity"), $("note"),
+      $("save"), $("next-stage"), $("jump-history")]) {
+      check(contrast(getComputedStyle(element).color, background(element)) >= 4.5,
+        `${element.id || "body"} text has insufficient dark-theme contrast`);
+    }
+    check(contrast(getComputedStyle($("gravity"), "::placeholder").color, background($("gravity"))) >= 4.5,
+      "Reading placeholders are too faint on the dark input face");
+    check(contrast(getComputedStyle($("gravity")).borderTopColor, background($("gravity"))) >= 3,
+      "Dark reading controls have insufficient edge contrast");
+    input("ph", "15"); $("entry-form").requestSubmit();
+    await wait(() => $("ph-error") && !$("ph-error").hidden, "Dark-theme error state was not shown");
+    check(contrast(getComputedStyle($("ph-error")).color, background($("ph-error"))) >= 4.5,
+      "Field error text has insufficient dark-theme contrast");
+    $("clear-readings").click();
+  } else if (which === "sticky-stage-ready") {
+    await chooseWorksheet("mash_end");
+    await chooseWorksheet("mash_start");
+    input("note", "Keep this note while changing the recording stage");
+    stickyStageContext = $("composer").dataset.context;
+    stickyRecipe = JSON.stringify((await state()).recipe);
+    document.activeElement?.blur();
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    check($("next-stage").closest(".app-navigation") && !$("stage-actions").hidden,
+      "Stage navigation is not in the persistent app bar");
+    const box = $("next-stage").getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    check(box.top >= 0 && box.bottom <= innerHeight && document.elementFromPoint(x, y) === $("next-stage"),
+      `Next stage is not reachable at the bottom of ${innerWidth}x${innerHeight}`);
+    return {passed: true, checks, point: {x, y}};
+  } else if (which === "sticky-stage-next") {
+    await wait(() => $("composer").dataset.context !== stickyStageContext,
+      "The native persistent Next stage button did not navigate");
+    check(!$("note").value && JSON.stringify((await state()).recipe) === stickyRecipe,
+      "Changing recording stages moved the note or changed CraftBeerPi's recipe");
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const box = $("previous-stage").getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    check(box.top >= 0 && box.bottom <= innerHeight && document.elementFromPoint(x, y) === $("previous-stage"),
+      `Previous stage is not reachable at the bottom of ${innerWidth}x${innerHeight}`);
+    return {passed: true, checks, point: {x, y}};
+  } else if (which === "sticky-stage-returned") {
+    await wait(() => $("composer").dataset.context === stickyStageContext &&
+      $("note").value === "Keep this note while changing the recording stage",
+      "Persistent stage navigation lost the original note draft or stage");
+    check(JSON.stringify((await state()).recipe) === stickyRecipe, "Worksheet navigation operated the recipe");
+    input("note", "");
+    $("follow-current-step").click();
+    await wait(() => $("stage-title").textContent === "Saccharification",
+      "Persistent navigation did not restore live following for the remaining fixture");
   } else if (which === "linked-gravity") {
     const field = scale => $("scale").value === scale ? $("gravity")
       : [...$("gravity-scale-fields").querySelectorAll("input")].find(input => input.dataset.scale === scale);
