@@ -98,7 +98,7 @@ p { margin: .75rem 0; }
 .brew-step { border-top: 1px solid var(--line); padding: .65rem 1rem; background: var(--surface); }
 .brew-step:last-child { border-bottom: 1px solid var(--line); }
 .brew-step-heading { margin: 0; }
-.brew-step-button { width: 100%; min-height: 44px; padding: .15rem 0; background: transparent; color: var(--accent); border-color: transparent; text-align: left; font-size: 1.1rem; }
+.brew-step-button { width: 100%; min-width: 44px; min-height: 44px; padding: .15rem 0; background: transparent; color: var(--accent); border-color: transparent; text-align: left; font-size: 1.1rem; }
 .brew-step-button:hover:not(:disabled) { background: var(--surface-muted); color: var(--accent); }
 .brew-step-count { margin: 0; color: var(--muted); font-size: .875rem; }
 .brew-step-records { margin: .4rem 0 0; padding-left: 1.25rem; font-size: .875rem; }

@@ -1,4 +1,5 @@
 import unittest
+import re
 from unittest.mock import patch
 
 from browser_runner import BrowserCheckHandler
@@ -31,6 +32,17 @@ class BrowserFixtureTests(unittest.TestCase):
         self.assertEqual(read_asset("/").content, original)
         self.assertNotIn(b"test-fixture-banner", original)
         self.assertIn(b"<title>BrewScribe</title>", original)
+
+    def test_every_font_stylesheet_url_has_a_local_asset_and_unknown_paths_are_rejected(self):
+        css = read_asset("/fonts/barlow.css").content.decode()
+        names = re.findall(r"url\(\./([^)]+)\)", css)
+        self.assertEqual(len(names), 18)
+        self.assertNotIn("https:", css)
+        for name in names:
+            with self.subTest(font=name):
+                self.assertEqual(read_asset(f"/fonts/{name}").content_type, "font/woff2")
+        for path in ("/fonts/../store.py", "/fonts/../../pyproject.toml", "/fonts/unknown.css"):
+            self.assertIsNone(read_asset(path))
 
 
 if __name__ == "__main__":

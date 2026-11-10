@@ -91,7 +91,14 @@ class BrewScribeExtension(CBPiExtension):
 
     @request_mapping(path="/{asset}", auth_required=False)
     async def asset(self, request):
-        value = read_asset("/" + request.match_info["asset"])
+        return self._asset_response("/" + request.match_info["asset"])
+
+    @request_mapping(path="/fonts/{asset}", auth_required=False)
+    async def font_asset(self, request):
+        return self._asset_response("/fonts/" + request.match_info["asset"])
+
+    def _asset_response(self, path):
+        value = read_asset(path)
         if value is None:
             raise web.HTTPNotFound()
         return self._response(200, value)

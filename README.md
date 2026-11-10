@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.9`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.10`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -1036,8 +1036,11 @@ failure is reported and the last saved recipe/checkpoints remain available.
 ## Theme and recording-stage navigation
 
 The logger shares Brew Day's dark slate panel palette, black input faces, blue
-selection/actions and amber warning treatment. Barlow and Barlow Condensed
-font choices have local system fallbacks; no online font request is required.
+selection/actions and amber warning treatment. The same Barlow 400/500/600 and
+Barlow Condensed 500/600/700 font files used by Brew Day are bundled locally
+and cached for offline use, including Latin, extended Latin and Vietnamese
+subsets. No online font request is required. Their copyright notices and SIL
+Open Font License 1.1 are included in `cbpi4_BrewScribe/web/fonts/OFL-*.txt`.
 Existing standalone reports retain their report styling.
 
 **Previous stage** and **Next stage** stay in the sticky top navigation while

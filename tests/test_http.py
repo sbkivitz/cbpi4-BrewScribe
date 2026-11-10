@@ -70,6 +70,21 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(snapshot["entries"]), 2)
 
+    def test_bundled_font_files_and_licenses_are_served_with_their_correct_types(self):
+        from cbpi4_BrewScribe.assets import ASSETS, FONT_FILES
+
+        for name in FONT_FILES:
+            path = f"/fonts/{name}"
+            with self.subTest(path=path):
+                status, content, headers = self.request("GET", path)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Content-Type"], ASSETS[path][1])
+                if name.endswith(".woff2"):
+                    self.assertTrue(content.startswith(b"wOF2"))
+                elif name.endswith(".txt"):
+                    self.assertIn(b"SIL OPEN FONT LICENSE Version 1.1", content)
+        self.assertEqual(self.request("GET", "/fonts/not-a-font.woff2")[0], 404)
+
     def test_cross_origin_and_rebound_host_requests_are_rejected(self):
         status, _, _ = self.request(
             "POST", "/api/days", {}, headers={"Origin": "https://unrelated.invalid"}

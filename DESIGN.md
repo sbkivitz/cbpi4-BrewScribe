@@ -118,7 +118,9 @@ black input faces and amber warnings.
 ## Typography
 
 The family choices follow Brew Day: Barlow for body copy and Barlow Condensed
-for headings and buttons, with local Segoe UI / Arial Narrow fallbacks.
+for headings and buttons. Brew Day's licensed font files are bundled under
+`web/fonts`, including their copyright and SIL Open Font License notices, and
+cached by the offline shell. Segoe UI / Arial Narrow remain loading fallbacks.
 The logger does not require a Google Fonts request or a live network.
 Step titles are bold and larger than field-group labels. Actual numbers use
 tabular numerals; display examples are short enough to fit the paired inputs.

@@ -22,6 +22,19 @@ ASSETS = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/service-worker.js": ("service-worker.js", "text/javascript; charset=utf-8"),
 }
+FONT_FILES = (
+    "barlow.css", "OFL-Barlow.txt", "OFL-BarlowCondensed.txt",
+) + tuple(
+    f"{family}-{weight}-{subset}.woff2"
+    for family, weights in (("Barlow", (400, 500, 600)), ("BarlowCondensed", (500, 600, 700)))
+    for weight in weights
+    for subset in ("latin", "latin-ext", "vietnamese")
+)
+for name in FONT_FILES:
+    content_type = "font/woff2" if name.endswith(".woff2") else (
+        "text/css; charset=utf-8" if name.endswith(".css") else "text/plain; charset=utf-8"
+    )
+    ASSETS[f"/fonts/{name}"] = (f"fonts/{name}", content_type)
 
 
 @dataclass(frozen=True)
@@ -37,7 +50,10 @@ def read_asset(path: str) -> Optional[Asset]:
     if selected is None:
         return None
     name, content_type = selected
-    content = files(__package__).joinpath("web").joinpath(name).read_bytes()
+    resource = files(__package__).joinpath("web")
+    for part in name.split("/"):
+        resource = resource.joinpath(part)
+    content = resource.read_bytes()
     if name == "index.html":
         content = content.replace(b"{{app_version}}", __version__.encode("ascii"))
     return Asset(content, content_type)

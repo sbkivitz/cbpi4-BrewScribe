@@ -1,6 +1,13 @@
 const prefix = `brewscribe-shell-${encodeURIComponent(self.registration.scope)}-`;
-const cacheName = prefix + "0.1.0.dev33+logger.9";
+const cacheName = prefix + "0.1.0.dev33+logger.10";
 const assets = ["./", "./app.js", "./storage.js", "./math.js", "./vessels.js", "./recipe.js", "./style.css"];
+assets.push("./fonts/barlow.css", "./fonts/OFL-Barlow.txt", "./fonts/OFL-BarlowCondensed.txt");
+for (const font of ["Barlow-400", "Barlow-500", "Barlow-600",
+  "BarlowCondensed-500", "BarlowCondensed-600", "BarlowCondensed-700"]) {
+  for (const subset of ["latin", "latin-ext", "vietnamese"]) {
+    assets.push(`./fonts/${font}-${subset}.woff2`);
+  }
+}
 const urls = new Set(assets.map(path => new URL(path, self.registration.scope).href));
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)).then(() => self.skipWaiting()));

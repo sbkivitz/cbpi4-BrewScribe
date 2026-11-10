@@ -13,6 +13,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   const page = frame.contentDocument, view = frame.contentWindow, $ = id => page.getElementById(id);
+  await page.fonts.ready;
   const settle = () => new Promise(resolve => view.requestAnimationFrame(() => view.requestAnimationFrame(resolve)));
   const visible = node => !!node.getClientRects().length && !node.closest("[hidden]") &&
     ![...page.querySelectorAll("details:not([open])")].some(d => d.contains(node) && !d.querySelector("summary").contains(node));

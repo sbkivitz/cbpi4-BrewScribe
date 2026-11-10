@@ -49,6 +49,7 @@ export async function runLoggerCase(which) {
     await wait(async () => (await state()).recipe?.name === recipe.basic.name && await synced(),
       "Private logger recipe did not load");
   } else if (which === "first-viewport") {
+    await document.fonts.ready;
     await wait(async () => $("stage-title").textContent === "Saccharification" && await synced(),
       "Logger did not open the current recipe step");
     check($("vessel").value === "logger-mash", "Initial logger has the wrong actual vessel");
@@ -67,6 +68,13 @@ export async function runLoggerCase(which) {
       $("gravity-number-unit").textContent.includes("Bx"), "The collapsed format settings hide the active gravity unit");
     check($("volume-number-unit").textContent.trim().length > 2, "The volume input has no visible unit");
   } else if (which === "theme") {
+    for (const [family, weights] of [["Barlow", [400, 500, 600]], ["Barlow Condensed", [500, 600, 700]]]) {
+      for (const weight of weights) {
+        const faces = await document.fonts.load(`${weight} 16px "${family}"`, "BrewScribe SG °Bx °P Ā ắ");
+        check(faces.length > 0 && faces.every(face => face.status === "loaded"),
+          `Bundled ${family} ${weight} did not load from the local font assets`);
+      }
+    }
     const luminance = color => {
       const channels = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
         .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);

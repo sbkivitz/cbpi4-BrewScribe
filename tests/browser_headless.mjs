@@ -80,7 +80,7 @@ const shot = async name => {
 };
 const viewport = async (width, height) => {
   await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
-  await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+  await evaluate("document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))");
 };
 const click = async (point, touch = false) => {
   if (touch) {
@@ -240,6 +240,10 @@ try {
     await call("Page.reload");
     await waitFor(`performance.timeOrigin!==${linkedBeforeReload} && document.readyState==="complete" && document.getElementById("status")?.textContent.includes("Offline")`,
       "Linked gravity did not reopen offline");
+    check(await evaluate(`(async()=>{for(const [family,weights] of [["Barlow",[400,500,600]],["Barlow Condensed",[500,600,700]]]){
+      for(const weight of weights){const faces=await document.fonts.load(weight+' 16px "'+family+'"',"BrewScribe SG °Bx °P Ā ắ");
+        if(!faces.length||faces.some(face=>face.status!=="loaded"))return false;}}return true;})()`),
+      "Bundled Brew Day fonts did not load after a genuine offline reload");
     check(await evaluate(`(async()=>JSON.stringify((await ${linkedState}).commands)===${JSON.stringify(JSON.stringify(linkedOffline.commands))})()`),
       "Offline reopen changed the Plato entry, original precision or retry identity");
     await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});

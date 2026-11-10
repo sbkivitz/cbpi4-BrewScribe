@@ -132,6 +132,22 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/brewscribe/api/settings")
         self.assertEqual(await response.json(), {"temperature_unit": "c"})
 
+    async def test_bundled_fonts_are_public_on_the_host_without_exposing_other_files(self):
+        from cbpi4_BrewScribe.assets import FONT_FILES
+
+        for name in FONT_FILES:
+            with self.subTest(font=name):
+                response = await self.client.get(f"/brewscribe/fonts/{name}")
+                self.assertEqual(response.status, 200)
+                content = await response.read()
+                if name.endswith(".woff2"):
+                    self.assertEqual(response.content_type, "font/woff2")
+                    self.assertTrue(content.startswith(b"wOF2"))
+                elif name.endswith(".txt"):
+                    self.assertIn(b"SIL OPEN FONT LICENSE Version 1.1", content)
+        response = await self.client.get("/brewscribe/fonts/not-a-font.woff2")
+        self.assertEqual(response.status, 404)
+
     async def test_startup_enables_native_reminder_once_without_a_brew_log_or_browser_trigger(self):
         self.assertEqual(self.reminder_registrations, 1)
         self.assertEqual(self.extension.bridge.service.store.list_days(), [])
