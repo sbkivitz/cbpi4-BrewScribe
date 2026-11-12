@@ -174,6 +174,55 @@ export async function runRecipeCase(name) {
     check(currentStage() === "last_runnings", "A later recipe poll overrode the explicitly selected last-runnings worksheet");
     check(JSON.stringify((await manual()).find(entry => entry.entry_id === first.entry_id).data) === JSON.stringify(first.data),
       "Recipe progress relabelled an already saved first-runnings sample");
+  } else if (name === "reminder-stage-until-next-step") {
+    // RECORD on a reminder and Brew Day's #stage= links both open a stage this way (Scott's choice, 11 Nov 2026).
+    $("close").click();
+    await wait(async () => !$("start-panel").hidden && await synced(), "Sparge log did not finish normally");
+    const linked = {basic: {name: "Reminder stage links"}, steps: [
+      {id: "rest", name: "Saccharification", type: "MashStep", status: "A", props: {Kettle: "recipe-mash"}},
+      {id: "sparge", name: "Sparge", type: "MashStep", status: "I", props: {Kettle: "recipe-mash"}},
+      {id: "boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "recipe-bk"}},
+    ]};
+    await host(linked);
+    $("start-use-recipe").checked = true;
+    $("start-form").requestSubmit();
+    await wait(async () => currentStage() === "mash_start" && await synced(), "The running rest was not followed");
+    dayId = (await state()).selected;
+    confirmedId = (await state()).recipeLinks[dayId].entry_id;
+    const context = async () => (await state()).selectedContexts[dayId] || {};
+    location.hash = "#stage=mash_start&focus=ph";
+    await wait(() => document.activeElement === $("ph") && !location.hash, "A link to the stage shown did not put the cursor in pH");
+    check((await context()).follow_recipe !== false && $("recipe-link-status").textContent.includes("automatically"),
+      "A link to the stage already shown paused recipe following");
+    location.hash = "#stage=mash_end&focus=ph";
+    await wait(() => currentStage() === "mash_end" && document.activeElement === $("ph") && !location.hash,
+      "The end-of-mash link did not open End of mash with the cursor in pH");
+    let saved = await context();
+    check(saved.follow_recipe === false && saved.follow_after_step === "rest" && !$("stop-following").disabled &&
+      !$("follow-current-step").hidden && $("recipe-link-status").textContent.includes("next step"),
+      "The link's pause does not wait for CraftBeerPi's next step");
+    await host(linked);
+    check(currentStage() === "mash_end", "A recipe poll on the same step left the linked stage");
+    input("ph", "5.41");
+    linked.steps[0].status = "D"; linked.steps[1].status = "A"; await host(linked);
+    check(currentStage() === "mash_end" && $("ph").value === "5.41" && $("recipe-link-status").textContent.includes("unfinished"),
+      "CraftBeerPi's next step moved an unfinished end-of-mash reading");
+    const reading = (await save())[0];
+    check(reading.kind === "ph" && reading.data.measurement_stage === "mash_end", "The end-of-mash reading lost its stage");
+    await wait(() => currentStage() === "first_runnings", "Following did not resume at CraftBeerPi's next step after the save");
+    saved = await context();
+    check(saved.follow_recipe === true && !Object.hasOwn(saved, "follow_after_step"), "Resumed following kept the link's pause");
+    location.hash = "#stage=pre_boil";
+    await wait(async () => currentStage() === "pre_boil" && !location.hash && (await context()).follow_after_step === "sparge",
+      "The before-boil link did not wait for the step after Sparge");
+    $("stop-following").click();
+    await wait(async () => { const now = await context(); return now.follow_recipe === false && !Object.hasOwn(now, "follow_after_step"); },
+      "Pause automatic following did not keep the linked stage for good");
+    linked.steps[1].status = "D"; linked.steps[2].status = "A"; await host(linked);
+    check(currentStage() === "pre_boil" && $("recipe-link-status").textContent.includes("paused"),
+      "CraftBeerPi's next step overrode a pause the brewer chose");
+    $("follow-current-step").click();
+    await wait(() => currentStage() === "boil", "Follow did not return to the running boil");
   } else if (name === "prepare-offline") {
     $("close").click();
     await wait(async () => !$("start-panel").hidden && await synced(), "Recipe log did not finish normally");

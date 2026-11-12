@@ -43,7 +43,7 @@ let expectedHops = [], expectedFinings = [], expectedHopContext = "";
 let reportView = {key: "", dayId: "", loaded: false, blocked: false, offline: false};
 let reportTimer;
 let reportResizeObserver;
-let followingRecipe = false, recipeFollowNotice = "";
+let followingRecipe = false, recipeFollowNotice = "", followResumesAtNextStep = false;
 let waterReturnContext;
 const activeReadingPointers = new Set();
 const renderKeys = new Map();
@@ -546,14 +546,18 @@ async function navigateStage(direction) {
   await goToStage(stage);
 }
 // As Previous/Next stage do: each stage keeps its own draft, and its recipe checkpoint when it has one.
-async function goToStage(stage, bringIntoView = false) {
+async function goToStage(stage, bringIntoView = false, followAfterStep) {
   const parent = recordingPrompt && recipePrompts.find(prompt => prompt.prompt_id === recordingPrompt.prompt_id);
   const linked = parent && (parent.measurement_stage === stage.id || parent.followup_stages?.includes(stage.id));
   const preferred = stageContexts.get(vesselChoiceKey(selected, stage.id));
   const remembered = preferred?.promptId && recipePrompts.find(prompt => prompt.prompt_id === preferred.promptId);
-  await chooseContext(linked ? parent : remembered || undefined, stage, bringIntoView);
+  await chooseContext(linked ? parent : remembered || undefined, stage, bringIntoView, false, true, followAfterStep);
   $("recipe-details").open = false;
   if (!bringIntoView) $("stage-title").focus({preventScroll: true});
+}
+// CraftBeerPi's running or last finished recipe step: "" before the recipe starts, once it's complete, or when unclear.
+function recipeStepNow(target) {
+  return target.planned ? "" : target.step?.id || "";
 }
 /* A stage link from Brew Day (#stage=mash_end), or RECORD on a reminder here: the open log, at that stage. Like
    Current brew it leaves Brew days or a finished log for the open one. Drafts stay with their own stages. */
@@ -564,14 +568,23 @@ async function openStage({stage: id, known, focus}) {
   const state = await localState(db), open = state.days.find(day => day.status !== "finished");
   if (!open) throw new Error(`No brew log is open, so ${stage.name} can't be shown. Start a brew log first.`);
   if (browsingBrewDays || selected !== open.day_id) await openLog(open.day_id);
-  await goToStage(stage, true);
+  if ((recordingPrompt?.measurement_stage || manualStage?.id) === stage.id) {
+    // Already showing it, so recipe following carries on as it was.
+    $("recipe-details").open = false;
+    focusComposer();
+  } else {
+    // Following pauses as for any stage you choose, but only until CraftBeerPi moves to its next step; then it
+    // follows the recipe again (Scott, 11 Nov 2026). A pause you made yourself stays a pause.
+    const after = followingRecipe ? recipeStepNow(currentRecipeContext(recipeForFollowing || {}, recipePrompts)) : undefined;
+    await goToStage(stage, true, after);
+  }
   if (focus && $(focus)) focusReading($(focus));
 }
 function focusComposer() {
   $("composer").scrollIntoView({block: "start"});
   $("composer").focus({preventScroll: true});
 }
-async function chooseContext(prompt, stage, bringIntoView = false, followRecipe = false, associateStage = true) {
+async function chooseContext(prompt, stage, bringIntoView = false, followRecipe = false, associateStage = true, followAfterStep) {
   const previous = contextLabel();
   stashDraft();
   const keptDraft = drafts.get(vesselChoiceKey(selected, contextId()));
@@ -587,7 +600,8 @@ async function chooseContext(prompt, stage, bringIntoView = false, followRecipe 
   followingStep = undefined;
   const restored = restoreDraft();
   await rememberContext(db, selected, {stage_id: stageId || "", prompt_id: recordingPrompt?.prompt_id || "",
-    recipe_link_id: activeRecipeLink?.recipe ? activeRecipeLink.entry_id : "", follow_recipe: followRecipe});
+    recipe_link_id: activeRecipeLink?.recipe ? activeRecipeLink.entry_id : "", follow_recipe: followRecipe,
+    ...(typeof followAfterStep === "string" ? {follow_after_step: followAfterStep} : {})});
   clearAllFormFeedback();
   await render();
   setText("context-status", `${restored ? "Your draft is restored." : ""}${keptDraft && draftHasValues(keptDraft) ? ` Your draft for ${previous} is kept separately.` : ""}`.trim());
@@ -1508,6 +1522,7 @@ function recipeForLog(state, day) {
 
 async function followConfirmedRecipe(state, day) {
   followingRecipe = false;
+  followResumesAtNextStep = false;
   recipeFollowNotice = "";
   if (!day || day.status === "finished" || !activeRecipeLink?.recipe) {
     followingStep = undefined;
@@ -1518,12 +1533,19 @@ async function followConfirmedRecipe(state, day) {
     return;
   }
   const saved = state.selectedContexts[selected];
+  const target = currentRecipeContext(recipeForFollowing, state.prompts[selected] || []);
   if (saved?.recipe_link_id === activeRecipeLink.entry_id && saved.follow_recipe === false) {
-    recipeFollowNotice = "Automatic following is paused. Use the Follow button to return to the current recipe step; your entries still belong to the confirmed recipe.";
-    return;
+    // After RECORD or a Brew Day stage link, following picks up again once CraftBeerPi is on another step.
+    const waiting = typeof saved.follow_after_step === "string";
+    if (!waiting || recipeStepNow(target) === saved.follow_after_step) {
+      followResumesAtNextStep = waiting;
+      recipeFollowNotice = waiting
+        ? "Following resumes when CraftBeerPi moves to its next step. Use Follow to go back now, or Pause automatic following to stay here."
+        : "Automatic following is paused. Use the Follow button to return to the current recipe step; your entries still belong to the confirmed recipe.";
+      return;
+    }
   }
   followingRecipe = true;
-  const target = currentRecipeContext(recipeForFollowing, state.prompts[selected] || []);
   if (target.warning) { recipeFollowNotice = target.warning; return; }
   const stage = recordingPrompt?.measurement_stage || manualStage?.id;
   const unchanged = stage === target.stage && recordingPrompt?.prompt_id === target.prompt?.prompt_id &&
@@ -1562,7 +1584,7 @@ function renderRecipeConnection(state, day) {
   $("confirm-recipe").disabled = saving;
   setText("confirm-recipe", `Use recipe: ${loaded?.name || "(unnamed)"}`);
   $("stop-following").hidden = !activeRecipeLink?.recipe || !day || day.status === "finished";
-  $("stop-following").disabled = saving || !followingRecipe;
+  $("stop-following").disabled = saving || !(followingRecipe || followResumesAtNextStep);
   $("unlink-recipe").hidden = $("stop-following").hidden;
   $("unlink-recipe").disabled = saving;
   const heldMash = waterTreatmentPhase() === "strike_water" && waterReturnContext?.dayId === selected;

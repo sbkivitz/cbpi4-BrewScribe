@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.12`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.13`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -1057,10 +1057,13 @@ Scott chose this on 11 November 2026; showing BrewScribe inside Brew Day is
 kept for later. BrewScribe only listens to CraftBeerPi here. It never answers
 a prompt and never operates equipment.
 
-- **Brew Day ↗** at the end of the top navigation switches to the tab named
-  `craftbeerpi`, or opens Brew Day there. Its caption says what Brew Day is
-  waiting for: *checking…*, *no alarms*, *N waiting* or *not connected*. It
-  turns amber while anything is waiting.
+- **Brew Day ↗** at the end of the top navigation goes to Brew Day. It
+  switches to the Brew Day tab when one of the two tabs opened the other. Tabs
+  opened on their own, from bookmarks for example, can't find each other, so
+  it opens Brew Day in a new tab instead (checked in Edge and Chromium on 11
+  November 2026). Its caption says what Brew Day is waiting for: *checking…*,
+  *no alarms*, *N waiting* or *not connected*. It turns amber while anything is
+  waiting.
 - BrewScribe opens a receive-only connection to CraftBeerPi's `/ws`, which
   carries the same messages Brew Day's title bar is built from. When Brew Day
   has an error, a warning or a prompt waiting, a line under the navigation
@@ -1072,6 +1075,13 @@ a prompt and never operates equipment.
   cursor in the reading. The prompt stays until it's answered in Brew Day;
   **Answer in Brew Day ↗** switches tabs. **OK** hides an error or warning in
   this tab only.
+- While BrewScribe follows the recipe, Record (or a stage link) keeps that
+  stage open until CraftBeerPi moves to its next step, then follows the recipe
+  again. Scott chose this on 11 November 2026. An unsaved reading stays put
+  until it's saved, as at any step change. **Follow** goes back straight away;
+  **Pause automatic following** keeps the stage. If BrewScribe already shows
+  that stage, Record only moves the cursor, and a pause you made yourself stays
+  a pause.
 - Which reminder opens which stage is listed in `REMINDER_TARGETS` in
   `web/alarms.js`. CraftBeerPi's own "Check mash pH" reminder opens Early mash;
   "BrewScribe: Check mash pH before mash-out" opens End of mash. A test fails
@@ -1089,6 +1099,10 @@ changes, an open BrewScribe tab does not reload, so unsaved fields are kept.
 BrewScribe removes the `#…` once it has followed the link, so the same link
 works again. An unknown stage shows an error and changes nothing. A plain
 `/brewscribe/` link would reload the tab, so Brew Day should use `#now`.
+Like **Brew Day ↗**, the link reaches an open BrewScribe tab only when one of
+the two tabs opened the other. Otherwise the browser opens BrewScribe in a new
+tab. Unsaved fields stay in the old tab, which asks before it closes while it
+has any.
 
 The server tells the page where CraftBeerPi is through two tags.
 `<meta name="brewscribe-craftbeerpi">` is `../` inside CraftBeerPi, for `/ws`.

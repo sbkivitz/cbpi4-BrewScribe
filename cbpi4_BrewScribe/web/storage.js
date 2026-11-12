@@ -127,6 +127,9 @@ export async function rememberContext(db, dayId, context) {
       recipe_link_id: context.recipe_link_id ?? old.recipe_link_id ?? "",
       recipe_step_id: context.recipe_step_id ?? "",
       follow_recipe: context.follow_recipe ?? old.follow_recipe ?? false,
+      // RECORD or a Brew Day stage link: follow the recipe again once CraftBeerPi's current step isn't this one.
+      // Any other choice of worksheet drops it.
+      ...(typeof context.follow_after_step === "string" ? {follow_after_step: context.follow_after_step} : {}),
       stage_links: {...old.stage_links, ...(context.stage_id ? {[context.stage_id]: context.prompt_id} : {})},
     }}});
   });

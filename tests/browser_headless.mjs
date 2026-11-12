@@ -573,7 +573,7 @@ try {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Recipe app did not load");
     let matrix;
-    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "prepare-offline"]) {
+    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "prepare-offline"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/recipe.js");return suite.runRecipeCase(${JSON.stringify(name)});})()`);
       await shot(`recipe-${name}`);
     }
