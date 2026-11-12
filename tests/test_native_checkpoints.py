@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +82,32 @@ class PlanTests(unittest.TestCase):
         value["steps"][1].update(type="WaitStep", name="Conversion hold")
         self.assertEqual(checkpoint_plan(value)[1][0][0], 4300)
         self.assertEqual(checkpoint_plan(value)[1][0][3][0], "mash_ph_end")
+
+    def test_every_checkpoint_reminder_title_has_a_stage_for_record_on_the_page(self):
+        # BrewScribe's page offers RECORD on these reminders by their title (web/alarms.js REMINDER_TARGETS).
+        held = snapshot("boil")
+        held.update(active_id=None, held_id="boil")
+        held["steps"][3]["status"] = "I"
+        sparge = snapshot("out")
+        sparge["steps"][2]["timer"] = {"counting": True, "ends_at": 2200}
+        cool = snapshot("cool")
+        cool["steps"][3]["status"] = "D"
+        done = copy.deepcopy(cool)
+        for step in done["steps"]:
+            step["status"] = "D"
+        mash_in = snapshot("in")
+        mash_in["steps"][0]["status"] = "A"
+        mash_in["steps"][1]["status"] = "I"
+        titles = set()
+        for value in (held, sparge, cool, done, mash_in):
+            now, later = checkpoint_plan(value)
+            titles.update(title for _, title, _ in now)
+            titles.update(reminder[1] for *_, reminder in later)
+        page = (Path(__file__).parents[1] / "cbpi4_BrewScribe" / "web" / "alarms.js").read_text(encoding="utf-8")
+        table = page.split("export const REMINDER_TARGETS", 1)[1].split("});", 1)[0]
+        on_page = set(re.findall(r'^\s*"([^"]+)": Object\.freeze', table, re.M))
+        self.assertEqual(len(titles), 7)
+        self.assertLessEqual({"BrewScribe: " + title for title in titles}, on_page)
 
 
 class VirtualClock:

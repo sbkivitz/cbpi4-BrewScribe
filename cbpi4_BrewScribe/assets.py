@@ -1,6 +1,7 @@
 """The same small dashboard is served locally and inside CraftBeerPi."""
 
 from dataclasses import dataclass
+from html import escape
 from importlib.resources import files
 from typing import Optional
 
@@ -15,6 +16,7 @@ CONTENT_SECURITY_POLICY = (
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/alarms.js": ("alarms.js", "text/javascript; charset=utf-8"),
     "/storage.js": ("storage.js", "text/javascript; charset=utf-8"),
     "/math.js": ("math.js", "text/javascript; charset=utf-8"),
     "/vessels.js": ("vessels.js", "text/javascript; charset=utf-8"),
@@ -45,7 +47,9 @@ class Asset:
     cache_control: str = "no-cache"
 
 
-def read_asset(path: str) -> Optional[Asset]:
+def read_asset(path: str, craftbeerpi_root: str = "") -> Optional[Asset]:
+    """One of the dashboard's files. For the page itself, craftbeerpi_root says where CraftBeerPi serves Brew Day
+    and /ws, relative to the page; empty when BrewScribe runs on its own, with no Brew Day to link to."""
     selected = ASSETS.get(path)
     if selected is None:
         return None
@@ -56,4 +60,5 @@ def read_asset(path: str) -> Optional[Asset]:
     content = resource.read_bytes()
     if name == "index.html":
         content = content.replace(b"{{app_version}}", __version__.encode("ascii"))
+        content = content.replace(b"{{craftbeerpi_root}}", escape(craftbeerpi_root, quote=True).encode("utf-8"))
     return Asset(content, content_type)

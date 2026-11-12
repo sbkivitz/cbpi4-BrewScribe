@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.10`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.11`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -1050,6 +1050,55 @@ CraftBeerPi. The current form's Save row stays below the navigation; resizing
 the app recalculates that offset. Stage navigation is hidden in saved-day
 browsing/review.
 
+## Brew Day in its own tab (logger.11)
+
+Inside CraftBeerPi, BrewScribe works in its own browser tab beside Brew Day.
+Scott chose this on 11 November 2026; showing BrewScribe inside Brew Day is
+kept for later. BrewScribe only listens to CraftBeerPi here. It never answers
+a prompt and never operates equipment.
+
+- **Brew Day ↗** at the end of the top navigation switches to the tab named
+  `craftbeerpi`, or opens Brew Day there. Its caption says what Brew Day is
+  waiting for: *checking…*, *no alarms*, *N waiting* or *not connected*. It
+  turns amber while anything is waiting.
+- BrewScribe opens a receive-only connection to CraftBeerPi's `/ws`, which
+  carries the same messages Brew Day's title bar is built from. When Brew Day
+  has an error, a warning or a prompt waiting, a line under the navigation
+  shows them one at a time: errors first (red), then warnings, then prompts
+  (amber), with a count of the rest. Each new one is announced once to screen
+  readers. Nothing disappears on a timer. Plain information messages are not
+  shown.
+- For a reminder that asks for a reading, **Record** opens that stage with the
+  cursor in the reading. The prompt stays until it's answered in Brew Day;
+  **Answer in Brew Day ↗** switches tabs. **OK** hides an error or warning in
+  this tab only.
+- Which reminder opens which stage is listed in `REMINDER_TARGETS` in
+  `web/alarms.js`. CraftBeerPi's own "Check mash pH" reminder opens Early mash;
+  "BrewScribe: Check mash pH before mash-out" opens End of mash. A test fails
+  if a BrewScribe checkpoint reminder has no stage there.
+- If the connection drops, BrewScribe tries again after 2 seconds, doubling up
+  to 30 seconds, and straight away when its tab is shown again or the browser
+  comes back online.
+
+Other pages can open a stage with a link to `/brewscribe/#stage=<id>`, aimed
+at the window named `brewscribe`, optionally adding `&focus=ph`, `gravity`,
+`volume` or `note`. The stage ids are those in `manualCheckpoints` in
+`web/app.js`, for example `mash_start`, `mash_end` and `pre_boil`.
+`/brewscribe/#now` just shows BrewScribe. Because only the part after `#`
+changes, an open BrewScribe tab does not reload, so unsaved fields are kept.
+BrewScribe removes the `#…` once it has followed the link, so the same link
+works again. An unknown stage shows an error and changes nothing. A plain
+`/brewscribe/` link would reload the tab, so Brew Day should use `#now`.
+
+The server tells the page where CraftBeerPi is through a
+`<meta name="brewscribe-craftbeerpi">` tag, which is `../` inside CraftBeerPi.
+The standalone development server leaves it empty, so it shows no Brew Day
+link and opens no connection.
+
+Brew Day's own link to BrewScribe, and naming Brew Day's tab `craftbeerpi`, are
+dashboard changes for Brett. Until then, BrewScribe names the tab that opened
+it `craftbeerpi` when that tab has no name and is on the same site.
+
 ## Linked SG, Brix and Plato entry
 
 The gravity group shows editable **SG**, **°Bx** and **°P** fields together.
@@ -1295,7 +1344,7 @@ host HTTP tests use the dependencies already supplied by CraftBeerPi.
 
 ```powershell
 py -3.12 -m unittest discover -s tests -v
-node --test .\tests\browser_math.test.mjs .\tests\service_worker.test.mjs .\tests\vessels.test.mjs
+node --test .\tests\browser_math.test.mjs .\tests\service_worker.test.mjs .\tests\vessels.test.mjs .\tests\recipe_follow.test.mjs .\tests\alarms.test.mjs
 ```
 
 For real-browser IndexedDB regression checks, run the following and open its
@@ -1468,6 +1517,8 @@ fails visibly rather than silently dropping the selection.
 
 Records live under `brewscribe/brewday.sqlite3` inside that configuration folder.
 The extension registers no sensor listener and issues no equipment commands.
+In the browser, the dashboard listens to CraftBeerPi's `/ws` to show what Brew
+Day is waiting for (see *Brew Day in its own tab*); it sends nothing on it.
 It reuses the host's log-flush helper, or existing handlers on older hosts.
 The host logger may itself report a failed flush without raising an error;
 such readings remain unrecoverable and must not be assumed present.

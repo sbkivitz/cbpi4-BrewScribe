@@ -100,7 +100,11 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_assets_are_public_but_records_and_downloads_require_host_authentication(self):
         response = await self.client.get("/brewscribe/")
         self.assertEqual(response.status, 200)
-        self.assertIn("Finish brew day", await response.text())
+        page = await response.text()
+        self.assertIn("Finish brew day", page)
+        # Brew Day (/#/) and CraftBeerPi's /ws are one level up from BrewScribe's page.
+        self.assertIn('<meta name="brewscribe-craftbeerpi" content="../">', page)
+        self.assertEqual((await self.client.get("/brewscribe/alarms.js")).status, 200)
         response = await self.client.get("/brewscribe/api/days")
         self.assertEqual(response.status, 403)
         response = await self.client.get("/brewscribe/api/vessels")

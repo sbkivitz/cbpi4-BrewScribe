@@ -18,6 +18,12 @@ class BrowserFixtureTests(unittest.TestCase):
         with patch("cbpi4_BrewScribe.assets.__version__", "9.8.7.dev6"):
             self.assertIn(b"Local pre-alpha &middot; 9.8.7.dev6", read_asset("/").content)
 
+    def test_page_says_where_craftbeerpi_is_only_when_served_inside_it(self):
+        self.assertIn(b'<meta name="brewscribe-craftbeerpi" content="">', read_asset("/").content)
+        self.assertIn(b'<meta name="brewscribe-craftbeerpi" content="../">',
+                      read_asset("/", craftbeerpi_root="../").content)
+        self.assertIn(b'content="&quot;&gt;&lt;x"', read_asset("/", craftbeerpi_root='"><x').content)
+
     def test_isolated_dashboard_identifies_fake_data_in_title_and_page(self):
         page = BrowserCheckHandler.dashboard()
         self.assertIn(b"<title>BrewScribe - isolated test data</title>", page.content)

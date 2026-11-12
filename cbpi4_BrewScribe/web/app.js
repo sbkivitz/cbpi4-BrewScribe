@@ -8,9 +8,12 @@ import {
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
 import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
+import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, stageLink} from "./alarms.js";
 
 const $ = id => document.getElementById(id);
 const base = new URL("./", import.meta.url);
+// Where CraftBeerPi serves Brew Day and /ws, or null when BrewScribe runs on its own.
+const craftBeerPi = craftBeerPiRoot(document.querySelector('meta[name="brewscribe-craftbeerpi"]')?.content, base);
 const clockId = uuid();
 let db, device, selected, syncPromise, logChoice;
 let browsingBrewDays = false;
@@ -540,13 +543,29 @@ async function navigateStage(direction) {
   const navigation = stageNavigation(), target = direction < 0 ? navigation.previous : navigation.next;
   const stage = manualCheckpoints.find(item => item.id === target);
   if (!canRecord || !stage) return;
+  await goToStage(stage);
+}
+// As Previous/Next stage do: each stage keeps its own draft, and its recipe checkpoint when it has one.
+async function goToStage(stage, bringIntoView = false) {
   const parent = recordingPrompt && recipePrompts.find(prompt => prompt.prompt_id === recordingPrompt.prompt_id);
   const linked = parent && (parent.measurement_stage === stage.id || parent.followup_stages?.includes(stage.id));
   const preferred = stageContexts.get(vesselChoiceKey(selected, stage.id));
   const remembered = preferred?.promptId && recipePrompts.find(prompt => prompt.prompt_id === preferred.promptId);
-  await chooseContext(linked ? parent : remembered || undefined, stage);
+  await chooseContext(linked ? parent : remembered || undefined, stage, bringIntoView);
   $("recipe-details").open = false;
-  $("stage-title").focus({preventScroll: true});
+  if (!bringIntoView) $("stage-title").focus({preventScroll: true});
+}
+/* A stage link from Brew Day (#stage=mash_end), or RECORD on a reminder here: the open log, at that stage. Like
+   Current brew it leaves Brew days or a finished log for the open one. Drafts stay with their own stages. */
+async function openStage({stage: id, known, focus}) {
+  const stage = known && manualCheckpoints.find(item => item.id === id);
+  if (!stage) throw new Error(`BrewScribe has no stage called "${id}", so the link wasn't followed. Nothing changed.`);
+  if (saving) throw new Error(`Wait for the current save to finish, then open ${stage.name} again.`);
+  const state = await localState(db), open = state.days.find(day => day.status !== "finished");
+  if (!open) throw new Error(`No brew log is open, so ${stage.name} can't be shown. Start a brew log first.`);
+  if (browsingBrewDays || selected !== open.day_id) await openLog(open.day_id);
+  await goToStage(stage, true);
+  if (focus && $(focus)) focusReading($(focus));
 }
 function focusComposer() {
   $("composer").scrollIntoView({block: "start"});
@@ -3091,14 +3110,15 @@ matchMedia("(min-width: 1001px)").addEventListener("change", updatePhaseLayout);
 $("recipe-details").append($("recipe-context-tools"), $("recipe-work"),
   $("stop-following"), $("unlink-recipe"), $("recipe-link-help"));
 $("stage-navigation").append($("follow-current-step"));
-document.querySelector(".app-navigation").append($("stage-actions"));
+document.querySelector(".app-navigation").append($("stage-actions"), $("brew-day-link"));
 $("stage-actions").setAttribute("role", "group");
 $("stage-actions").setAttribute("aria-label", "Recording worksheet navigation");
 $("stage-actions").hidden = true;
-const appNavigation = document.querySelector(".app-navigation");
+// The sticky top: the navigation and, while Brew Day waits for something, its alarm line.
+const appTop = $("app-top");
 const updateNavigationHeight = () => document.documentElement.style.setProperty(
-  "--navigation-height", `${Math.ceil(appNavigation.getBoundingClientRect().height)}px`);
-if ("ResizeObserver" in window) new ResizeObserver(updateNavigationHeight).observe(appNavigation);
+  "--navigation-height", `${Math.ceil(appTop.getBoundingClientRect().height)}px`);
+if ("ResizeObserver" in window) new ResizeObserver(updateNavigationHeight).observe(appTop);
 else window.addEventListener("resize", updateNavigationHeight);
 updateNavigationHeight();
 $("stage-navigation").append($("vessel").closest(".vessel-field"));
@@ -3123,12 +3143,110 @@ for (const [primary, sample, label] of [
   }
   pair.after(adjustments);
 }
+/* ---------- BrewScribe in its own tab beside Brew Day (Scott, 11 Nov 2026) ---------- */
+let alarms = emptyAlarms(), alarmSocket, alarmTimer, alarmTries = 0, alarmChecked = false;
+const announcedAlarms = new Set();
+const alarmTitle = item => item.title || (item.tone === "prompt" ? "Waiting for you" : item.tone);
+async function followStageLink() {
+  const link = stageLink(location.hash, manualCheckpoints.map(stage => stage.id));
+  if (!link || !db) return;
+  // Out of the address once followed, so the same link from Brew Day works again.
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!link.now) await openStage(link);
+}
+function linkFailed(error) {
+  showError(error);
+  $("error").scrollIntoView({block: "nearest"});
+}
+window.addEventListener("hashchange", () => run(() => followStageLink().catch(linkFailed)));
+
+function updateAlarms(next) {
+  if (next === alarms) return;
+  alarms = next;
+  renderAlarms();
+}
+function renderAlarms() {
+  const queue = alarmQueue(alarms), [first] = queue, link = $("brew-day-link");
+  const state = alarms.connected ? (queue.length ? "waiting" : "clear") : alarmChecked ? "unknown" : "checking";
+  link.dataset.state = state;
+  setText("brew-day-alarms", {checking: "checking…", unknown: "not connected", waiting: `${queue.length} waiting`, clear: "no alarms"}[state]);
+  link.title = state === "unknown" ? "BrewScribe can't see Brew Day's alarms right now. Check Brew Day itself." : "";
+  // Each new one is announced once, without moving the cursor.
+  const fresh = queue.filter(item => !announcedAlarms.has(item.key));
+  for (const item of fresh) announcedAlarms.add(item.key);
+  if (fresh.length) setText("cbpi-alarm-announce", `Brew Day: ${alarmTitle(fresh.at(-1))}. ${fresh.at(-1).message}`);
+  $("cbpi-alarm").hidden = !first;
+  if (!first) return;
+  $("cbpi-alarm").dataset.tone = first.tone;
+  setText("cbpi-alarm-title", alarmTitle(first));
+  setText("cbpi-alarm-message", first.message);
+  setText("cbpi-alarm-more", queue.length > 1 ? `${queue.length - 1} more waiting` : "");
+  const stage = first.target && manualCheckpoints.find(item => item.id === first.target.stage);
+  $("cbpi-alarm-record").hidden = !stage;
+  setText("cbpi-alarm-record-stage", stage ? stage.name : "");
+  $("cbpi-alarm-ok").hidden = first.tone === "prompt";
+  setText("cbpi-alarm-go-label", first.tone === "prompt" ? "Answer in Brew Day" : "Brew Day");
+}
+function connectAlarms() {
+  clearTimeout(alarmTimer);
+  if (alarmSocket) return;
+  let socket;
+  try { socket = new WebSocket(alarmSocketURL(craftBeerPi)); } catch { return retryAlarms(); }
+  alarmSocket = socket;
+  socket.addEventListener("message", event => {
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    if (message?.topic === "connection/success") {
+      alarmTries = 0;
+      alarmChecked = true;
+    }
+    updateAlarms(alarmUpdate(alarms, message));
+  });
+  socket.addEventListener("close", () => {
+    if (alarmSocket !== socket) return;
+    alarmSocket = undefined;
+    alarmChecked = true;
+    alarms = alarmsDisconnected(alarms);
+    renderAlarms();
+    retryAlarms();
+  });
+}
+function retryAlarms() {
+  clearTimeout(alarmTimer);
+  alarmTimer = setTimeout(connectAlarms, Math.min(30000, 2000 * 2 ** alarmTries++));
+}
+$("cbpi-alarm-record").addEventListener("click", () => run(async () => {
+  const [first] = alarmQueue(alarms);
+  if (first?.target) await openStage({stage: first.target.stage, known: true, focus: first.target.focus || ""}).catch(linkFailed);
+}));
+$("cbpi-alarm-ok").addEventListener("click", () => {
+  const [first] = alarmQueue(alarms);
+  if (first && first.tone !== "prompt") updateAlarms(dismissNotice(alarms, first.key));
+  ($("cbpi-alarm").hidden ? $("brew-day-link") : $("cbpi-alarm-ok").hidden ? $("cbpi-alarm-go") : $("cbpi-alarm-ok")).focus();
+});
+if (craftBeerPi) {
+  // Brew Day's links reuse this tab; BREW DAY returns to Brew Day's tab rather than opening another.
+  window.name = "brewscribe";
+  try {
+    if (window.opener && !window.opener.closed && !window.opener.name &&
+        window.opener.location.origin === location.origin) window.opener.name = "craftbeerpi";
+  } catch { /* another site's page: not ours to name */ }
+  $("brew-day-link").href = $("cbpi-alarm-go").href = brewDayURL(craftBeerPi);
+  $("brew-day-link").hidden = false;
+  renderAlarms();
+  connectAlarms();
+  // Back to this tab, or back online: try again now rather than at the next retry.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !alarmSocket) connectAlarms(); });
+  window.addEventListener("online", () => { if (!alarmSocket) connectAlarms(); });
+}
+
 updateFields();
 run(async () => {
   db = await openDatabase(`brewscribe:${base.pathname}`);
   await initializeBrewDayNavigation(db);
   device = await sourceId(db);
   await render();
+  await followStageLink().catch(linkFailed);
   if (isSecureContext && "serviceWorker" in navigator) {
     try {
       await navigator.serviceWorker.register(new URL("service-worker.js", base));

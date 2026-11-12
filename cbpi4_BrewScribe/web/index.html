@@ -16,6 +16,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f161d">
+  <meta name="brewscribe-craftbeerpi" content="{{craftbeerpi_root}}">
   <title>BrewScribe</title>
   <link rel="stylesheet" href="./fonts/barlow.css">
   <link rel="stylesheet" href="./style.css">
@@ -30,10 +31,22 @@ Isolated logger implementation for review; no analysis redesign or live install.
     <span id="app-version" class="badge">Local pre-alpha &middot; {{app_version}}</span>
   </div>
 </header>
+<div id="app-top" class="app-top">
 <nav class="app-navigation" aria-label="BrewScribe">
   <button id="show-current-brew" class="secondary" type="button" disabled>Current brew</button>
   <button id="show-brew-days" class="secondary" type="button" disabled>Brew days</button>
+  <a id="brew-day-link" class="brew-day-link" href="#now" target="craftbeerpi" data-state="checking" hidden><span>Brew Day <span aria-hidden="true">&#8599;</span></span><span class="sr-only">, </span><small id="brew-day-alarms">checking…</small></a>
 </nav>
+<section id="cbpi-alarm" class="cbpi-alarm" aria-label="Waiting in Brew Day" hidden>
+  <p class="cbpi-alarm-text"><strong id="cbpi-alarm-title"></strong> <span id="cbpi-alarm-message"></span><span id="cbpi-alarm-more" class="cbpi-alarm-more"></span></p>
+  <div class="cbpi-alarm-actions">
+    <button id="cbpi-alarm-record" type="button" hidden>Record <small id="cbpi-alarm-record-stage"></small></button>
+    <button id="cbpi-alarm-ok" class="secondary" type="button" hidden>OK</button>
+    <a id="cbpi-alarm-go" class="cbpi-alarm-go" href="#now" target="craftbeerpi"><span id="cbpi-alarm-go-label">Answer in Brew Day</span> <span aria-hidden="true">&#8599;</span></a>
+  </div>
+</section>
+</div>
+<p id="cbpi-alarm-announce" class="sr-only" role="alert"></p>
 <main>
   <div class="logger-health">
   <section class="connection" aria-label="Connection and local storage">

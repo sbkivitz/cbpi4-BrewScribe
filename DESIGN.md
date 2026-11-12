@@ -62,6 +62,16 @@ components:
     typography: "{typography.reading}"
     rounded: "{rounded.control}"
     height: "48px"
+  brew-day-link:
+    backgroundColor: "{colors.surface-muted}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.control}"
+    padding: ".3rem .9rem"
+    height: "46px"
+  alarm-line:
+    backgroundColor: "{colors.amber-soft}"
+    textColor: "{colors.amber}"
+    padding: ".5rem 2rem"
 ---
 
 # Design System: BrewScribe
@@ -159,8 +169,9 @@ separate the work; decorative shadows are not part of its vocabulary.
 Sticky navigation and the active form's save row have functional stacking
 levels. Only the form being edited receives the sticky secondary save action.
 The navigation keeps Previous stage and Next stage visible while scrolling.
-Its measured height controls the save-row offset, including the two-row
-narrow-screen navigation.
+When the Brew Day alarm line shows, it sticks with the navigation as one block.
+That block's measured height controls the save-row offset, including the
+two-row narrow-screen navigation.
 
 ## Shapes
 
@@ -200,6 +211,24 @@ editor without duplicating form controls. Previous/Next lives in the sticky
 app navigation, outside the long worksheet. It disappears while browsing or
 reviewing saved days, preserves per-stage drafts, and never advances CraftBeerPi.
 
+### Brew Day link and alarm line
+
+BrewScribe runs in its own tab beside Brew Day. **Brew Day ↗** ends the
+navigation as a secondary-button link, with a small caption under its name:
+checking…, no alarms, N waiting or not connected. It turns amber while anything
+is waiting. Name and caption take two lines, never three. It sits beside
+**Brew days**, the saved-day review; the arrow and caption carry the
+difference, and the shared word is provisional.
+
+The alarm line sits directly under the navigation and shows one item at a time,
+in Brew Day's title-bar order: errors (red), then warnings and prompts (amber),
+followed by "N more waiting". The title is in the heading face, in capitals,
+then the message in body text. Actions sit at the right on desktop and share
+the full width on phones. **Record**, with the stage name beneath it, appears
+only for reminders that ask for a reading. **OK** hides an error or warning in
+this tab only. **Answer in Brew Day ↗** switches tabs; BrewScribe answers
+nothing itself. The line is announced once and never disappears on a timer.
+
 ### Notes
 
 The open step has a visible textarea and its own save action. A note does not
@@ -225,3 +254,4 @@ Short phone states remain intact rather than breaking inside a word.
 - **Don't** imply physical completion from a recording checkpoint.
 - **Don't** replace explicit recipe quantities with decorative metrics.
 - **Don't** hide the current form's essential controls to achieve density.
+- **Don't** answer or retire a Brew Day prompt from BrewScribe; only Brew Day does.

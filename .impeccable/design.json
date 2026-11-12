@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-08T04:47:19.0118535Z",
+  "generatedAt": "2026-11-12T00:08:14.9927715Z",
   "title": "Design System: BrewScribe",
   "extensions": {
     "colorMeta": {
@@ -72,6 +72,22 @@
       "description": "A visible ordered recording-step heading and record summary.",
       "html": "<div class=\"ds-step\"><button class=\"ds-step-button\" aria-expanded=\"false\">3. End of mash</button><span class=\"ds-step-count\">2 recorded entries</span></div>",
       "css": ".ds-step{padding:0 1rem;border-top:1px solid var(--line,#2a3b4b);background:var(--surface,#17212b)}.ds-step-button{font:600 17.6px/1.35 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;min-height:44px;padding:.15rem 0;border:1px solid transparent;background:transparent;color:var(--accent,#8cc2ff);text-align:left;cursor:pointer}.ds-step-button:hover{background:var(--surface-muted,#1e2b37)}.ds-step-button:focus-visible{outline:3px solid var(--accent,#8cc2ff);outline-offset:3px}.ds-step-count{margin-left:1rem;font:14px/1.45 'Segoe UI',sans-serif;color:var(--muted,#b6c3cf)}"
+    },
+    {
+      "name": "Brew Day link",
+      "kind": "nav",
+      "refersTo": "brew-day-link",
+      "description": "Switches to CraftBeerPi's Brew Day tab. Its caption says what Brew Day is waiting for, and it turns amber while anything is.",
+      "html": "<a class=\"ds-brewday\" href=\"#\" data-state=\"waiting\"><span>Brew Day <span aria-hidden=\"true\">&#8599;</span></span><small>1 waiting</small></a>",
+      "css": ".ds-brewday{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:.3rem .9rem;border:1px solid var(--control-line,#6f8194);border-radius:4px;background:var(--surface-muted,#1e2b37);color:var(--ink,#e8eef3);font:600 16px/1.15 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;text-decoration:none;white-space:nowrap}.ds-brewday small{font-size:.8rem;letter-spacing:.04em;color:var(--muted,#b6c3cf)}.ds-brewday:hover{background:#253545;border-color:var(--accent,#8cc2ff);color:var(--accent,#8cc2ff)}.ds-brewday:focus-visible{outline:3px solid var(--accent,#8cc2ff);outline-offset:3px}.ds-brewday[data-state=waiting]{background:var(--amber-soft,#3a2a06);border-color:#ffb21e;color:var(--amber,#fff1d2)}.ds-brewday[data-state=waiting] small{color:#ffb21e}"
+    },
+    {
+      "name": "Brew Day alarm line",
+      "kind": "custom",
+      "refersTo": "alarm-line",
+      "description": "One waiting Brew Day item at a time, under the navigation: errors in red, then warnings and prompts in amber. Never on a timer; BrewScribe answers nothing itself.",
+      "html": "<section class=\"ds-alarm\" aria-label=\"Waiting in Brew Day\"><p class=\"ds-alarm-text\"><strong>BrewScribe: Check mash pH before mash-out</strong> Check mash pH again before mash-out or transfer.</p><div class=\"ds-alarm-actions\"><button class=\"ds-alarm-record\" type=\"button\">Record <small>End of mash</small></button><a class=\"ds-alarm-go\" href=\"#\">Answer in Brew Day <span aria-hidden=\"true\">&#8599;</span></a></div></section>",
+      "css": ".ds-alarm{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.5rem 2rem;color:var(--amber,#fff1d2);background:var(--amber-soft,#3a2a06);border-bottom:1px solid #ffb21e;font:16px/1.45 'Barlow','Segoe UI',sans-serif}.ds-alarm-text{flex:1 1 26rem;min-width:0;margin:0}.ds-alarm-text strong{margin-right:.4rem;font:700 1.15rem/1.2 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;letter-spacing:.03em;text-transform:uppercase}.ds-alarm-actions{display:flex;flex-wrap:wrap;gap:.5rem}.ds-alarm-record{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:.3rem .75rem;border:1px solid var(--accent,#8cc2ff);border-radius:4px;background:var(--action,#1c5796);color:#fff;font:600 16px/1.15 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;cursor:pointer}.ds-alarm-record small{font-size:.8rem;letter-spacing:.04em}.ds-alarm-go{display:inline-flex;align-items:center;gap:.3rem;min-height:46px;padding:.65rem .9rem;border:1px solid var(--control-line,#6f8194);border-radius:4px;background:var(--surface-muted,#1e2b37);color:var(--ink,#e8eef3);font:600 16px/1.35 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;text-decoration:none;white-space:nowrap}.ds-alarm-record:focus-visible,.ds-alarm-go:focus-visible{outline:3px solid var(--accent,#8cc2ff);outline-offset:3px}"
     }
   ],
   "narrative": {
@@ -96,7 +112,8 @@
       "Don't use a saved-state appearance for unrecorded fields.",
       "Don't imply physical completion from a recording checkpoint.",
       "Don't replace explicit recipe quantities with decorative metrics.",
-      "Don't hide the current form's essential controls to achieve density."
+      "Don't hide the current form's essential controls to achieve density.",
+      "Don't answer or retire a Brew Day prompt from BrewScribe; only Brew Day does."
     ]
   }
 }

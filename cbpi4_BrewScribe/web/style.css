@@ -35,10 +35,31 @@ h1 { margin: 0; font-family: var(--display-font); font-size: 1.75rem; line-heigh
 .app-header p { margin: .25rem 0 0; color: var(--muted); }
 .app-header .badge { overflow-wrap: anywhere; }
 .header-utilities { display: flex; align-items: center; justify-content: end; gap: .75rem; flex-wrap: wrap; }
-.app-navigation { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: .5rem; width: min(100%, 1440px); min-height: 3.75rem; margin-inline: auto; padding: .35rem 2rem; background: var(--bar); border-bottom: 1px solid var(--line); }
+.app-top { position: sticky; top: 0; z-index: 5; }
+.app-navigation { display: flex; align-items: center; gap: .5rem; width: min(100%, 1440px); min-height: 3.75rem; margin-inline: auto; padding: .35rem 2rem; background: var(--bar); border-bottom: 1px solid var(--line); }
 .app-navigation > button { flex: 0 1 10rem; }
 .app-navigation button[aria-current="page"],
 .app-navigation button[aria-current="page"]:hover:not(:disabled) { color: var(--on-action); background: var(--action); border-color: var(--accent); }
+/* Brew Day in CraftBeerPi's own tab (Scott chose a separate BrewScribe tab, 11 Nov 2026). Its caption says what
+   waits there; amber when something does, or when BrewScribe can't see. */
+.brew-day-link { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; flex: 0 0 auto; min-height: 46px; margin-left: auto; padding: .3rem .9rem; border: 1px solid var(--control-line); border-radius: 4px; background: var(--surface-muted); color: var(--ink); font-family: var(--display-font); font-weight: 600; line-height: 1.15; text-decoration: none; white-space: nowrap; }
+.brew-day-link small { font-size: .8rem; letter-spacing: .04em; color: var(--muted); }
+.brew-day-link:hover { background: var(--surface-hover); color: var(--accent); border-color: var(--accent); }
+.brew-day-link[data-state="unknown"] small, .brew-day-link[data-state="waiting"] small { color: var(--amber-line); }
+.brew-day-link[data-state="waiting"] { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber); }
+/* What Brew Day is waiting for, one at a time as its title bar shows it. Never a timer: it goes when CraftBeerPi
+   says it was answered or withdrawn, or, for an error or warning, when dismissed here. */
+.cbpi-alarm { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; width: min(100%, 1440px); margin-inline: auto; padding: .5rem 2rem; color: var(--amber); background: var(--amber-soft); border-bottom: 1px solid var(--amber-line); }
+.cbpi-alarm[data-tone="error"] { color: var(--error); background: var(--error-soft); border-bottom-color: var(--error-line); }
+.cbpi-alarm-text { flex: 1 1 26rem; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.cbpi-alarm-text strong { margin-right: .4rem; font-family: var(--display-font); font-size: 1.15rem; letter-spacing: .03em; text-transform: uppercase; }
+.cbpi-alarm-more { font-weight: 600; white-space: nowrap; }
+.cbpi-alarm-more:not(:empty)::before { content: " \00b7  "; }
+.cbpi-alarm-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+#cbpi-alarm-record { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; padding-block: .3rem; line-height: 1.15; }
+#cbpi-alarm-record small { font-size: .8rem; letter-spacing: .04em; }
+.cbpi-alarm-go { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 46px; padding: .65rem .9rem; border: 1px solid var(--control-line); border-radius: 4px; background: var(--surface-muted); color: var(--ink); font-family: var(--display-font); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.cbpi-alarm-go:hover { background: var(--surface-hover); color: var(--accent); border-color: var(--accent); }
 h2 { font-size: 1.4rem; line-height: 1.3; margin: 0; letter-spacing: -.02em; }
 h3 { font-size: 1rem; margin: 1.25rem 0 .75rem; }
 p { margin: .75rem 0; }
@@ -195,6 +216,7 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-m
 #addition-actions, #hops-actions { position: static; margin-bottom: .75rem; }
 #phase-water-shortcuts .ingredient-presets { margin-block: .5rem .75rem; }
 @media (min-width: 1001px) {
+  #stage-actions:not([hidden]) + .brew-day-link { margin-left: 1.25rem; }
   .app-header { padding-block: .4rem; }
   .app-header > div:first-child { display: flex; align-items: baseline; gap: .75rem; }
   .app-header p { margin: 0; font-size: .875rem; }
@@ -356,6 +378,8 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
 }
 @media (max-width: 1000px) {
   .app-navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .app-navigation:has(> .brew-day-link:not([hidden])) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .brew-day-link { grid-row: 1; grid-column: 3; min-width: 0; margin-left: 0; }
   #stage-actions { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; width: 100%; }
   .stage-navigation-current { display: none; }
   .reading-groups { grid-template-columns: minmax(0, 1fr); }
@@ -368,6 +392,10 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
   header, main, footer { padding-inline: .85rem; }
   .app-navigation { padding-inline: .85rem; }
   .app-navigation button { flex: 1 1 0; }
+  .brew-day-link { padding-inline: .35rem; }
+  .cbpi-alarm { padding-inline: .85rem; }
+  .cbpi-alarm-actions { flex-basis: 100%; }
+  .cbpi-alarm-actions > * { flex: 1 1 0; }
   .app-header { padding-top: 1.25rem; align-items: start; }
   h1 { font-size: 1.65rem; }
   .app-header .badge { max-width: 11rem; text-align: center; }

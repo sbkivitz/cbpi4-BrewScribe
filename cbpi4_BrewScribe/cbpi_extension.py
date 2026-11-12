@@ -74,7 +74,8 @@ class BrewScribeExtension(CBPiExtension):
 
     @request_mapping(path="/", auth_required=False)
     async def dashboard(self, request):
-        return self._response(200, read_asset("/"))
+        # Mounted at /brewscribe/, so CraftBeerPi's Brew Day (/#/) and its /ws are one level up from the page.
+        return self._response(200, read_asset("/", craftbeerpi_root="../"))
 
     @request_mapping(path="/status/reminder", auth_required=False)
     async def public_reminder_status(self, request):

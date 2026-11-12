@@ -1,0 +1,100 @@
+/* BrewScribe in its own browser tab beside Brew Day (Scott, 11 Nov 2026): links between the two tabs, stage links
+   such as #stage=mash_end, and what Brew Day is waiting for, shown along BrewScribe's top so it isn't missed.
+   BrewScribe only listens to CraftBeerPi here. It never answers a prompt and never sends anything on /ws. */
+
+// Reminders that ask for a BrewScribe reading, by the title CraftBeerPi shows. "Check mash pH" is CraftBeerPi's own
+// early-mash reminder (StepController); the others are BrewScribe's checkpoint reminders (native_reminders.py).
+export const REMINDER_TARGETS = Object.freeze({
+  "Check mash pH": Object.freeze({stage: "mash_start", focus: "ph"}),
+  "BrewScribe: Check mash pH before mash-out": Object.freeze({stage: "mash_end", focus: "ph"}),
+  "BrewScribe: Record strike water": Object.freeze({stage: "strike_water"}),
+  "BrewScribe: Check first runnings": Object.freeze({stage: "first_runnings"}),
+  "BrewScribe: Check last runnings": Object.freeze({stage: "last_runnings"}),
+  "BrewScribe: Record before-boil readings": Object.freeze({stage: "pre_boil"}),
+  "BrewScribe: Record after-boil readings": Object.freeze({stage: "post_boil"}),
+  "BrewScribe: Review the finished brew": Object.freeze({stage: "transfer"}),
+});
+// The fields a stage link may put the cursor in.
+export const LINK_FOCUS = Object.freeze(["ph", "gravity", "volume", "note"]);
+// Errors and warnings kept for the brewer to dismiss, as Brew Day keeps them.
+const KEPT_NOTICES = 10;
+
+export function reminderTarget(title) {
+  return Object.hasOwn(REMINDER_TARGETS, title) ? REMINDER_TARGETS[title] : null;
+}
+
+/* The page's <meta name="brewscribe-craftbeerpi">: where CraftBeerPi serves Brew Day and /ws, relative to BrewScribe.
+   Empty when BrewScribe runs on its own, with no Brew Day to link to or listen to. */
+export function craftBeerPiRoot(content, base) {
+  const value = String(content ?? "").trim();
+  if (!value || value.includes("{{")) return null;
+  try { return new URL(value, base); } catch { return null; }
+}
+export function brewDayURL(root) {
+  return new URL("#/", root).href;
+}
+export function alarmSocketURL(root) {
+  const url = new URL("ws", root);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.hash = "";
+  return url.href;
+}
+
+/* "#stage=mash_end" opens that stage, "&focus=ph" also puts the cursor in pH, and "#now" just shows BrewScribe.
+   Anything else after the # is the page's own (its skip and jump links), so it isn't a stage link: null. */
+export function stageLink(hash, stageIds) {
+  const text = String(hash ?? "").replace(/^#/, "");
+  if (text === "now") return {now: true};
+  if (!text.startsWith("stage=")) return null;
+  const params = new URLSearchParams(text), stage = params.get("stage") ?? "", focus = params.get("focus") ?? "";
+  return {stage, known: stageIds.includes(stage), focus: LINK_FOCUS.includes(focus) ? focus : ""};
+}
+
+export function emptyAlarms() {
+  return {connected: false, prompts: [], notices: []};
+}
+export function alarmsDisconnected(state) {
+  return state.connected ? {...state, connected: false} : state;
+}
+const text = value => String(value ?? "").trim();
+
+/* One message from CraftBeerPi's /ws, the same ones Brew Day's title bar is built from. A prompt (a notification
+   with buttons) stays until CraftBeerPi retires it: answered in Brew Day, or no longer needed. Errors and warnings
+   stay until dismissed here. Anything else returns the same state, so callers can skip redrawing. */
+export function alarmUpdate(state, message) {
+  if (!message || typeof message !== "object") return state;
+  const {topic} = message;
+  if (topic === "connection/success") return state.connected ? state : {...state, connected: true};
+  if (topic === "notification_waiting" || topic === "notification_retired") {
+    const keep = topic === "notification_waiting"
+      ? new Set((Array.isArray(message.data) ? message.data : []).map(String))
+      : null;
+    const prompts = state.prompts.filter(prompt => keep ? keep.has(prompt.id) : prompt.id !== String(message.id ?? ""));
+    return prompts.length === state.prompts.length ? state : {...state, prompts};
+  }
+  // CraftBeerPi's own spelling of the topic.
+  if (topic !== "notifiaction") return state;
+  const id = text(message.id), title = text(message.title), body = text(message.message);
+  if (Array.isArray(message.action) && message.action.length) {
+    if (!id || state.prompts.some(prompt => prompt.id === id)) return state;
+    return {...state, prompts: [...state.prompts, {id, title, message: body}]};
+  }
+  const tone = text(message.type).toLowerCase();
+  if (tone !== "error" && tone !== "warning") return state;
+  if (state.notices.some(notice => notice.tone === tone && notice.title === title && notice.message === body)) return state;
+  const notice = {key: `${tone}:${id || `${title}\n${body}`}`, tone, title, message: body};
+  return {...state, notices: [...state.notices, notice].slice(-KEPT_NOTICES)};
+}
+export function dismissNotice(state, key) {
+  const notices = state.notices.filter(notice => notice.key !== key);
+  return notices.length === state.notices.length ? state : {...state, notices};
+}
+
+// In Brew Day's title-bar order: errors, then warnings, then prompts. A reminder that asks for a reading has a target.
+export function alarmQueue(state) {
+  return [
+    ...state.notices.filter(notice => notice.tone === "error"),
+    ...state.notices.filter(notice => notice.tone === "warning"),
+    ...state.prompts.map(prompt => ({...prompt, key: `prompt:${prompt.id}`, tone: "prompt", target: reminderTarget(prompt.title)})),
+  ];
+}
