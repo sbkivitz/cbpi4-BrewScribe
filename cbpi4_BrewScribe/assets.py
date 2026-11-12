@@ -47,9 +47,10 @@ class Asset:
     cache_control: str = "no-cache"
 
 
-def read_asset(path: str, craftbeerpi_root: str = "") -> Optional[Asset]:
-    """One of the dashboard's files. For the page itself, craftbeerpi_root says where CraftBeerPi serves Brew Day
-    and /ws, relative to the page; empty when BrewScribe runs on its own, with no Brew Day to link to."""
+def read_asset(path: str, craftbeerpi_root: str = "", brew_day_page: str = "") -> Optional[Asset]:
+    """One of the dashboard's files. For the page itself, craftbeerpi_root says where CraftBeerPi serves /ws, relative
+    to the page; empty when BrewScribe runs on its own, with no Brew Day to link to. brew_day_page is Brew Day's own
+    page, relative to the page too; empty when unknown, and Brew Day is then reached through craftbeerpi_root."""
     selected = ASSETS.get(path)
     if selected is None:
         return None
@@ -61,4 +62,5 @@ def read_asset(path: str, craftbeerpi_root: str = "") -> Optional[Asset]:
     if name == "index.html":
         content = content.replace(b"{{app_version}}", __version__.encode("ascii"))
         content = content.replace(b"{{craftbeerpi_root}}", escape(craftbeerpi_root, quote=True).encode("utf-8"))
+        content = content.replace(b"{{brew_day_page}}", escape(brew_day_page, quote=True).encode("utf-8"))
     return Asset(content, content_type)

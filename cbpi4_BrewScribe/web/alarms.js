@@ -23,15 +23,26 @@ export function reminderTarget(title) {
   return Object.hasOwn(REMINDER_TARGETS, title) ? REMINDER_TARGETS[title] : null;
 }
 
-/* The page's <meta name="brewscribe-craftbeerpi">: where CraftBeerPi serves Brew Day and /ws, relative to BrewScribe.
+/* The page's <meta name="brewscribe-craftbeerpi">: where CraftBeerPi serves /ws, relative to BrewScribe.
    Empty when BrewScribe runs on its own, with no Brew Day to link to or listen to. */
 export function craftBeerPiRoot(content, base) {
   const value = String(content ?? "").trim();
   if (!value || value.includes("{{")) return null;
   try { return new URL(value, base); } catch { return null; }
 }
-export function brewDayURL(root) {
-  return new URL("#/", root).href;
+/* Brew Day at its own "#/" address, on the page CraftBeerPi's "/" sends the browser on to (its index_url setting), as
+   the server put it in <meta name="brewscribe-brew-day">. Linking to that page rather than to "/" lets the browser
+   switch to an open Brew Day tab without reloading it, which would drop anything half-typed there (Brett, 11 Nov
+   2026). Without the setting, CraftBeerPi's "/" still gets there, by way of a reload. */
+export function brewDayURL(root, page, base) {
+  const value = String(page ?? "").trim();
+  let url = null;
+  if (value && !value.includes("{{")) {
+    try { url = new URL(value, base); } catch { url = null; }
+  }
+  url ??= new URL(root);
+  url.hash = "/";
+  return url.href;
 }
 export function alarmSocketURL(root) {
   const url = new URL("ws", root);

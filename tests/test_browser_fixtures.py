@@ -23,6 +23,11 @@ class BrowserFixtureTests(unittest.TestCase):
         self.assertIn(b'<meta name="brewscribe-craftbeerpi" content="../">',
                       read_asset("/", craftbeerpi_root="../").content)
         self.assertIn(b'content="&quot;&gt;&lt;x"', read_asset("/", craftbeerpi_root='"><x').content)
+        self.assertIn(b'<meta name="brewscribe-brew-day" content="">', read_asset("/").content)
+        self.assertIn(b'<meta name="brewscribe-brew-day" content="../cbpi_ui/static/index.html">',
+                      read_asset("/", brew_day_page="../cbpi_ui/static/index.html").content)
+        self.assertIn(b'<meta name="brewscribe-brew-day" content="&quot;&gt;&lt;x">',
+                      read_asset("/", brew_day_page='"><x').content)
 
     def test_isolated_dashboard_identifies_fake_data_in_title_and_page(self):
         page = BrowserCheckHandler.dashboard()

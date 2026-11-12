@@ -22,7 +22,7 @@ try:
     from aiohttp_auth import auth
     from aiohttp_session import session_middleware
     from aiohttp_session.cookie_storage import EncryptedCookieStorage
-    from cbpi4_BrewScribe.cbpi_extension import BrewScribeExtension
+    from cbpi4_BrewScribe.cbpi_extension import BrewScribeExtension, brew_day_page
     HOST_AVAILABLE = True
 except ModuleNotFoundError as error:
     if error.name not in {"aiohttp", "aiohttp_auth", "aiohttp_session", "cbpi"}:
@@ -87,6 +87,7 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
             notification=SimpleNamespace(retire=lambda identity: None),
             log=SimpleNamespace(logsFolderPath=str(root), _flush_datalogger=flush),
             register=register,
+            static_config={"index_url": "/cbpi_ui/static/index.html"},
         )
         self.extension = BrewScribeExtension(cbpi)
         self.client = TestClient(TestServer(app), cookie_jar=CookieJar(unsafe=True))
@@ -102,8 +103,9 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         page = await response.text()
         self.assertIn("Finish brew day", page)
-        # Brew Day (/#/) and CraftBeerPi's /ws are one level up from BrewScribe's page.
+        # CraftBeerPi's /ws is one level up from BrewScribe's page; Brew Day is the page its "/" sends the browser on to.
         self.assertIn('<meta name="brewscribe-craftbeerpi" content="../">', page)
+        self.assertIn('<meta name="brewscribe-brew-day" content="../cbpi_ui/static/index.html">', page)
         self.assertEqual((await self.client.get("/brewscribe/alarms.js")).status, 200)
         response = await self.client.get("/brewscribe/api/days")
         self.assertEqual(response.status, 403)
@@ -308,6 +310,23 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
             headers={"Content-Type": "application/json"},
         )
         self.assertEqual(response.status, 413)
+
+
+@unittest.skipUnless(HOST_AVAILABLE, "Use the existing CraftBeerPi interpreter for host integration tests")
+class BrewDayPageTests(unittest.TestCase):
+    def test_brew_day_is_the_page_craftbeerpi_sends_its_root_on_to(self):
+        def page(**settings):
+            return brew_day_page(SimpleNamespace(**settings))
+
+        self.assertEqual(page(static_config={"index_url": "/cbpi_ui/static/index.html"}), "../cbpi_ui/static/index.html")
+        self.assertEqual(page(static_config={"index_url": " cbpi_ui/static/index.html "}), "../cbpi_ui/static/index.html")
+        self.assertEqual(page(static_config={"index_url": "http://pi.local:8000/ui/"}), "http://pi.local:8000/ui/")
+        # The copy CraftBeerPi's own "/" reads wins over the one loaded before start-up.
+        self.assertEqual(page(config=SimpleNamespace(static={"index_url": "/a.html"}),
+                              static_config={"index_url": "/b.html"}), "../a.html")
+        for settings in ({}, {"static_config": {}}, {"static_config": {"index_url": " "}},
+                         {"static_config": {"index_url": 3}}, {"config": {"TEMP_UNIT": "F"}}):
+            self.assertEqual(page(**settings), "", settings)
 
 
 if __name__ == "__main__":

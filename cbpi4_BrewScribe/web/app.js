@@ -12,7 +12,7 @@ import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL,
 
 const $ = id => document.getElementById(id);
 const base = new URL("./", import.meta.url);
-// Where CraftBeerPi serves Brew Day and /ws, or null when BrewScribe runs on its own.
+// Where CraftBeerPi serves /ws, and Brew Day unless the page names it; null when BrewScribe runs on its own.
 const craftBeerPi = craftBeerPiRoot(document.querySelector('meta[name="brewscribe-craftbeerpi"]')?.content, base);
 const clockId = uuid();
 let db, device, selected, syncPromise, logChoice;
@@ -3231,7 +3231,8 @@ if (craftBeerPi) {
     if (window.opener && !window.opener.closed && !window.opener.name &&
         window.opener.location.origin === location.origin) window.opener.name = "craftbeerpi";
   } catch { /* another site's page: not ours to name */ }
-  $("brew-day-link").href = $("cbpi-alarm-go").href = brewDayURL(craftBeerPi);
+  $("brew-day-link").href = $("cbpi-alarm-go").href =
+    brewDayURL(craftBeerPi, document.querySelector('meta[name="brewscribe-brew-day"]')?.content, base);
   $("brew-day-link").hidden = false;
   renderAlarms();
   connectAlarms();

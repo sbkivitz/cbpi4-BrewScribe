@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev33+logger.11`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev33+logger.12`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
@@ -1090,14 +1090,21 @@ BrewScribe removes the `#…` once it has followed the link, so the same link
 works again. An unknown stage shows an error and changes nothing. A plain
 `/brewscribe/` link would reload the tab, so Brew Day should use `#now`.
 
-The server tells the page where CraftBeerPi is through a
-`<meta name="brewscribe-craftbeerpi">` tag, which is `../` inside CraftBeerPi.
-The standalone development server leaves it empty, so it shows no Brew Day
+The server tells the page where CraftBeerPi is through two tags.
+`<meta name="brewscribe-craftbeerpi">` is `../` inside CraftBeerPi, for `/ws`.
+`<meta name="brewscribe-brew-day">` is Brew Day's own page: the address
+CraftBeerPi's `/` sends the browser on to, from `index_url` in its
+`config.yaml` (normally `/cbpi_ui/static/index.html`). **Brew Day ↗** links to
+that page with `#/` added. A link to `/#/` would be a different address from
+the open Brew Day tab's, so the browser would reload Brew Day and lose anything
+half-typed there. Without `index_url`, the link falls back to `/#/`. The
+standalone development server leaves both tags empty, so it shows no Brew Day
 link and opens no connection.
 
-Brew Day's own link to BrewScribe, and naming Brew Day's tab `craftbeerpi`, are
-dashboard changes for Brett. Until then, BrewScribe names the tab that opened
-it `craftbeerpi` when that tab has no name and is on the same site.
+Brew Day names its tab `craftbeerpi` from Brett's dashboard build `aad152e`
+(11 November 2026). Its link to BrewScribe is still to come. With an older
+dashboard, BrewScribe names the tab that opened it `craftbeerpi` when that tab
+has no name and is on the same site.
 
 ## Linked SG, Brix and Plato entry
 
@@ -1519,6 +1526,7 @@ Records live under `brewscribe/brewday.sqlite3` inside that configuration folder
 The extension registers no sensor listener and issues no equipment commands.
 In the browser, the dashboard listens to CraftBeerPi's `/ws` to show what Brew
 Day is waiting for (see *Brew Day in its own tab*); it sends nothing on it.
+The extension reads CraftBeerPi's `index_url` setting only to link to Brew Day.
 It reuses the host's log-flush helper, or existing handlers on older hosts.
 The host logger may itself report a failed flush without raising an error;
 such readings remain unrecoverable and must not be assumed present.

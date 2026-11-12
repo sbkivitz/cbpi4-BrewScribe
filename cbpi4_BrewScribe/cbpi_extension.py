@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import sqlite3
+from urllib.parse import urlsplit
 
 from aiohttp import web
 from cbpi.api import CBPiExtension, request_mapping
@@ -15,6 +16,25 @@ from .service import APIError
 from .summary import Download, download_disposition
 
 logger = logging.getLogger(__name__)
+
+
+def brew_day_page(cbpi):
+    """Brew Day's page, relative to BrewScribe's at /brewscribe/: where CraftBeerPi's "/" sends the browser on to, its
+    index_url setting in config.yaml. Linking to that page itself rather than to "/" lets the browser switch to an open
+    Brew Day tab without reloading it, which would drop anything half-typed there (Brett, 11 Nov 2026). Empty when
+    the setting is missing, and the page then links to "/"."""
+    url = None
+    for settings in (getattr(getattr(cbpi, "config", None), "static", None), getattr(cbpi, "static_config", None)):
+        if isinstance(settings, dict):
+            url = settings.get("index_url")
+            break
+    if not isinstance(url, str) or not url.strip():
+        return ""
+    url = url.strip()
+    parts = urlsplit(url)
+    if parts.scheme or parts.netloc:
+        return url
+    return "../" + url.lstrip("/")
 
 
 class BrewScribeExtension(CBPiExtension):
@@ -74,8 +94,8 @@ class BrewScribeExtension(CBPiExtension):
 
     @request_mapping(path="/", auth_required=False)
     async def dashboard(self, request):
-        # Mounted at /brewscribe/, so CraftBeerPi's Brew Day (/#/) and its /ws are one level up from the page.
-        return self._response(200, read_asset("/", craftbeerpi_root="../"))
+        # Mounted at /brewscribe/, so CraftBeerPi and its /ws are one level up from the page.
+        return self._response(200, read_asset("/", craftbeerpi_root="../", brew_day_page=brew_day_page(self.cbpi)))
 
     @request_mapping(path="/status/reminder", auth_required=False)
     async def public_reminder_status(self, request):

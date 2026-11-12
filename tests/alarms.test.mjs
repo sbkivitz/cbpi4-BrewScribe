@@ -20,14 +20,19 @@ test("stage links open a known stage, can put the cursor in a reading, and leave
   }
 });
 
-test("Brew Day and /ws are found from the server's hint, and BrewScribe on its own has neither", () => {
-  const root = craftBeerPiRoot("../", "http://pi.local:8000/brewscribe/");
-  assert.equal(brewDayURL(root), "http://pi.local:8000/#/");
+test("Brew Day and /ws are found from the server's hints, and BrewScribe on its own has neither", () => {
+  const base = "http://pi.local:8000/brewscribe/", root = craftBeerPiRoot("../", base);
+  // Brew Day's own page (CraftBeerPi's index_url), so an open Brew Day tab is switched to rather than reloaded.
+  assert.equal(brewDayURL(root, "../cbpi_ui/static/index.html", base), "http://pi.local:8000/cbpi_ui/static/index.html#/");
+  for (const unknown of ["", " ", "{{brew_day_page}}", undefined]) {
+    assert.equal(brewDayURL(root, unknown, base), "http://pi.local:8000/#/", String(unknown));
+  }
   assert.equal(alarmSocketURL(root), "ws://pi.local:8000/ws");
   assert.equal(alarmSocketURL(craftBeerPiRoot("../", "https://pi.local/brewscribe/")), "wss://pi.local/ws");
-  assert.equal(brewDayURL(craftBeerPiRoot("/demo-craftbeerpi/", "http://127.0.0.1:8100/")), "http://127.0.0.1:8100/demo-craftbeerpi/#/");
+  const demo = "http://127.0.0.1:8100/";
+  assert.equal(brewDayURL(craftBeerPiRoot("/demo-craftbeerpi/", demo), "/demo-craftbeerpi/", demo), "http://127.0.0.1:8100/demo-craftbeerpi/#/");
   for (const alone of ["", "  ", "{{craftbeerpi_root}}", undefined]) {
-    assert.equal(craftBeerPiRoot(alone, "http://127.0.0.1:8100/"), null, String(alone));
+    assert.equal(craftBeerPiRoot(alone, demo), null, String(alone));
   }
 });
 
