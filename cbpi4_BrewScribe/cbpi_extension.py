@@ -94,7 +94,9 @@ class BrewScribeExtension(CBPiExtension):
 
     @request_mapping(path="/", auth_required=False)
     async def dashboard(self, request):
-        # Mounted at /brewscribe/, so CraftBeerPi and its /ws are one level up from the page.
+        # Mounted at /brewscribe/, so CraftBeerPi and its /ws are one level up from the page. Keep it at this address:
+        # Brew Day shows its BREWSCRIBE tab only where HEAD /brewscribe/ isn't 404 (405 here, as CraftBeerPi can't
+        # register HEAD).
         return self._response(200, read_asset("/", craftbeerpi_root="../", brew_day_page=brew_day_page(self.cbpi)))
 
     @request_mapping(path="/status/reminder", auth_required=False)

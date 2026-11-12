@@ -106,6 +106,8 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         # CraftBeerPi's /ws is one level up from BrewScribe's page; Brew Day is the page its "/" sends the browser on to.
         self.assertIn('<meta name="brewscribe-craftbeerpi" content="../">', page)
         self.assertIn('<meta name="brewscribe-brew-day" content="../cbpi_ui/static/index.html">', page)
+        # Brew Day shows its BREWSCRIBE tab only where this isn't 404 (Brett, 11 Nov 2026).
+        self.assertNotEqual((await self.client.head("/brewscribe/")).status, 404)
         self.assertEqual((await self.client.get("/brewscribe/alarms.js")).status, 200)
         response = await self.client.get("/brewscribe/api/days")
         self.assertEqual(response.status, 403)

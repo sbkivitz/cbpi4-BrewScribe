@@ -1089,6 +1089,11 @@ a prompt and never operates equipment.
 - If the connection drops, BrewScribe tries again after 2 seconds, doubling up
   to 30 seconds, and straight away when its tab is shown again or the browser
   comes back online.
+- Brew Day's hop alerts and its timers that run out are prompts too (a hop
+  alert waits for *Added*; a timer, titled with its name, for *+5 MIN* or
+  *OK*), so they show in this line until they're answered on any screen.
+  BrewScribe makes no sound for them. A phone may pause the sounds of a Brew
+  Day tab that isn't in front; the brewhouse monitor still rings.
 
 Other pages can open a stage with a link to `/brewscribe/#stage=<id>`, aimed
 at the window named `brewscribe`, optionally adding `&focus=ph`, `gravity`,
@@ -1116,9 +1121,15 @@ standalone development server leaves both tags empty, so it shows no Brew Day
 link and opens no connection.
 
 Brew Day names its tab `craftbeerpi` from Brett's dashboard build `aad152e`
-(11 November 2026). Its link to BrewScribe is still to come. With an older
-dashboard, BrewScribe names the tab that opened it `craftbeerpi` when that tab
-has no name and is on the same site.
+(11 November 2026). With an older dashboard, BrewScribe names the tab that
+opened it `craftbeerpi` when that tab has no name and is on the same site.
+
+Brew Day's **BREWSCRIBE** tab (dashboard UI `625c63a`, build `281129d`, 11
+November 2026) opens `/brewscribe/#now` in the tab named `brewscribe`. It
+appears only where BrewScribe is installed: Brew Day sends `HEAD /brewscribe/`
+and counts any answer but 404. CraftBeerPi answers 405 there, because it
+registers the dashboard for GET only and has no way to register HEAD. Keep the
+dashboard at `/brewscribe/`; `tests/test_cbpi_http.py` checks it.
 
 ## Linked SG, Brix and Plato entry
 

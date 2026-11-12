@@ -228,6 +228,9 @@ the full width on phones. **Record**, with the stage name beneath it, appears
 only for reminders that ask for a reading. **OK** hides an error or warning in
 this tab only. **Answer in Brew Day ↗** switches tabs; BrewScribe answers
 nothing itself. The line is announced once and never disappears on a timer.
+Hop alerts and Brew Day timers that run out arrive as prompts and show here
+the same way. The line is silent: Brew Day and the brewhouse monitor make the
+sounds.
 
 ### Notes
 
