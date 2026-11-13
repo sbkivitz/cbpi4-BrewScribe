@@ -35,26 +35,40 @@ Isolated logger implementation for review; no analysis redesign or live install.
 <div id="app-top" class="app-top">
 <nav class="app-navigation" aria-label="BrewScribe">
   <button id="show-current-brew" class="secondary" type="button" disabled>Current brew</button>
-  <button id="show-brew-days" class="secondary" type="button" disabled>Brew days</button>
-  <a id="brew-day-link" class="brew-day-link" href="#now" target="craftbeerpi" data-state="checking" hidden><span>Brew Day <span aria-hidden="true">&#8599;</span></span><span class="sr-only">, </span><small id="brew-day-alarms">checking…</small></a>
+  <button id="show-brew-days" class="secondary" type="button" disabled>Past brews</button>
+  <a id="brew-day-link" class="brew-day-link" href="#now" target="craftbeerpi" data-state="checking" hidden><span>Brew Day <svg class="opens-tab" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 1.8H2.4a.6.6 0 0 0-.6.6v7.2c0 .3.3.6.6.6h7.2c.3 0 .6-.3.6-.6V7M7.2 1.8h3v3M10.2 1.8 5.6 6.4"/></svg></span><span class="sr-only">, opens in its own tab, </span><small id="brew-day-alarms">checking…</small></a>
 </nav>
+<section id="offline-bar" class="offline-bar" aria-label="Not connected to BrewScribe's server" hidden>
+  <p id="offline-text" role="status"></p>
+  <button id="sync" class="secondary" type="button" disabled hidden>Retry now</button>
+</section>
 <section id="cbpi-alarm" class="cbpi-alarm" aria-label="Waiting in Brew Day" hidden>
-  <p class="cbpi-alarm-text"><strong id="cbpi-alarm-title"></strong> <span id="cbpi-alarm-message"></span><span id="cbpi-alarm-more" class="cbpi-alarm-more"></span></p>
+  <p id="cbpi-alarm-stale" class="cbpi-alarm-stale" hidden></p>
+  <span id="cbpi-alarm-icon" class="cbpi-alarm-icon" aria-hidden="true"></span>
+  <p class="cbpi-alarm-text"><strong id="cbpi-alarm-title"></strong> <span id="cbpi-alarm-message"></span></p>
   <div class="cbpi-alarm-actions">
+    <span id="cbpi-alarm-done" class="cbpi-alarm-done" hidden></span>
     <button id="cbpi-alarm-record" type="button" hidden>Record <small id="cbpi-alarm-record-stage"></small></button>
     <button id="cbpi-alarm-ok" class="secondary" type="button" hidden>OK</button>
-    <a id="cbpi-alarm-go" class="cbpi-alarm-go" href="#now" target="craftbeerpi"><span id="cbpi-alarm-go-label">Answer in Brew Day</span> <span aria-hidden="true">&#8599;</span></a>
+    <a id="cbpi-alarm-go" class="cbpi-alarm-go" href="#now" target="craftbeerpi">Answer in Brew Day <svg class="opens-tab" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 1.8H2.4a.6.6 0 0 0-.6.6v7.2c0 .3.3.6.6.6h7.2c.3 0 .6-.3.6-.6V7M7.2 1.8h3v3M10.2 1.8 5.6 6.4"/></svg></a>
   </div>
+  <button id="cbpi-alarm-more" class="cbpi-alarm-more" type="button" aria-expanded="false" aria-controls="cbpi-alarm-list" hidden><span class="cbpi-alarm-chevron" aria-hidden="true"></span><span id="cbpi-alarm-more-label"></span></button>
+  <ol id="cbpi-alarm-list" class="cbpi-alarm-list" aria-label="Also waiting in Brew Day" hidden></ol>
 </section>
+<template id="alarm-icons">
+  <svg class="icon-bell" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a6 6 0 0 0-6 6v4.5L4 16v1.5h16V16l-2-3.5V8a6 6 0 0 0-6-6zm-2.5 17a2.5 2.5 0 0 0 5 0z"/></svg>
+  <svg class="icon-warn" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1.8 23 21.5H1z"/><path d="M12 8.5v6M12 17.5v.5" stroke="#6e1414" stroke-width="2.6" stroke-linecap="round"/></svg>
+</template>
 </div>
 <p id="cbpi-alarm-announce" class="sr-only" role="alert"></p>
+<p id="stage-announce" class="sr-only" aria-live="polite"></p>
 <main>
   <div class="logger-health">
   <section class="connection" aria-label="Connection and local storage">
-    <div><p id="status" role="status" aria-live="polite" aria-atomic="true">Opening local storage...</p></div>
-    <button id="sync" class="secondary" type="button" disabled hidden>Retry connection</button>
+    <div><p id="status" role="status" aria-live="polite" aria-atomic="true">Opening local storage...</p>
+      <p id="brew-day-status" class="muted" hidden></p></div>
   </section>
-  <p id="clock-warning" class="notice">Server clock confidence has not been checked. Recorded times may be unreliable.</p>
+  <p id="clock-warning" class="guidance">Server clock confidence has not been checked. Recorded times may be unreliable.</p>
   <p id="error" role="alert" hidden></p>
   <section id="temperature-capture" class="capture-status" aria-label="Temperature-log source status">
     <p id="temperature-capture-state" role="status">Temperature-log sources have not been checked.</p>
@@ -68,10 +82,10 @@ Isolated logger implementation for review; no analysis redesign or live install.
 
   </div>
   <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
-    <h2 id="log-history-title" tabindex="-1">Saved brew days</h2>
-    <p id="brew-days-empty" class="muted" hidden>No finished brew days yet. Open logs stay under Current brew.</p>
-    <label for="days">Choose a finished brew day to review</label>
-    <select id="days" disabled aria-describedby="log-choice-detail log-choice-help"><option value="">Choose a saved brew day</option></select>
+    <h2 id="log-history-title" tabindex="-1">Past brews</h2>
+    <p id="brew-days-empty" class="muted" hidden>No finished brews yet. A brew still in progress stays under Current brew.</p>
+    <label for="days">Choose a finished brew to review</label>
+    <select id="days" disabled aria-describedby="log-choice-detail log-choice-help"><option value="">Choose a past brew</option></select>
     <p id="log-choice-detail" class="muted" role="status"></p>
     <button id="open-log" class="secondary" type="button" disabled>Open log</button>
     <p id="log-choice-help" class="muted">Recorded start times are shown in your device's time zone, newest first. Reviewing a finished brew day does not reopen it or start another one.</p>
@@ -79,16 +93,18 @@ Isolated logger implementation for review; no analysis redesign or live install.
 
   <section id="start-panel" class="card" aria-labelledby="start-heading">
     <h2 id="start-heading">Start a new brew day</h2>
+    <p id="start-notice" class="guidance" role="status" hidden></p>
     <div id="start-recipe-panel" hidden>
       <label class="checkbox-label" for="start-use-recipe"><input id="start-use-recipe" type="checkbox" checked><span id="start-recipe-label"></span></label>
       <p id="start-recipe-help" class="muted">Starting confirms this recipe once. BrewScribe follows its steps; it never operates your equipment.</p>
     </div>
     <form id="start-form">
-      <label id="new-log-name" for="brew-name">Brew name
-        <input id="brew-name" maxlength="256" placeholder="Brew day" autocomplete="off">
+      <label id="new-log-name" for="brew-name">Brew name <span class="optional">(optional)</span>
+        <input id="brew-name" maxlength="256" autocomplete="off" aria-describedby="brew-name-default">
       </label>
       <button id="start" type="submit" disabled>Start brew day</button>
     </form>
+    <p id="brew-name-default" class="muted field-hint"></p>
     <p id="start-help" class="muted">You can brew manually or follow a CraftBeerPi recipe.</p>
     <div id="finished-day" class="finished-day" hidden>
       <p id="finished-state" role="status"></p>
@@ -110,19 +126,18 @@ Isolated logger implementation for review; no analysis redesign or live install.
       <div><p id="log-eyebrow" class="sr-only">CURRENT BREW DAY</p><h2 id="log-title" tabindex="-1">Brew day</h2></div>
       <span id="log-badge" class="badge">Not started</span>
     </div>
-    <p id="day-state" class="muted">Start a log to keep measurements, additions, and notes together. No recipe or targets required.</p>
+    <p id="day-state" class="muted">Start a log to keep measurements, additions and notes together. You don't need a recipe or targets.</p>
     <section id="recipe-link-panel" class="recipe-link-panel" aria-label="Recipe for this brew day" hidden>
       <p id="recipe-link-status" role="status"></p>
       <div class="actions">
         <button id="confirm-recipe" type="button" hidden>Use the open CraftBeerPi recipe</button>
-        <button id="follow-current-step" class="secondary" type="button" hidden>Follow current recipe step</button>
         <button id="stop-following" class="quiet" type="button" hidden>Pause automatic following</button>
         <button id="unlink-recipe" class="quiet" type="button" hidden>Unlink recipe for future entries...</button>
       </div>
       <p id="recipe-link-help" class="muted">The recipe is confirmed once for this brew day. New entries keep that association; stage arrows select recording worksheets without operating CraftBeerPi.</p>
     </section>
     <div class="actions">
-      <button id="close" class="secondary caution" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
+      <button id="close" class="secondary" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
       <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
       <button id="download" class="secondary" type="button" disabled hidden aria-label="Download summary ZIP (optional)">Download ZIP</button>
     </div>
@@ -176,19 +191,25 @@ Isolated logger implementation for review; no analysis redesign or live install.
       <section id="composer" class="composer" aria-labelledby="stage-title" tabindex="-1">
         <div class="section-heading">
           <div><h2 id="stage-title" tabindex="-1">General entry</h2></div>
-          <a id="jump-history" class="secondary-link" href="#history-heading">Recent entries</a>
+          <a id="jump-history" class="secondary-link" href="#history-heading">Recent activity</a>
         </div>
-        <p id="recording-availability" class="notice">Start a brew log above to record your first entry.</p>
+        <p id="recording-availability" class="guidance">Start a brew log above to record your first entry.</p>
           <fieldset id="recording-fields" disabled>
             <legend class="sr-only">Stage readings, additions and notes</legend>
             <nav id="stage-navigation" class="stage-navigation" aria-label="Brew-day stage navigation" aria-describedby="stage-navigation-help" tabindex="-1">
-              <p id="stage-position" class="stage-position">NO STAGE SELECTED</p>
               <div id="stage-actions" class="stage-actions">
-                <button id="previous-stage" type="button" class="secondary" disabled>Previous stage</button>
-                <span id="stage-navigation-current" class="stage-navigation-current" aria-hidden="true"></span>
-                <button id="next-stage" type="button" class="secondary">Next stage</button>
+                <button id="previous-stage" type="button" class="secondary" disabled><svg class="stage-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 2 3.6 6l4 4"/></svg><span class="stage-label">Previous stage</span></button>
+                <div id="stage-now" class="stage-now"><span id="stage-navigation-current" class="stage-navigation-current" aria-hidden="true"></span></div>
+                <button id="next-stage" type="button" class="secondary"><span class="stage-label">Next stage</span><svg class="stage-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.4 2l4 4-4 4"/></svg></button>
               </div>
-              <p id="stage-guidance" class="notice" hidden></p>
+              <p id="stage-position" class="stage-position" hidden></p>
+              <div id="follow-control" class="follow-control" hidden>
+                <p id="follow-state" class="follow-state"></p>
+                <button id="follow-current-step" class="secondary" type="button" hidden>Follow recipe</button>
+              </div>
+              <p id="stage-records" class="stage-records" hidden></p>
+              <div id="other-drafts" class="other-drafts" hidden></div>
+              <p id="stage-guidance" class="guidance" hidden></p>
               <p id="ph-reminder-status" class="muted" role="status" hidden></p>
               <button id="retry-reminder" class="quiet" type="button" hidden>Retry reminder status</button>
               <div id="phase-water-shortcuts" hidden>
@@ -204,7 +225,6 @@ Isolated logger implementation for review; no analysis redesign or live install.
                 <a id="jump-addition" class="secondary-link" href="#addition-name">Additions</a>
                 <a id="jump-note" class="secondary-link" href="#note">Notes</a>
               </div>
-              <p id="stage-records" class="muted">Choose a stage to see its recorded entries.</p>
             </nav>
             <div class="context-field">
               <div id="recipe-context-tools" class="context-description">
@@ -232,7 +252,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <label id="vessel-label" for="vessel">Vessel</label>
               <select id="vessel" disabled aria-describedby="vessel-status"><option value="">Loading configured vessels...</option></select>
               <p id="vessel-status" class="muted">Connect to CraftBeerPi to load its configured vessels.</p>
-              <p id="transfer-vessel-help" class="muted" hidden>For final transfer, a suggested Boil Kettle is the source, not a received volume. Choose the vessel you actually measured above, whether source or configured receiver. No destination is inferred.</p>
+              <p id="transfer-vessel-help" class="muted" hidden>For final transfer, a suggested Boil Kettle is the source, not a received volume. Choose the vessel you actually measured above, whether source or configured receiver. BrewScribe doesn't guess where the wort went.</p>
               <p id="addition-target-warning" class="notice" hidden></p>
               <button id="use-mash-vessel" type="button" class="secondary" hidden>Use recipe mash vessel</button>
               <label id="confirm-mash-target-label" class="checkbox-label" hidden><input id="confirm-mash-target" type="checkbox"><span id="confirm-mash-target-text">I have checked the actual target vessel for this addition.</span></label>
@@ -248,6 +268,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
             <div id="reading-actions" class="save-row" role="group" aria-label="Reading actions">
               <button id="save" type="submit" disabled aria-describedby="reading-destination">Save readings</button>
               <button id="clear-readings" type="button" class="quiet" aria-label="Clear unsaved readings">Clear</button>
+              <button id="undo-clear" type="button" class="secondary" hidden>Undo clear</button>
               <button id="quick-note" type="button" class="quiet" aria-controls="notes-area">Add note</button>
               <p id="reading-destination" class="save-destination"></p>
               <p id="save-status" class="save-status" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -257,6 +278,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
             <div class="reading-groups">
             <fieldset id="volume-group" class="reading-group">
               <legend>Total volume</legend>
+              <p id="volume-last" class="last-saved" hidden></p>
               <div class="field-grid">
               <label for="volume-unit">Volume unit<select id="volume-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
               <div><label for="volume">Total volume in this vessel <span id="volume-number-unit"></span></label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
@@ -284,6 +306,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
             </fieldset>
             <fieldset id="gravity-group" class="reading-group">
               <legend>Gravity</legend>
+              <p id="gravity-last" class="last-saved" hidden></p>
               <div class="field-grid">
                 <label for="instrument">Instrument<select id="instrument"><option value="refractometer">Refractometer</option><option value="hydrometer">Hydrometer</option></select></label>
                 <label for="scale">Slider scale<select id="scale"><option value="brix">Brix</option><option value="sg">Specific gravity</option><option value="plato">Plato</option></select></label>
@@ -293,7 +316,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
                 <div id="gravity-scale-fields" class="gravity-scale-fields" role="group" aria-label="Linked gravity scales">
                   <div id="gravity-primary-cell" class="gravity-scale-cell">
                     <label for="gravity"><span class="sr-only">Gravity reading </span><span id="gravity-number-unit"></span></label>
-                    <input id="gravity" type="number" inputmode="decimal" step="any" placeholder="12" aria-describedby="gravity-linked-status">
+                    <input id="gravity" type="number" inputmode="decimal" step="any" aria-describedby="gravity-linked-status">
                   </div>
                   <div class="gravity-scale-cell">
                     <label for="gravity-equivalent-1" id="gravity-equivalent-1-label">SG</label>
@@ -323,17 +346,18 @@ Isolated logger implementation for review; no analysis redesign or live install.
                 <output id="gravity-conversion" class="calculation" hidden></output>
                 <button id="use-gravity" type="button" class="secondary" disabled hidden>Use SG in dilution calculator</button>
                 <details class="field-help"><summary>About this SG estimate</summary>
-                  <p class="muted">For unfermented wort, 0-40 Brix. Raw readings and the setup used are retained in each entry. No generic temperature adjustment is invented. Without confirmed ATC, enter the gravity sample/prism temperature below; it must match your saved calibration temperature for dilution advice.</p>
+                  <p class="muted">For unfermented wort, 0-40 Brix. Each entry keeps the raw reading and the setup used. BrewScribe doesn't apply a generic temperature adjustment. Without confirmed ATC, enter the gravity sample/prism temperature below; it must match your saved calibration temperature for dilution advice.</p>
                 </details>
               </div>
               <p id="hydrometer-help" class="muted" hidden>Original readings are retained. Hydrometer temperature correction is not yet implemented.</p>
             </fieldset>
             <fieldset id="ph-group" class="reading-group">
-              <legend>pH</legend>
+              <legend>pH <span id="ph-usual-range" class="legend-hint"></span></legend>
+              <p id="ph-last" class="last-saved" hidden></p>
               <div class="reading-pair">
                 <div>
                   <label for="ph">pH reading</label>
-                  <input id="ph" type="number" inputmode="decimal" min="0" max="14" step="any" placeholder="5.35" aria-describedby="ph-help">
+                  <input id="ph" type="number" inputmode="decimal" min="0" max="14" step="any" aria-describedby="ph-help">
                 </div>
                 <div>
                   <label for="ph-temperature">Sample temperature <span id="ph-temperature-unit-label"></span> <span class="optional">(optional)</span></label>
@@ -341,7 +365,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
                   <input id="ph-temperature" type="number" inputmode="decimal" step="any">
                 </div>
               </div>
-              <p id="runnings-guidance" class="notice" hidden>Sample the incoming wort stream before it mixes into the receiving kettle, not the mixed kettle. Cool the sample to 68-77 F (20-25 C) and record its actual temperature. A runoff pH approaching 6.0 is a risk indicator: review whether to continue collection, along with falling gravity, grain-bed temperature, and sparge-water alkalinity. It is not an automatic stop or proof of astringency. BrewScribe never stops a pump or changes the recipe.</p>
+              <p id="runnings-guidance" class="guidance" hidden>Sample the incoming wort stream before it mixes into the receiving kettle, not the mixed kettle. Cool the sample to 68-77 F (20-25 C) and record its actual temperature. A runoff pH approaching 6.0 is a risk indicator: review whether to continue collection, along with falling gravity, grain-bed temperature, and sparge-water alkalinity. It is not an automatic stop or proof of astringency. BrewScribe never stops a pump or changes the recipe.</p>
               <p id="ph-help" class="muted">Use a separate, cooled sample at 68-77 F (20-25 C). Record its actual temperature; no hot-sample correction is applied.</p>
               <details class="field-help"><summary>pH sampling &amp; calibration</summary>
                 <p>Calibrate with fresh pH 4 and 7 buffers following your meter's instructions. Automatic temperature compensation does not convert hot-mash pH to room-temperature pH. Compare samples at similar temperatures.</p>
@@ -377,11 +401,11 @@ Isolated logger implementation for review; no analysis redesign or live install.
                 <p id="ingredient-shortcut-status" class="muted" role="status">Choices from More stay in your shortcuts on this browser for later brew days. Amounts and bottle strengths are not remembered.</p>
                 <label for="addition-name">Ingredient or product</label>
                 <input id="addition-name" maxlength="128" placeholder="Gypsum, DME, lactic acid (88%)...">
-                <p id="acid-strength-help" class="muted" hidden>Include bottle strength if known, e.g. lactic acid 88%. If unknown, write “strength unknown”. No strength or dose is inferred.</p>
+                <p id="acid-strength-help" class="muted" hidden>Include bottle strength if known, e.g. lactic acid 88%. If unknown, write “strength unknown”. BrewScribe never guesses a strength or dose.</p>
                 <label for="amount">Amount added <span id="addition-unit-hint" class="optional">(g by default)</span></label>
                 <input id="amount" type="text" maxlength="128" placeholder="e.g. 3 g" autocomplete="off" spellcheck="false" aria-describedby="addition-quantity-preview">
                 <p id="addition-quantity-preview" class="muted" role="status" hidden></p>
-                <div id="addition-follow-actions" class="inline-return"></div>
+                <div id="addition-follow-actions" class="inline-return"><button id="water-return" class="secondary" type="button" hidden></button></div>
                 <label id="custom-unit-label" class="checkbox-label" hidden><input id="custom-unit" type="checkbox"><span id="custom-unit-text"></span></label>
               </form>
             </details>
@@ -435,6 +459,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
       <section class="card history" aria-labelledby="history-heading">
         <div class="section-heading"><h2 id="history-heading" tabindex="-1">Recent activity</h2><span id="entry-count" class="muted">No entries yet</span></div>
         <a class="secondary-link" href="#composer">Return to worksheet</a>
+        <p id="history-status" class="save-status" role="status"></p>
         <p id="history-empty" class="empty-state">Your first reading belongs here. Record only what you actually measured or added.</p>
         <p id="history-order" class="muted" hidden>Newest receipts first; entries waiting on this device appear at the top. Open entry details for original timestamps and clock confidence.</p>
         <ol id="entries"></ol>
@@ -456,8 +481,11 @@ Isolated logger implementation for review; no analysis redesign or live install.
             <li><strong>1:2</strong> — 50 ppm chloride / 100 ppm sulfate. A sulfate-forward illustration for a drier finish, not a prescribed pale-ale profile.</li>
           </ul>
           <p>High combined chloride, sulfate or sodium can taste harsh or minerally. Mash pH depends on grist and alkalinity, not just water pH. Compare cooled samples at 68–77 F (20–25 C); meter ATC does not turn hot mash pH into room-temperature pH.</p>
-          <p>Water/grist ratio uses explicit mash water and grain weight only — not sparge water or total batch volume. No acid-dose or ion-adjustment engine is provided; salt hydration, acid strength and starting water are not inferred.</p>
-          <a href="https://www.brunwater.com/water-knowledge" target="_blank" rel="noopener noreferrer">Source: Bru'n Water, Water Knowledge (new tab)</a>
+          <p>Water/grist ratio uses explicit mash water and grain weight only — not sparge water or total batch volume. BrewScribe doesn't calculate acid doses or ion adjustments, and doesn't guess salt hydration, acid strength or starting water.</p>
+          <a class="secondary-link" href="https://www.brunwater.com/water-knowledge" target="_blank" rel="noopener noreferrer">
+            <span>Bru'n Water, Water Knowledge</span>
+            <span class="muted">Source for this guide · new tab</span>
+          </a>
         </div>
       </details>
       <details class="card">
@@ -494,7 +522,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
               <span>Open acid calculator</span>
               <span class="muted">Brewer's Friend · new tab</span>
             </a>
-            <p id="acid-calculator-help" class="muted">Requires an internet connection. No recipe or readings are sent. Calculator advice is separate from your brew log; record only what you actually add.</p>
+            <p id="acid-calculator-help" class="muted">Needs an internet connection. Your recipe and readings aren't sent to it. Calculator advice is separate from your brew log; record only what you actually add.</p>
           </div>
         </div>
       </details>
@@ -513,7 +541,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
         <details id="equipment-setup">
           <summary>Equipment roles (optional)</summary>
           <form id="equipment-role-form" aria-describedby="equipment-role-scope">
-            <p id="equipment-role-scope" class="muted">For unfamiliar vessel names, save roles once on this browser. A recipe target or explicit stage choice takes priority. Unique HLT / Hot Liquor Tank, Mash Tun and Boil Kettle names work without setup. No equipment is operated and no recorded data changes.</p>
+            <p id="equipment-role-scope" class="muted">For unfamiliar vessel names, save roles once on this browser. A recipe target or explicit stage choice takes priority. Automatic means no saved role: a single vessel named HLT / Hot Liquor Tank, Mash Tun or Boil Kettle is used without setup. Saving roles doesn't operate equipment or change anything already recorded.</p>
             <fieldset>
               <legend>Browser equipment roles</legend>
               <label for="equipment-hlt">HLT / Hot Liquor Tank</label><select id="equipment-hlt"></select>
@@ -553,6 +581,27 @@ Isolated logger implementation for review; no analysis redesign or live install.
     </div>
   </form>
 </dialog>
-<footer>Built for brew day. No fermentation features. BrewScribe never operates your equipment.</footer>
+<dialog id="correct-dialog" aria-labelledby="correct-title" aria-describedby="correct-how">
+  <h2 id="correct-title">Correct an entry</h2>
+  <p id="correct-how" class="muted">Nothing in the log is changed or deleted. A correction is added as a new entry, and the old one stays, marked as replaced. The report shows both.</p>
+  <div id="correct-choose" hidden>
+    <p>Which entry?</p>
+    <div id="correct-choices" class="correct-choices"></div>
+  </div>
+  <form id="correct-form" novalidate hidden>
+    <p id="correct-original" class="correct-original"></p>
+    <div id="correct-fields" class="correct-fields"></div>
+    <p id="correct-error" role="alert" hidden></p>
+    <div class="actions dialog-actions">
+      <button id="correct-save" type="submit">Save correction</button>
+      <button id="correct-cancel" type="button" class="secondary">Cancel</button>
+    </div>
+    <div class="correct-withdraw">
+      <p class="muted">Recorded by mistake, or in the wrong stage? Withdraw it instead. It stays in the log, marked, and readings and calculations leave it out.</p>
+      <button id="correct-withdraw" type="button" class="secondary caution">Withdraw this entry</button>
+    </div>
+  </form>
+</dialog>
+<footer>Built for brew day; it doesn't track fermentation. BrewScribe never operates your equipment.</footer>
 </body>
 </html>

@@ -25,7 +25,7 @@ const input = (id, value) => {
   $(id).dispatchEvent(new Event("change", {bubbles: true}));
 };
 const synced = async () => !(await state()).commands.length &&
-  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
+  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("BrewScribe server: connected.");
 async function host(value) {
   const response = await fetch("/__tests__/host", {method: "POST",
     headers: {"Content-Type": "application/json"}, body: JSON.stringify(value)});
@@ -55,7 +55,7 @@ export async function runNavigationCase(name) {
     dayId = (await state()).selected;
     linkId = (await state()).recipeLinks[dayId].entry_id;
     check(!$("previous-stage").disabled, "REGRESSION: Previous Stage is disabled when opening BrewScribe during an active MashInStep");
-    check(!$("next-stage").disabled && $("stage-position").textContent === "CURRENT RECIPE STEP",
+    check(!$("next-stage").disabled && $("stage-position").textContent === "CraftBeerPi step: MashIn",
       "The named recipe context is still presented as no selected stage");
   } else if (name === "backfill-and-poll") {
     await wait(() => $("composer").dataset.context === "manual:strike_water", "Previous did not reach strike water");

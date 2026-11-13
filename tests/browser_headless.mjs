@@ -130,7 +130,7 @@ try {
     console.log(JSON.stringify({offlineReport: {passed: true, ...report, layouts}}));
   } else if (reminderOnly) {
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Reminder-status app did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Reminder-status app did not load");
     const result = await evaluate('(async()=>{const s=await import("/__tests__/reminder.js");return s.runReminderChecks();})()');
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('window.dispatchEvent(new Event("offline"));true');
@@ -157,11 +157,11 @@ try {
     const suite = name => evaluate(`(async()=>{const module=await import("/__tests__/logger.js");return module.runLoggerCase(${JSON.stringify(name)});})()`);
     const point = async id => evaluate(`(async()=>{const e=document.getElementById(${JSON.stringify(id)});e.scrollIntoView({block:"center"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=e.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;if(document.elementFromPoint(x,y)!==e)throw new Error("Logger native hit target unavailable: "+e.id);return {x,y};})()`);
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Logger did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Logger did not load");
     await suite("setup");
     await click(await point("start"));
     await viewport(1280, 800);
-    await waitFor('document.getElementById("stage-title").textContent==="Saccharification"', "Logger did not start");
+    await waitFor('document.getElementById("stage-title").textContent==="2 · Early mash"', "Logger did not start");
     await evaluate('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     let result = await suite("first-viewport");
     await shot("logger-first-viewport-1280x800");
@@ -215,7 +215,7 @@ try {
     await shot("logger-paused-recipe");
     const beforeReload = result.checks;
     await call("Page.reload");
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")',
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")',
       "Paused logger did not reload");
     result = await suite("paused-restored");
     result = await suite("water-flow-ready");
@@ -238,7 +238,7 @@ try {
     const linkedState = '(async()=>{const s=await import("/storage.js");return s.localState(await s.openDatabase("brewscribe:/"));})()';
     const linkedBeforeReload = await evaluate("performance.timeOrigin");
     await call("Page.reload");
-    await waitFor(`performance.timeOrigin!==${linkedBeforeReload} && document.readyState==="complete" && document.getElementById("status")?.textContent.includes("Offline")`,
+    await waitFor(`performance.timeOrigin!==${linkedBeforeReload} && document.readyState==="complete" && document.getElementById("status")?.textContent.includes("server: offline")`,
       "Linked gravity did not reopen offline");
     check(await evaluate(`(async()=>{for(const [family,weights] of [["Barlow",[400,500,600]],["Barlow Condensed",[500,600,700]]]){
       for(const weight of weights){const faces=await document.fonts.load(weight+' 16px "'+family+'"',"BrewScribe SG °Bx °P Ā ắ");
@@ -248,7 +248,7 @@ try {
       "Offline reopen changed the Plato entry, original precision or retry identity");
     await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('window.dispatchEvent(new Event("online"));true');
-    await waitFor(`document.getElementById("status").textContent.startsWith("Connected.") && !(await ${linkedState}).commands.length`,
+    await waitFor(`document.getElementById("status").textContent.startsWith("BrewScribe server: connected.") && !(await ${linkedState}).commands.length`,
       "Original Plato retry did not reconnect");
     check(await evaluate(`(async()=>{const entries=(await ${linkedState}).entries.filter(e=>e.entry_id===${JSON.stringify(linkedOffline.entry.entry_id)});
       return entries.length===1 && entries[0].data.scale==="plato" && entries[0].data.value===13.234567 && !entries[0].pending;})()`),
@@ -275,7 +275,7 @@ try {
     };
     const suite = async name => evaluate(`(async()=>{const s=await import("/__tests__/finished-review.js");return s.runFinishedReviewCase(${JSON.stringify(name)});})()`);
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Finished-review app did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Finished-review app did not load");
     await shot("versioned-header");
     await click(await point("show-brew-days"));
     await suite("empty-library");
@@ -284,7 +284,14 @@ try {
     for (const width of [1280, 390, 320]) {
       await viewport(width, 700);
       await evaluate('window.scrollTo(0,document.documentElement.scrollHeight);true');
-      const target = await evaluate('(()=>{const e=document.getElementById("show-brew-days"),r=e.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)throw new Error("Brew days navigation disappears while scrolling");return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+      // On a monitor Past brews stays pinned. At 1000 px and narrower its row scrolls away to leave room for the
+      // stage row and alarms (the critique's adapt notes): the stage row stays, and Past brews is at the top.
+      if (width <= 1000) {
+        check(await evaluate('(()=>{const r=document.getElementById("stage-actions").getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;})()'),
+          `The pinned stage row disappears while scrolling at ${width}`);
+        await evaluate('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+      }
+      const target = await evaluate('(()=>{const e=document.getElementById("show-brew-days"),r=e.getBoundingClientRect();if(r.top<0||r.bottom>innerHeight)throw new Error("Past brews can\'t be reached");return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
       await click(target);
       result = await suite("library-active");
       await shot(`saved-brew-days-${width}`);
@@ -385,7 +392,7 @@ try {
       "Wrong-day rejection did not recover to the selected report");
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('window.dispatchEvent(new Event("offline"));true');
-    await waitFor('document.getElementById("status").textContent.includes("Offline")', "Report fixture did not go offline");
+    await waitFor('document.getElementById("status").textContent.includes("server: offline")', "Report fixture did not go offline");
     await click(await point("refresh-report"));
     check(await evaluate('!document.getElementById("finished-report-frame").hidden'), "Offline Refresh discarded an already loaded report");
     result = await suite("offline-second");
@@ -404,7 +411,7 @@ try {
       nativeReviewNoDownload: true, downloads: downloads.map(item => item.suggestedFilename), crossLog: true, offlineReconnect: true}}));
   } else if (hopsOnly) {
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Hop-plan app did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Hop-plan app did not load");
     let result;
     for (const name of ["recipe-plan", "draft-and-whirlpool", "new-definition"]) {
       result = await evaluate(`(async()=>{const suite=await import("/__tests__/hops.js");return suite.runHopCase(${JSON.stringify(name)});})()`);
@@ -413,7 +420,7 @@ try {
     }
     await viewport(390, 800);
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
-    await waitFor('document.getElementById("status").textContent.includes("Offline")', "Offline hop fixture did not settle");
+    await waitFor('document.getElementById("status").textContent.includes("server: offline")', "Offline hop fixture did not settle");
     await evaluate('document.activeElement?.blur();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
     const option = await evaluate('(()=>{const b=[...document.querySelectorAll("#recipe-hop-choices button")].find(b=>b.textContent.includes("Mandarina"));b.scrollIntoView({block:"center"});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
     await shot("recipe-hop-native-choice");
@@ -426,6 +433,8 @@ try {
     const pending = (await evaluate(stateExpression)).entries.find(e => e.kind === "addition" && e.pending && e.data.name === "Mandarina");
     check(pending.data.recipe_link_id === result.linkId && pending.data.unit === "oz" &&
       pending.data.recipe_hop_key === "boil:Hop_2_text", "Offline actual hop lost its confirmed source, slot or unit");
+    await waitFor('document.activeElement?.dataset.recipeKey==="boil:Hop_2_text" && document.activeElement.textContent.includes("Recorded:") && document.activeElement.getAttribute("aria-disabled")==="true"',
+      "After a one-click record the cursor was lost instead of returning to its ✓ Recorded button");
     check(await evaluate('document.getElementById("hop-name").value==="" && document.getElementById("hop-amount").value==="" && !document.getElementById("other-hops").open'),
       "One-click recording required or populated manual fields");
     const other = await evaluate('(()=>{const s=document.querySelector("#other-hops > summary");s.scrollIntoView({block:"center"});const b=s.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
@@ -448,7 +457,7 @@ try {
       "Manual Other was confused with a planned dose or lost its explicit grams");
     const before = await evaluate("performance.timeOrigin");
     await call("Page.reload");
-    await waitFor(`performance.timeOrigin!==${before} && [...document.querySelectorAll("#recipe-hop-choices button")].some(b=>b.textContent.includes("Mandarina")&&b.disabled&&b.textContent.startsWith("Recorded:")) && !document.getElementById("recording-fields").disabled`,
+    await waitFor(`performance.timeOrigin!==${before} && [...document.querySelectorAll("#recipe-hop-choices button")].some(b=>b.textContent.includes("Mandarina")&&b.getAttribute("aria-disabled")==="true"&&b.textContent.includes("Recorded:")) && !document.getElementById("recording-fields").disabled`,
       "Recipe-hop expectations did not reopen from the saved offline recipe");
     check(await evaluate('document.getElementById("hop-amount").value==="" && document.getElementById("hop-name").value===""'),
       "Offline reload turned a planned addition into an unsaved actual entry");
@@ -468,7 +477,7 @@ try {
   } else if (navigationOnly) {
     console.log(JSON.stringify({navigationPhase: "opening-private-fixture"}));
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Navigation app did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Navigation app did not load");
     let result = await evaluate('(async()=>{const suite=await import("/__tests__/navigation.js");return suite.runNavigationCase("already-started");})()');
     console.log(JSON.stringify({navigationPhase: "started-recipe-navigation-accepted"}));
     await evaluate('document.getElementById("previous-stage").scrollIntoView({block:"center"});true');
@@ -496,7 +505,7 @@ try {
     await evaluate('(async()=>{const stages=await import("/__tests__/stages.js");await stages.chooseWorksheet("strike_water");return true;})()');
     const beforeReload = await evaluate("performance.timeOrigin");
     await call("Page.reload");
-    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("composer")?.dataset.context==="manual:strike_water" && document.getElementById("status").textContent.startsWith("Connected.")`,
+    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("composer")?.dataset.context==="manual:strike_water" && document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")`,
       "Reload returned the manually chosen earlier worksheet to the live recipe");
     check(await evaluate('document.getElementById("volume").value==="" && document.getElementById("vessel").value==="nav-hlt"'),
       "Reload invented a saved reading or moved the earlier vessel");
@@ -506,17 +515,18 @@ try {
     console.log(JSON.stringify({navigation: evidence}));
   } else if (additionsOnly) {
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Additions app did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Additions app did not load");
     let result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("phase-and-favorites");})()');
     result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("water-and-mixed-units");})()');
     const views = [];
     for (const width of [1280, 768, 390, 320]) {
       await viewport(width, 700);
-      const placement = await evaluate(`(async()=>{const $=id=>document.getElementById(id);$("stage-title").scrollIntoView({block:"start"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const button=[...$("water-presets").querySelectorAll("button")].find(b=>b.textContent==="Campden tablet"),b=button.getBoundingClientRect(),g=$("stage-guidance").getBoundingClientRect();return {width:innerWidth,content:document.documentElement.scrollWidth,button:{top:b.top,bottom:b.bottom,width:b.width,height:b.height},guidance:{top:g.top,bottom:g.bottom}};})()`);
+      // The stage as BrewScribe opens it (showOpenStage: its heading just under the pinned top), not as a generic scroll.
+      const placement = await evaluate(`(async()=>{const $=id=>document.getElementById(id);document.querySelector(".brew-step.current .brew-step-button").click();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const button=[...$("water-presets").querySelectorAll("button")].find(b=>b.textContent==="Campden tablet"),b=button.getBoundingClientRect(),g=$("stage-guidance").getBoundingClientRect(),t=$("stage-title").getBoundingClientRect();return {width:innerWidth,content:document.documentElement.scrollWidth,title:{top:t.top},button:{top:b.top,bottom:b.bottom,width:b.width,height:b.height},guidance:{top:g.top,bottom:g.bottom}};})()`);
       check(placement.content <= width + 1 && placement.button.top >= 0 && placement.button.bottom <= 700 &&
         placement.guidance.top >= 0 && placement.guidance.bottom <= 700 &&
         placement.button.width >= 44 && placement.button.height >= 44,
-        `Campden and strike-water description do not share the primary viewport at ${width}`);
+        `Campden and strike-water description do not share the primary viewport at ${width}: ${JSON.stringify(placement)}`);
       views.push(placement); await shot(`strike-water-primary-${width}`);
     }
     await viewport(1280, 900);
@@ -538,8 +548,8 @@ try {
     await evaluate('document.getElementById("amount").scrollIntoView({block:"start"});true');
     await shot("campden-native-quantity");
     const save = await evaluate('(()=>{const b=document.getElementById("save-addition").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
-    check(await evaluate(`document.elementFromPoint(${save.x},${save.y})===document.getElementById("save-addition") && getComputedStyle(document.getElementById("reading-actions")).visibility==="hidden"`),
-      "Campden's actual Save is obscured or competes with Save readings");
+    check(await evaluate(`document.elementFromPoint(${save.x},${save.y})===document.getElementById("save-addition") && getComputedStyle(document.getElementById("reading-actions")).position==="static"`),
+      "Campden's actual Save is obscured or competes with a pinned Save readings");
     await click(save);
     await waitFor(`(await ${stateExpression}).entries.some(e=>e.kind==="addition"&&e.data.name==="Campden tablet"&&!e.pending) && !(await ${stateExpression}).commands.length`,
       "Native Campden Save did not receive an exact receipt");
@@ -550,7 +560,7 @@ try {
     check(ready, "New shell did not cache");
     const beforeReload = await evaluate("performance.timeOrigin");
     await call("Page.reload");
-    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("status")?.textContent.startsWith("Connected.") && [...document.querySelectorAll("#water-presets button")].some(b=>b.textContent==="Phosphoric acid")`,
+    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.") && [...document.querySelectorAll("#water-presets button")].some(b=>b.textContent==="Phosphoric acid")`,
       "Next-day ingredient default did not survive a real document reload");
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     const beforeOffline = await evaluate("performance.timeOrigin");
@@ -562,7 +572,7 @@ try {
     await shot("remembered-phosphoric-offline");
     await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('window.dispatchEvent(new Event("online"));true');
-    await waitFor('document.getElementById("status").textContent.startsWith("Connected.")', "Additions fixture did not reconnect");
+    await waitFor('document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")', "Additions fixture did not reconnect");
     result = await evaluate('(async()=>{const suite=await import("/__tests__/additions.js");return suite.runAdditionsCase("reset");})()');
     const evidence = {...result, checks: beforeReloadResult.checks + result.checks,
       firstDay: beforeReloadResult.firstDay, passed: true, strikeViews: views, mashViewport: mash,
@@ -571,7 +581,7 @@ try {
     console.log(JSON.stringify({phaseAdditions: evidence}));
   } else if (recipeOnly) {
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Recipe app did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Recipe app did not load");
     let matrix;
     for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "prepare-offline"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/recipe.js");return suite.runRecipeCase(${JSON.stringify(name)});})()`);
@@ -649,7 +659,7 @@ try {
       "Offline reload changed stable IDs or confirmation-before-readings ordering");
     await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('window.dispatchEvent(new Event("online"));true');
-    await waitFor(`!(await ${stateExpression}).commands.length && document.getElementById("status").textContent.startsWith("Connected.")`,
+    await waitFor(`!(await ${stateExpression}).commands.length && document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")`,
       "Offline recipe confirmation and readings did not reconnect exactly");
     const acknowledged = await evaluate(stateExpression);
     check(!acknowledged.recipeLinks[acknowledged.selected].pending, "Recipe link never received a durable server acknowledgement");
@@ -670,7 +680,7 @@ try {
     console.log(JSON.stringify({recipeFollowing: {passed: true, checks: matrix.checks, native: native.map(item => item.method), offlineReload: true, exactReconnect: true, layouts}}));
   } else if (kettleOnly) {
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "Kettle app did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Kettle app did not load");
     let matrix;
     for (const name of ["recipe-free", "recipe-and-overrides", "duplicates", "renames", "roles-and-stale"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/kettle.js");return suite.runKettleCase(${JSON.stringify(name)});})()`);
@@ -683,14 +693,14 @@ try {
     await call("Input.insertText", {text: "1e"});
     check(await evaluate('document.getElementById("volume").validity.badInput'), "Native incomplete numeric fixture was not actually badInput");
     await evaluate(`(async()=>{const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/");try{await s.saveEquipmentRoles(db,{hlt:"role-hlt",mash:"role-mash",boil:"role-hlt"});}finally{db.close();}window.dispatchEvent(new Event("online"));return true;})()`);
-    await waitFor(`(await ${stateExpression}).equipmentRoles.boil==="role-hlt" && document.getElementById("status").textContent.startsWith("Connected.")`, "Role update did not refresh during native incomplete input");
+    await waitFor(`(await ${stateExpression}).equipmentRoles.boil==="role-hlt" && document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")`, "Role update did not refresh during native incomplete input");
     check(await evaluate('document.getElementById("volume").validity.badInput && document.getElementById("vessel").value==="role-bk"'), "Role refresh moved an unfinished native number");
     await shot("kettle-native-incomplete-draft");
     await evaluate(`(async()=>{document.getElementById("clear-readings").click();const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/");try{await s.saveEquipmentRoles(db,{hlt:"role-hlt",mash:"role-mash",boil:"role-bk"});}finally{db.close();}window.dispatchEvent(new Event("online"));return true;})()`);
     await waitFor('document.getElementById("vessel").value==="role-bk" && !document.getElementById("volume").validity.badInput', "Clearing incomplete input did not restore fresh role default");
     const beforeReload = await evaluate("performance.timeOrigin");
     await call("Page.reload");
-    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("status")?.textContent.startsWith("Connected.") && document.getElementById("vessel").value==="role-bk"`, "Role/context reload failed");
+    await waitFor(`performance.timeOrigin!==${beforeReload} && document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.") && document.getElementById("vessel").value==="role-bk"`, "Role/context reload failed");
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     const beforeOffline = await evaluate("performance.timeOrigin");
     await call("Page.reload", {ignoreCache: false});
@@ -734,8 +744,8 @@ try {
       const after = await evaluate(stateExpression);
       const fresh = after.entries.filter(entry => !before.entries.some(old => old.entry_id === entry.entry_id) && entry.kind === "volume");
       check(fresh.length === 1 && fresh[0].data.vessel_id === "role-mash" && fresh[0].data.measurement_stage === "transfer", "Native Save ignored the explicit measured receiver");
-      const receipt = await evaluate('(()=>{const n=document.getElementById("save-status");n.scrollIntoView({block:"center"});const b=n.getBoundingClientRect();return {text:n.textContent,top:b.top,bottom:b.bottom,font:parseFloat(getComputedStyle(n).fontSize),height:innerHeight};})()');
-      check(receipt.text.includes("Copper B") && receipt.text.includes("Waiting to sync") && receipt.top >= 0 && receipt.bottom <= receipt.height && receipt.font >= 12,
+      const receipt = await evaluate('(()=>{const n=document.getElementById("save-status-brief");n.scrollIntoView({block:"center"});const b=n.getBoundingClientRect();return {text:n.textContent,top:b.top,bottom:b.bottom,font:parseFloat(getComputedStyle(n).fontSize),height:innerHeight};})()');
+      check(receipt.text.includes("Copper B") && receipt.text.includes("on this device") && receipt.text.includes("sends when connected") && receipt.top >= 0 && receipt.bottom <= receipt.height && receipt.font >= 12,
         "Offline receipt is missing, misleading or unreadable");
       await shot(`kettle-receipt-${width}`);
       native.push({width, method, entry: fresh[0], receipt});
@@ -743,7 +753,7 @@ try {
     if (output) await writeFile(join(output, "kettle-native-progress.json"), JSON.stringify(native, null, 2));
     await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('window.dispatchEvent(new Event("online"));true');
-    await waitFor(`!(await ${stateExpression}).commands.length && document.getElementById("status").textContent.startsWith("Connected.")`, "Native offline queue did not acknowledge exactly");
+    await waitFor(`!(await ${stateExpression}).commands.length && document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")`, "Native offline queue did not acknowledge exactly");
     const acknowledged = await evaluate(stateExpression);
     for (const item of native) {
       const actual = acknowledged.entries.filter(entry => entry.entry_id === item.entry.entry_id);
@@ -772,7 +782,7 @@ try {
       nativeWidths: native.map(item => item.width), offlineReopen: true, exactAtomicReconnect: true, summaryZip: result.summaryZip}}));
   } else {
     await call("Page.navigate", {url: origin + "/"});
-    await waitFor('document.getElementById("status")?.textContent.startsWith("Connected.")', "App did not load");
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "App did not load");
     const ui = await evaluate(`(async()=>{await import("/__tests__/ui.js");return {passed:document.getElementById("result").dataset.passed,result:document.getElementById("result").textContent,fixture:window.brewscribePrivateTest};})()`);
     check(ui.passed === "true", ui.result);
     console.log(JSON.stringify({ui}));
@@ -812,8 +822,8 @@ try {
         const placement = await evaluate(`(async()=>{
           const kind=${JSON.stringify(kind)},$=id=>document.getElementById(id),save=$({readings:"save",addition:"save-addition",hops:"save-hops",note:"save-note"}[kind]),field=$({readings:"volume",addition:"amount",hops:"hop-amount",note:"note"}[kind]);
           const b=save.getBoundingClientRect(),f=field.getBoundingClientRect();
-          if(b.top<0||b.bottom>innerHeight||f.top<b.bottom+2||f.bottom>innerHeight||document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)!==save)throw new Error("Contextual Save/field unreachable at "+innerWidth+" during "+kind);
-          if(kind!=="readings"&&getComputedStyle($("reading-actions")).visibility!=="hidden")throw new Error("Unrelated reading Save intrudes");
+          if(b.top<0||b.bottom>innerHeight||f.top<b.bottom+2||f.bottom>innerHeight||document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)!==save)throw new Error("Contextual Save/field unreachable at "+innerWidth+" during "+kind+": "+JSON.stringify({save:[b.top,b.bottom],field:[f.top,f.bottom],row:[save.parentElement.getBoundingClientRect().top,save.parentElement.getBoundingClientRect().bottom],form:[save.form.getBoundingClientRect().top,save.form.getBoundingClientRect().bottom],pos:getComputedStyle(save.parentElement).position,editing:document.body.dataset.editingForm,active:document.activeElement?.id,slot:save.form.closest("details")?.parentElement?.id,rowText:save.parentElement.innerText.slice(0,200),nav:getComputedStyle(document.documentElement).getPropertyValue("--navigation-height"),hit:document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)?.id}));
+          if(kind!=="readings"&&getComputedStyle($("reading-actions")).position!=="static")throw new Error("Unrelated reading Save stays pinned");
           const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);db.close();
           return {x:b.x+b.width/2,y:b.y+b.height/2,before:state.entries.map(e=>e.entry_id),saveTop:b.top,saveBottom:b.bottom};
         })()`);
@@ -856,7 +866,7 @@ try {
     await evaluate(`(async()=>{const s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);try{await s.rememberContext(db,state.selected,{stage_id:"transfer",prompt_id:"missing-private-reminder"});}finally{db.close();}return true;})()`);
     const beforeMissing = await evaluate("performance.timeOrigin");
     await call("Page.reload");
-    await waitFor(`performance.timeOrigin!==${beforeMissing} && document.getElementById("recording-context")?.textContent.includes("reminder is missing") && document.getElementById("status").textContent.startsWith("Connected.")`,
+    await waitFor(`performance.timeOrigin!==${beforeMissing} && document.getElementById("recording-context")?.textContent.includes("reminder is missing") && document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")`,
       "Stale remembered recipe context was guessed or hidden");
     await evaluate(`(()=>{const n=document.getElementById("note");n.value="Must not use an unavailable recipe link";n.dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("note-form").requestSubmit();return true;})()`);
     await waitFor('document.getElementById("stage-navigation").getAttribute("aria-invalid")==="true"', "Stale recipe context accepted an implicitly unlinked entry");
@@ -865,7 +875,7 @@ try {
     const expected = await evaluate(`(async()=>{const $=id=>document.getElementById(id),s=await import("/__tests__/stages.js");await s.chooseWorksheet("mash_start");const until=Date.now()+20000;while(!$("composer").dataset.context.startsWith("recipe:")){if(Date.now()>until)throw new Error("Remembered recipe context missing");await new Promise(r=>setTimeout(r,40));}const c=$("composer").dataset.context;$("note").value="Unsaved reload sentinel";$("note").dispatchEvent(new Event("input",{bubbles:true}));return {context:c,vessel:$("vessel").value};})()`);
     const firstLoad = await evaluate("performance.timeOrigin");
     await call("Page.reload", {ignoreCache: false});
-    await waitFor(`performance.timeOrigin!==${firstLoad} && document.getElementById("composer")?.dataset.context===${JSON.stringify(expected.context)} && document.getElementById("status").textContent.startsWith("Connected.")`, "Reload lost saved stage/recipe context");
+    await waitFor(`performance.timeOrigin!==${firstLoad} && document.getElementById("composer")?.dataset.context===${JSON.stringify(expected.context)} && document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")`, "Reload lost saved stage/recipe context");
     const restored = await evaluate(`({note:document.getElementById("note").value,vessel:document.getElementById("vessel").value,unit:document.getElementById("ph-temperature-unit").value})`);
     check(restored.note === "" && restored.vessel === expected.vessel && restored.unit === "c",
       `Reload invented a saved draft, lost vessel or explicit browser preference: ${JSON.stringify({expected,restored})}`);
@@ -877,22 +887,22 @@ try {
     await call("Page.reload", {ignoreCache: false});
     await waitFor(`performance.timeOrigin!==${onlineLoad} && document.getElementById("composer")?.dataset.context===${JSON.stringify(expected.context)} && !document.getElementById("recording-fields").disabled`, "Offline page/context reopening failed");
     check(await evaluate(`document.getElementById("error").hidden&&document.getElementById("vessel").options.length>1`), "Offline reopening lost cached vessels or emitted raw transport alert");
-    check(await evaluate(`navigator.onLine===false&&!document.getElementById("sync").hidden&&window.brewscribeStartupStatuses.some(s=>s.startsWith("Offline"))&&!window.brewscribeStartupStatuses.some(s=>s.startsWith("Not connected yet."))`),
+    check(await evaluate(`navigator.onLine===false&&!document.getElementById("sync").hidden&&window.brewscribeStartupStatuses.some(s=>s.startsWith("BrewScribe server: offline"))&&!window.brewscribeStartupStatuses.some(s=>s.startsWith("BrewScribe server: not connected yet."))`),
       "Known-offline startup briefly claimed an unknown connection or hid Retry");
     await call("Page.removeScriptToEvaluateOnNewDocument", {identifier: startupObserver.identifier});
     await shot("offline-reopen-390x480");
     await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate(`window.dispatchEvent(new Event("online"));true`);
-    await waitFor('document.getElementById("status").textContent.startsWith("Connected.")', "Reconnect failed");
+    await waitFor('document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")', "Reconnect failed");
     // Explicit HTTP conflict remains actionable instead of being swallowed as offline.
     await evaluate(`(()=>{const f=window.fetch;window.__nativeFetch=f;window.fetch=(url,options)=>String(url).endsWith("/api/clock")?Promise.resolve(new Response(JSON.stringify({error:"Private HTTP conflict"}),{status:409,headers:{"Content-Type":"application/json"}})):f(url,options);window.dispatchEvent(new Event("online"));return true;})()`);
     await waitFor('!document.getElementById("error").hidden && document.getElementById("error").textContent.includes("Private HTTP conflict")', "HTTP conflict was silently hidden");
     await evaluate(`window.fetch=window.__nativeFetch;window.dispatchEvent(new Event("online"));true`);
-    await waitFor('document.getElementById("status").textContent.startsWith("Connected.") && document.getElementById("error").hidden', "Conflict recovery failed");
+    await waitFor('document.getElementById("status").textContent.startsWith("BrewScribe server: connected.") && document.getElementById("error").hidden', "Conflict recovery failed");
     await evaluate(`(()=>{const f=window.fetch;window.__nativeFetch=f;window.fetch=(url,options)=>String(url).endsWith("/api/clock")?Promise.resolve(new Response("{",{status:200,headers:{"Content-Type":"application/json"}})):f(url,options);window.dispatchEvent(new Event("online"));return true;})()`);
     await waitFor('!document.getElementById("error").hidden && document.getElementById("error").textContent.includes("invalid JSON") && document.getElementById("error").textContent.includes("retry connection")', "Malformed JSON was hidden or not actionable");
     await evaluate(`window.fetch=window.__nativeFetch;window.dispatchEvent(new Event("online"));true`);
-    await waitFor('document.getElementById("status").textContent.startsWith("Connected.") && document.getElementById("error").hidden', "Protocol recovery failed");
+    await waitFor('document.getElementById("status").textContent.startsWith("BrewScribe server: connected.") && document.getElementById("error").hidden', "Protocol recovery failed");
     // Finishing warns only for meaningful drafts, does not submit them, and keeps equipment boundaries.
     await evaluate(`(()=>{const $=id=>document.getElementById(id);$("note").value="Unsubmitted native finish draft";$("note").dispatchEvent(new Event("input",{bubbles:true}));$("close").scrollIntoView({block:"center"});return true;})()`);
     await sleep(100);
@@ -923,14 +933,14 @@ try {
     await call("Page.reload");
     await waitFor(`performance.timeOrigin!==${beforeFinishReload} && document.readyState==="complete" &&
       !document.getElementById("start-panel").hidden && !document.getElementById("finished-day").hidden &&
-      !document.getElementById("start").disabled && document.getElementById("status").textContent.includes("Offline")`,
+      !document.getElementById("start").disabled && document.getElementById("status").textContent.includes("server: offline")`,
       "Offline reload lost the new-day landing state or finished-day destination");
     check(await evaluate(`(async()=>(await ${stateExpression}).selected==="" && document.getElementById("selected-log").hidden &&
       document.getElementById("brew-workspace").hidden && !document.getElementById("start").disabled)()`),
       "Offline reload automatically reselected the previous finished log");
     await call("Network.emulateNetworkConditions", {offline: false, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('window.dispatchEvent(new Event("online"));true');
-    await waitFor(`document.getElementById("status").textContent.startsWith("Connected.") &&
+    await waitFor(`document.getElementById("status").textContent.startsWith("BrewScribe server: connected.") &&
       !(await ${stateExpression}).commands.length && !document.getElementById("download-finished").disabled`,
       "Finished-day summary did not become available after queued Finish synchronized");
     check(await evaluate(`document.getElementById("selected-log").hidden &&
@@ -967,7 +977,7 @@ try {
     await call("Input.insertText", {text: "Fresh log after Finish"});
     await call("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r"});
     await call("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
-    await waitFor('document.getElementById("log-title").textContent==="Fresh log after Finish"&&document.getElementById("status").textContent.startsWith("Connected.")', "Next log did not start");
+    await waitFor('document.getElementById("log-title").textContent==="Fresh log after Finish"&&document.getElementById("status").textContent.startsWith("BrewScribe server: connected.")', "Next log did not start");
     check(await evaluate(`["save-status","addition-save-status","hops-save-status","note-save-status"].every(id=>!document.getElementById(id).textContent)&&![...document.querySelectorAll(".field-error")].some(n=>!n.hidden)`),
       "Starting a new log retained old save receipts or field errors");
     const oldSnapshot = await evaluate(`(async()=> (await (await fetch("/api/days/"+${JSON.stringify(finishedId)})).json()))()`);

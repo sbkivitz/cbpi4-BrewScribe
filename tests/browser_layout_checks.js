@@ -8,7 +8,7 @@ document.body.append(frame);
 const results = [];
 try {
   const until = performance.now() + 20000;
-  while (!frame.contentDocument?.getElementById("status")?.textContent.startsWith("Connected.")) {
+  while (!frame.contentDocument?.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")) {
     if (performance.now() > until) throw new Error("Responsive fixture did not load");
     await new Promise(resolve => setTimeout(resolve, 50));
   }
@@ -75,8 +75,9 @@ try {
         check(f.top >= b.bottom + 3 && f.bottom <= height, `${buttonId} covers ${fieldId} at ${width}x${height}`);
         check(page.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === button &&
           page.elementFromPoint(f.x + f.width / 2, f.y + f.height / 2) === field, `Wrong hit target while editing ${fieldId} at ${width}x${height}`);
-        if (buttonId !== "save") check(view.getComputedStyle($("reading-actions")).visibility === "hidden",
-          `Wrong Save readings appears during ${fieldId}`);
+        if (buttonId !== "save") check(view.getComputedStyle($("reading-actions")).position === "static" &&
+          view.getComputedStyle($("reading-actions")).visibility === "visible",
+          `Save readings stays pinned, or leaves a blank band, during ${fieldId}`);
         for (const otherId of ["save-addition", "save-hops", "save-note"]) {
           if (otherId === buttonId) continue;
           check(view.getComputedStyle($(otherId).parentElement).position === "static",

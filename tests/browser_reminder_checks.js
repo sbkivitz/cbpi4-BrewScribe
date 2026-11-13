@@ -23,7 +23,7 @@ export async function runReminderChecks() {
   try {
     const state = () => storage.localState(db);
     const synced = async () => !(await state()).commands.length &&
-      $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
+      $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("BrewScribe server: connected.");
     await host({recipe: {basic: {name: "Native status fixture"}, steps: [
       {id: "mash-in", name: "MashIn", type: "MashInStep", status: "A", props: {Kettle: "test-mash"}},
     ]}});
@@ -53,7 +53,7 @@ export async function runReminderChecks() {
         "Reading reminder status recorded or changed an unsaved measurement");
     }
     await host({reminder: {enabled: false, state: "disabled"}});
-    await wait(() => $("ph-reminder-status").classList.contains("notice") &&
+    await wait(() => $("ph-reminder-status").classList.contains("guidance") &&
       $("ph-reminder-status").textContent.includes("disabled"), "Disabled reminder is not explicit");
     await host({reminder: {enabled: true, state: "invented"}});
     await wait(() => $("ph-reminder-status").textContent.includes("do not assume an alarm") &&

@@ -20,7 +20,7 @@ const input = (id, value) => {
   $(id).dispatchEvent(new Event("change", {bubbles: true}));
 };
 const synced = async () => !(await state()).commands.length &&
-  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
+  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("BrewScribe server: connected.");
 const find = (container, name) => [...$(container).querySelectorAll("button")].find(button => button.textContent === name);
 async function choose(stage) {
   await chooseWorksheet(stage);

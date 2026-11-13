@@ -47,7 +47,7 @@ try {
   db = await storage.openDatabase("brewscribe:/");
   const state = () => storage.localState(db);
   const manual = async () => (await state()).entries.filter(e => manualKinds.includes(e.kind));
-  const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("Connected.");
+  const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("BrewScribe server: connected.");
   await wait(synced, "Initial connection failed");
   check(!(await state()).days.length, "UI suite needs a fresh private origin");
   check($("recording-fields").disabled && !$("kind") && !document.querySelector('[name="entry-kind"],[role="tablist"],form form'),
@@ -144,14 +144,14 @@ try {
     const before = (await manual()).map(e => e.entry_id);
     $(forms[kind]).requestSubmit();
     await wait(async () => await synced() && (await manual()).some(e => !before.includes(e.entry_id)) &&
-      $(statuses[kind]).textContent.includes("Synced to BrewScribe"), `Save ${kind}`);
+      $(`${statuses[kind]}-brief`).textContent.includes("on the server"), `Save ${kind}`);
     const added = (await manual()).filter(e => !before.includes(e.entry_id));
-    check($(statuses[kind]).textContent.includes(" to ") &&
-      $(statuses[kind]).textContent.includes($("stage-title").textContent) &&
-      $(statuses[kind]).textContent.includes(added[0].data.vessel || "note (no vessel)"),
+    const brief = $(`${statuses[kind]}-brief`).textContent;
+    check(brief.includes($("stage-title").textContent.replace(/^\d+ · /, "")) &&
+      (!added[0].data.vessel || brief.includes(` in ${added[0].data.vessel}`)),
       `${kind} receipt does not identify its actual stage and vessel (or vessel-free note)`);
-    check($(statuses[kind]).textContent.includes("Saved") && $(statuses[kind]).textContent.includes("Synced to BrewScribe") &&
-      !$(statuses[kind]).textContent.includes("Waiting to sync") && !$(fields[kind]).value, `${kind} has no accurate nearby server receipt`);
+    check(brief.startsWith("\u2713 Saved") && brief.includes("on the server") &&
+      !brief.includes("sends when connected") && !$(fields[kind]).value, `${kind} has no accurate nearby server receipt`);
     return added;
   };
   const reject = async (kind, field, pattern) => {
@@ -278,7 +278,17 @@ try {
   await preset("Gypsum");
   check($("addition-unit-hint").textContent.includes("g by default"), "Mash changed Gypsum to mL");
   input("amount", ""); input("addition-name", "");
-  await reject("readings", "volume", /Blank fields/);
+  {
+    // Save with every box empty: one message for the form, no box marked, the cursor in the stage's first reading.
+    const before = (await manual()).length, queue = (await state()).commands.length;
+    $("entry-form").requestSubmit();
+    await wait(() => $("entry-form-error") && !$("entry-form-error").hidden &&
+      $("entry-form-error").textContent.includes("Enter a volume, gravity or pH reading first"), "Empty Save gave no message");
+    const first = $("volume-group").parentElement.firstElementChild.id.replace(/-group$/, "");
+    check(!$("entry-form").querySelector('[aria-invalid="true"]') && document.activeElement === $(first) &&
+      (await manual()).length === before && (await state()).commands.length === queue,
+      "Empty Save marked a box, lost the cursor or saved something");
+  }
   input("volume", "7.5");
   input("volume-unit", "l");
   await reject("readings", "volume", /unit or scale changed/);
@@ -286,7 +296,7 @@ try {
   $("volume-confirm-unit").click();
   const confirmed = (await save("readings", {}))[0];
   check(confirmed.data.value === 7.5 && confirmed.data.unit === "l", "Explicit interpretation was not saved exactly");
-  check($("save-status").textContent.includes("volume 7.5 L"), "Immediate receipt omits the saved amount or unit");
+  check($("save-status-brief").textContent.includes("7.5 L"), "Immediate receipt omits the saved amount or unit");
   input("volume", "30");
   input("volume-unit", "us_gal");
   check(!$("volume-confirm-unit").hidden, "A new volume unit bypassed the measured-meaning check");
@@ -310,6 +320,15 @@ try {
     $("note").value === "Clear must keep this separate draft" && (await manual()).length === beforeClear &&
     JSON.stringify((await state()).instrumentSetup) === setupBeforeClear,
     "Clear retained a reading error or removed saved entries, another draft or instrument setup");
+  // Undo clear takes Clear's place for 10 seconds and puts the readings back; typing again brings Clear back.
+  check(!$("undo-clear").hidden && $("clear-readings").hidden, "Undo clear did not take Clear's place");
+  $("undo-clear").click();
+  check($("ph").value === "57" && $("undo-clear").hidden && !$("clear-readings").hidden &&
+    (await manual()).length === beforeClear, "Undo clear did not put the reading back, or saved it");
+  $("clear-readings").click();
+  input("volume", "3");
+  check($("undo-clear").hidden && !$("clear-readings").hidden, "Typing after a clear left Undo clear in Clear's place");
+  $("clear-readings").click();
   input("note", "");
   const beforeMultiError = (await manual()).map(entry => entry.entry_id), contextBeforeJump = $("composer").dataset.context;
   for (const id of ["volume", "gravity", "ph"]) {
@@ -347,9 +366,10 @@ try {
   check($("reading-errors").hidden && !$("reading-errors").textContent, "Clear retained the aggregate error summary");
   input("instrument", "refractometer");
   input("gravity", "12"); input("scale", "sg");
-  check($("gravity").placeholder === "1.050" && $("gravity-number-unit").textContent.includes("SG") &&
+  // Empty boxes stay empty (the critique's issue 2): no example number that could pass for a reading.
+  check(!$("gravity").placeholder && $("gravity-number-unit").textContent.includes("SG") &&
     !$("gravity-number-unit").textContent.includes("Bx"),
-    "Gravity's example contradicts its selected scale");
+    "Gravity's label contradicts its selected scale, or an example number sits in the empty box");
   await reject("readings", "gravity", /unit or scale changed/);
   check($("gravity-confirm-unit").hidden && $("gravity-error").textContent.includes("0.9 to 1.5") &&
     $("gravity-error").textContent.includes("Switch back") && !$("gravity-error").textContent.includes("Confirm its new meaning below"),
@@ -371,6 +391,10 @@ try {
   const bundle = await save("readings", {});
   check(bundle.length === 2 && bundle.find(e => e.kind === "gravity").data.temperature === 20 &&
     bundle.find(e => e.kind === "ph").data.temperature === 70, "Atomic sibling save changed confirmed temperatures or invented blank volume");
+  // Readings saved together share one time in "Saved here" rather than repeating it after each value.
+  const savedHere = $("stage-records").textContent;
+  check(savedHere.includes("1.05 SG (20 °C) · pH 5.35 (70 °C), ") || savedHere.includes("pH 5.35 (70 °C) · 1.05 SG (20 °C), "),
+    `Readings saved together don't share one time in Saved here: ${savedHere}`);
   const gravityRow = $("entries").querySelector(`[data-entry-id="${bundle.find(e => e.kind === "gravity").entry_id}"] .entry-data`);
   check(gravityRow.textContent.includes("sample 20 C"), "History hides gravity sample temperature");
   input("instrument", "refractometer"); input("gravity", "1.054");
@@ -536,11 +560,11 @@ try {
     $("status").textContent.includes("retry automatically"), "Offline bundle did not remain locally saved");
   let queued = (await state()).commands.find(c => c.kind === "entries");
   const ids = queued.payload.entries.map(e => e.entry_id);
-  check(ids.length === 3 && $("error").hidden && $("save-status").textContent.includes("Saved") &&
+  check(ids.length === 3 && $("error").hidden && $("save-status-brief").textContent.includes("Saved on this device") &&
     !document.body.textContent.includes("Failed to fetch"), "Expected offline capture showed a raw failure");
   check($("status").textContent.includes("1 saved change (3 entries) waiting to send") &&
     $("day-state").textContent.includes("1 saved change (3 entries) waiting to send") &&
-    $("entry-count").textContent.includes("3 waiting to sync"),
+    $("entry-count").textContent.includes("3 waiting to send"),
     "Offline status does not distinguish an atomic saved change from its entries");
   input("note", "Meaningful offline draft"); await choose("last_runnings");
   check($("ph-temperature-unit").value === "c" && !$("note").value, "Fresh offline stage inherited a prior sample/note");
@@ -623,7 +647,7 @@ try {
     !$("recipe-reference-values").textContent.includes("4 L/kg"), "Historical log used today's unrelated live recipe facts");
   check($("recording-availability").textContent.includes("Return to open log") &&
     !$("recording-availability").textContent.includes("Start a new log"), "Finished-log guidance points to the disabled Start action");
-  check(Object.values(statuses).every(id => !$(id).textContent),
+  check(Object.values(statuses).every(id => !$(id).textContent && !$(`${id}-brief`).textContent),
     "Opening another log retained a previous log's save messages");
   check($("prompt-count").textContent === "1 unaddressed" &&
     !$("recipe-work").querySelector(".recipe-reminder button") &&
@@ -632,7 +656,7 @@ try {
     "Closed log shows waiting actions or live response instructions");
   $("return-open").click();
   await wait(() => $("composer").dataset.context === "manual:last_runnings" && $("vessel").value === "test-bk", "Return to open log did not restore its stage/vessel");
-  check(Object.values(statuses).every(id => !$(id).textContent),
+  check(Object.values(statuses).every(id => !$(id).textContent && !$(`${id}-brief`).textContent),
     "Returning to the open log resurrected old form receipts");
   // Intentional dismissal still syncs and remains distinct from an actual response.
   const boilRecipe = structuredClone(recipe); boilRecipe.steps[1].status = "D"; boilRecipe.steps[2].status = "A";

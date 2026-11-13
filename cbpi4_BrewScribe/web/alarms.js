@@ -22,6 +22,30 @@ const KEPT_NOTICES = 10;
 export function reminderTarget(title) {
   return Object.hasOwn(REMINDER_TARGETS, title) ? REMINDER_TARGETS[title] : null;
 }
+/* CraftBeerPi's boil asks for each hop by its slot: "Please add Hop 2", or "Please add 1 oz Magnum (2)" when the recipe
+   names it, and first wort hops come as "First Wort Hop Addition!" (mashstep BoilStep). BrewScribe's recipe buttons are
+   keyed by the same slots (recipe.js recipeAdditionPlan), so RECORD can open the stage at that hop's own button. */
+export function hopTarget(title, message) {
+  if (title === "First Wort Hop Addition!") return {stage: "pre_boil", hop: "First_Wort_text"};
+  if (title !== "Hop Alert") return null;
+  const slot = /^Please add (?:Hop (\d+)|.+ \((\d+)\))$/.exec(String(message ?? "").trim());
+  return slot ? {stage: "boil", hop: `Hop_${slot[1] ?? slot[2]}_text`} : null;
+}
+const READINGS = Object.freeze(["volume", "gravity", "ph"]);
+/* What this brew already has for a reminder, so the line can say "✓ pH 5.31 recorded" instead of offering RECORD
+   again: the recipe's hop once recorded, or the newest reading of the kind the reminder asks for in its stage (any
+   reading, when it names none). BrewScribe still doesn't answer the prompt; that stays with Brew Day. */
+export function reminderRecorded(target, entries) {
+  if (!target) return null;
+  let newest = null;
+  for (const entry of entries || []) {
+    const data = entry?.data || {};
+    const matches = target.hop ? String(data.recipe_hop_key ?? "").endsWith(`:${target.hop}`)
+      : data.measurement_stage === target.stage && (target.focus ? entry.kind === target.focus : READINGS.includes(entry.kind));
+    if (matches && (!newest || Date.parse(entry.occurred_at) > Date.parse(newest.occurred_at))) newest = entry;
+  }
+  return newest;
+}
 
 /* The page's <meta name="brewscribe-craftbeerpi">: where CraftBeerPi serves /ws, relative to BrewScribe.
    Empty when BrewScribe runs on its own, with no Brew Day to link to or listen to. */
@@ -62,12 +86,17 @@ export function stageLink(hash, stageIds) {
 }
 
 export function emptyAlarms() {
-  return {connected: false, prompts: [], notices: []};
+  return {connected: false, lostAt: null, prompts: [], notices: []};
 }
-export function alarmsDisconnected(state) {
-  return state.connected ? {...state, connected: false} : state;
+// What was showing stays, marked as no longer live, with the time the link dropped (null if it never connected).
+export function alarmsDisconnected(state, now = Date.now()) {
+  return state.connected ? {...state, connected: false, lostAt: now} : state;
 }
 const text = value => String(value ?? "").trim();
+// Titles in capitals, as Brew Day shows them, except pH, which is never PH.
+export function shout(title) {
+  return text(title).toUpperCase().replace(/\bPH\b/g, "pH");
+}
 
 /* One message from CraftBeerPi's /ws, the same ones Brew Day's title bar is built from. A prompt (a notification
    with buttons) stays until CraftBeerPi retires it: answered in Brew Day, or no longer needed. Errors and warnings
@@ -75,7 +104,7 @@ const text = value => String(value ?? "").trim();
 export function alarmUpdate(state, message) {
   if (!message || typeof message !== "object") return state;
   const {topic} = message;
-  if (topic === "connection/success") return state.connected ? state : {...state, connected: true};
+  if (topic === "connection/success") return state.connected ? state : {...state, connected: true, lostAt: null};
   if (topic === "notification_waiting" || topic === "notification_retired") {
     const keep = topic === "notification_waiting"
       ? new Set((Array.isArray(message.data) ? message.data : []).map(String))
@@ -101,11 +130,13 @@ export function dismissNotice(state, key) {
   return notices.length === state.notices.length ? state : {...state, notices};
 }
 
-// In Brew Day's title-bar order: errors, then warnings, then prompts. A reminder that asks for a reading has a target.
+// In Brew Day's title-bar order: errors, then warnings, then prompts. A reminder that asks for a reading, or a hop
+// alert, has a target: the stage RECORD opens.
 export function alarmQueue(state) {
   return [
     ...state.notices.filter(notice => notice.tone === "error"),
     ...state.notices.filter(notice => notice.tone === "warning"),
-    ...state.prompts.map(prompt => ({...prompt, key: `prompt:${prompt.id}`, tone: "prompt", target: reminderTarget(prompt.title)})),
+    ...state.prompts.map(prompt => ({...prompt, key: `prompt:${prompt.id}`, tone: "prompt",
+      target: reminderTarget(prompt.title) ?? hopTarget(prompt.title, prompt.message)})),
   ];
 }

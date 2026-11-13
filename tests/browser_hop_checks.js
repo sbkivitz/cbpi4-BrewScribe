@@ -31,7 +31,7 @@ const input = (id, value) => {
   $(id).dispatchEvent(new Event("change", {bubbles: true}));
 };
 const synced = async () => !(await state()).commands.length &&
-  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
+  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("BrewScribe server: connected.");
 const option = name => [...$("recipe-hop-choices").querySelectorAll("button")].find(button => button.textContent.includes(name));
 async function host(value) {
   const response = await fetch("/__tests__/host", {method: "POST",
@@ -49,11 +49,18 @@ async function save() {
 async function recordPlan(name) {
   const before = new Set((await manual()).map(entry => entry.entry_id));
   const button = option(name);
+  button.focus();
   button.click(); button.click();
   await wait(async () => (await manual()).some(entry => !before.has(entry.entry_id)) && await synced(), `One-click ${name} was not acknowledged`);
   const fresh = (await manual()).filter(entry => !before.has(entry.entry_id));
-  check(fresh.length === 1 && option(name).disabled && option(name).textContent.startsWith("Recorded:"),
+  check(fresh.length === 1 && option(name).getAttribute("aria-disabled") === "true" &&
+    option(name).textContent.startsWith("\u2713 Recorded:"),
     "One-click addition was duplicated by a rapid second click or was not marked recorded");
+  check(document.activeElement === option(name), "One-click record lost the cursor instead of keeping it on its button");
+  const count = (await manual()).length;
+  option(name).click();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  check((await manual()).length === count, "Pressing a ✓ Recorded button recorded the addition again");
   return fresh[0];
 }
 export async function runHopCase(name) {
@@ -101,7 +108,7 @@ export async function runHopCase(name) {
       finings[0].data.amount === 1 && finings[0].data.unit === "tablet" &&
       finings[0].data.addition_type === "fining" &&
       finings[0].data.recipe_addition_key === "boil:Hop_3_text" &&
-      !finings[0].data.recipe_hop_key && finingOption().disabled &&
+      !finings[0].data.recipe_hop_key && finingOption().getAttribute("aria-disabled") === "true" &&
       $("addition-name").value === "Gypsum" && $("amount").value === "2 g",
       "Whirlfloc became hops, duplicated a click, or overwrote an unfinished manual addition");
     input("amount", ""); input("addition-name", "");

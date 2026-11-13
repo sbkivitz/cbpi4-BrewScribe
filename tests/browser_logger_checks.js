@@ -25,7 +25,7 @@ const input = (id, value) => {
   $(id).dispatchEvent(new Event("change", {bubbles: true}));
 };
 const synced = async () => !(await state()).commands.length &&
-  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
+  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("BrewScribe server: connected.");
 const recipe = {basic: {name: "Logger regression recipe"}, steps: [
   {id: "logger-in", name: "MashIn", type: "MashInStep", status: "D", props: {Kettle: "logger-mash"}},
   {id: "logger-rest", name: "Saccharification", type: "MashStep", status: "A", props: {Kettle: "logger-mash"}},
@@ -42,6 +42,16 @@ async function host() {
   if (!response.ok) throw new Error("Private logger fixture failed");
   window.dispatchEvent(new Event("online"));
 }
+// Follow recipe, then wait until BrewScribe really follows again. The title alone can't tell: Early mash chosen by hand
+// and Early mash reached by following are both "2 · Early mash".
+async function followAgain(message) {
+  $("follow-current-step").click();
+  await wait(async () => {
+    const saved = await state();
+    return $("follow-state").dataset.state === "following" && $("stage-title").textContent === "2 · Early mash" &&
+      saved.selectedContexts[saved.selected]?.follow_recipe === true;
+  }, message);
+}
 export async function runLoggerCase(which) {
   db ||= await storage.openDatabase("brewscribe:/");
   if (which === "setup") {
@@ -50,7 +60,8 @@ export async function runLoggerCase(which) {
       "Private logger recipe did not load");
   } else if (which === "first-viewport") {
     await document.fonts.ready;
-    await wait(async () => $("stage-title").textContent === "Saccharification" && await synced(),
+    await wait(async () => $("stage-title").textContent === "2 · Early mash" &&
+      $("stage-position").textContent === "CraftBeerPi step: Saccharification" && await synced(),
       "Logger did not open the current recipe step");
     check($("vessel").value === "logger-mash", "Initial logger has the wrong actual vessel");
     const fixtureBanner = $("test-fixture-banner");
@@ -141,9 +152,7 @@ export async function runLoggerCase(which) {
       "Persistent stage navigation lost the original note draft or stage");
     check(JSON.stringify((await state()).recipe) === stickyRecipe, "Worksheet navigation operated the recipe");
     input("note", "");
-    $("follow-current-step").click();
-    await wait(() => $("stage-title").textContent === "Saccharification",
-      "Persistent navigation did not restore live following for the remaining fixture");
+    await followAgain("Persistent navigation did not restore live following for the remaining fixture");
   } else if (which === "linked-gravity") {
     const field = scale => $("scale").value === scale ? $("gravity")
       : [...$("gravity-scale-fields").querySelectorAll("input")].find(input => input.dataset.scale === scale);
@@ -161,7 +170,7 @@ export async function runLoggerCase(which) {
       const actual = (await currentEntries()).find(entry => entry.kind === "gravity" &&
         entry.data.scale === "sg" && entry.data.value === Number(raw));
       check(!!actual && actual.data.instrument === "refractometer" &&
-        $("save-status").textContent.includes(`${raw} SG`), "Entered SG was replaced by calculated Brix in the record");
+        $("save-status-brief").textContent.includes(`${raw} SG`), "Entered SG was replaced by calculated Brix in the record");
       check([...$("gravity-scale-fields").querySelectorAll("input")].every(input => !input.value),
         "Saving one gravity observation left calculated values looking unsaved");
     }
@@ -182,7 +191,7 @@ export async function runLoggerCase(which) {
     await wait(async () => (await currentEntries()).some(entry => entry.kind === "gravity" &&
       entry.data.scale === "plato" && entry.data.value === 12.3456 && !entry.pending) &&
       await synced(), "Plato was not saved in its original scale");
-    check($("save-status").textContent.includes("12.3456 °P") &&
+    check($("save-status-brief").textContent.includes("12.3456 °P") &&
       (await currentEntries()).find(entry => entry.kind === "gravity" && entry.data.scale === "plato").data.temperature === 68,
       "Plato receipt or independent sample was mislabeled");
     input("volume", "5");
@@ -238,9 +247,7 @@ export async function runLoggerCase(which) {
     check(cells[0].includes("SG") && cells[1].includes("Bx") && cells[2].includes("P"),
       "Visual and keyboard order are not SG, Brix, Plato");
     $("clear-readings").click();
-    $("follow-current-step").click();
-    await wait(() => $("stage-title").textContent === "Saccharification",
-      "Gravity fixture did not resume the live recipe after its draft round trip");
+    await followAgain("Gravity fixture did not resume the live recipe after its draft round trip");
   } else if (which === "linked-offline-save") {
     input("instrument", "refractometer");
     const plato = [...$("gravity-scale-fields").querySelectorAll("input")].find(input => input.dataset.scale === "plato");
@@ -257,7 +264,7 @@ export async function runLoggerCase(which) {
   } else if (which === "destination") {
     const context = $("save-status-context"), box = context.getBoundingClientRect();
     check(context.textContent.includes("Mash Tun") &&
-      context.textContent.includes("Saccharification") &&
+      context.textContent.includes("Early mash") &&
       box.top >= 0 && box.bottom <= innerHeight, "Scrolled Save does not retain its actual stage/vessel context");
     const visibleName = document.createRange();
     visibleName.setStart(context.firstChild, 0);
@@ -268,7 +275,8 @@ export async function runLoggerCase(which) {
       "Save lost its full accessible destination");
     const save = $("save").getBoundingClientRect(), field = $("ph").getBoundingClientRect();
     check(field.top >= Math.max(save.bottom, box.bottom) + 3 && field.bottom <= innerHeight,
-      "The compact save/context row covers the active field");
+      `The compact save/context row covers the active field: ${JSON.stringify({save: [save.top, save.bottom],
+        context: [box.top, box.bottom], field: [field.top, field.bottom], row: $("reading-actions").innerText.slice(0, 200)})}`);
   } else if (which === "sg-first" || which === "sg-second") {
     const value = which === "sg-first" ? "1.0496" : "1.0524";
     input("instrument", "hydrometer"); input("scale", "sg");
@@ -282,11 +290,11 @@ export async function runLoggerCase(which) {
     const row = [...$("entries").children].find(row => row.dataset.entryId === entry.entry_id);
     check(row.querySelector(".entry-data").textContent.includes(`${value} SG`),
       `Recent activity rounds exact recorded SG ${value}`);
-    check($("save-status").textContent.includes(`${value} SG`), "Visible record and save receipt disagree");
+    check($("save-status-brief").textContent.includes(`${value} SG`), "Visible record and save receipt disagree");
   } else if (which === "timing") {
     recipe.steps[1].status = "D"; recipe.steps[2].status = "A";
     await host();
-    await wait(async () => $("stage-title").textContent === "Boil" && await synced(),
+    await wait(async () => $("stage-title").textContent === "7 · Boil" && await synced(),
       "Logger did not follow the current boil step");
     const buttons = [...$("recipe-hop-choices").querySelectorAll("button")];
     check(buttons.length === 2 && buttons[0].textContent.includes("15 min before boil ends") &&
@@ -325,8 +333,8 @@ export async function runLoggerCase(which) {
     check(!$("note-save-status").textContent && !$("note-save-status-brief").textContent &&
       !$("note-draft-state").hidden, "An old Synced receipt appears to acknowledge the new unsaved note");
     check(document.body.dataset.editingForm === "note-form" &&
-      getComputedStyle($("reading-actions")).visibility === "hidden",
-      "Typing another note exposes the wrong reading Save");
+      getComputedStyle($("reading-actions")).position === "static",
+      "Typing another note leaves the reading Save pinned to the top");
     $("note-form").requestSubmit();
     await wait(async () => !$("note").value && await synced(), "Second independent note did not save");
     $("entry-form").requestSubmit();
@@ -390,7 +398,7 @@ export async function runLoggerCase(which) {
       entry.data.name === "Gypsum" && entry.data.amount === 3 && entry.data.unit === "g" &&
       entry.data.measurement_stage === "strike_water" && entry.data.vessel_id === "logger-hlt" &&
       !entry.pending) && await synced(), "Inline Gypsum save lost amount, unit, stage or vessel identity");
-    check(!$("amount").value && $("addition-save-status").textContent.includes("server receipts"),
+    check(!$("amount").value && $("addition-save-status-brief").textContent.includes("on the server"),
       "Inline quantity did not clear only after an actual save receipt");
   } else if (which === "pause") {
     recipe.steps[2].status = "D";
@@ -400,7 +408,9 @@ export async function runLoggerCase(which) {
     await wait(() => !$("confirm-recipe").hidden && !$("confirm-recipe").disabled,
       "Changed private recipe cannot be explicitly confirmed");
     $("confirm-recipe").click();
-    await wait(async () => $("stage-title").textContent === "Cooling-water readiness" && await synced(),
+    // A recipe step without its own stage opens the stage it belongs to, under its own name (the critique's issue 1).
+    await wait(async () => $("stage-title").textContent === "8 · After boil" &&
+      $("stage-position").textContent === "CraftBeerPi step: Cooling-water readiness" && await synced(),
       "Named generic recipe step was not shown");
     input("note", "Observation while following is paused");
     const dayId = (await state()).selected, link = (await state()).recipeLinks[dayId].entry_id;
@@ -418,15 +428,15 @@ export async function runLoggerCase(which) {
       "Paused observation lost its confirmed recipe association");
     recipe.steps[3].status = "D"; recipe.steps[2].status = "A";
     await host(); await wait(synced, "Private recipe advancement did not synchronize");
-    check($("stage-title").textContent === "Cooling-water readiness",
+    check($("stage-title").textContent === "8 · After boil" && $("stage-position").textContent === "CraftBeerPi is at Boil",
       "Recipe advancement moved a paused worksheet");
   } else if (which === "paused-restored") {
     await wait(synced, "Reloaded logger did not synchronize");
     const saved = await state();
     check(saved.selectedContexts[saved.selected]?.follow_recipe === false &&
       saved.recipeLinks[saved.selected].recipe !== null, "Reload forgot pause or removed the recipe");
-    check($("stage-title").textContent === "Cooling-water readiness" &&
-      $("recipe-link-status").textContent.includes("paused"),
+    check($("stage-title").textContent === "8 · After boil" &&
+      $("recipe-link-status").textContent.includes("Not following the recipe"),
       "Reload replaced the named paused worksheet with a general or current step");
   } else if (which === "water-flow-ready") {
     $("close").click();
@@ -437,8 +447,8 @@ export async function runLoggerCase(which) {
     input("brew-name", "HLT preparation and mash adjustment");
     $("start-use-recipe").checked = true;
     $("start-form").requestSubmit();
-    await wait(async () => $("stage-title").textContent === "Saccharification" && await synced(),
-      "Water-process brew did not open Saccharification");
+    await wait(async () => $("stage-title").textContent === "2 · Early mash" && await synced(),
+      "Water-process brew did not open Early mash");
     const names = [...$("water-presets").querySelectorAll("button")].map(button => button.textContent);
     check(names.includes("Lactic acid") && names.includes("Phosphoric acid") &&
       !names.some(name => ["Gypsum", "Calcium chloride", "Campden tablet"].includes(name)),
@@ -469,13 +479,13 @@ export async function runLoggerCase(which) {
       entry.data.measurement_stage === "strike_water" && !entry.pending) && await synced(),
       "Initial Gypsum was not saved to HLT preparation");
     waterFlowHltId = (await currentEntries()).find(entry => entry.data.name === "Gypsum").entry_id;
-    check($("follow-current-step").textContent === "Back to mash" &&
-      $("addition-follow-actions").contains($("follow-current-step")),
+    check($("water-return").textContent === "Back to Early mash" && !$("water-return").hidden &&
+      $("addition-follow-actions").contains($("water-return")),
       "Returning to mash requires leaving the quantity area");
-    const box = $("follow-current-step").getBoundingClientRect();
+    const box = $("water-return").getBoundingClientRect();
     return {passed: true, checks, point: {x: box.x + box.width / 2, y: box.y + box.height / 2}};
   } else if (which === "water-flow-mash-ready") {
-    await wait(async () => $("stage-title").textContent === "Saccharification" &&
+    await wait(async () => $("stage-title").textContent === "2 · Early mash" &&
       $("vessel").value === "logger-mash" && await synced(), "Return to mash changed the target");
     input("ph", "5.34"); input("ph-temperature", "70");
     $("entry-form").requestSubmit();
@@ -513,19 +523,24 @@ export async function runLoggerCase(which) {
       "Saving the adjustment loses the note or bounces to another section");
     $("note-form").requestSubmit();
     await wait(async () => !$("note").value && await synced(), "Independent mash note did not save");
-    input("note", "Unfinished observation from Saccharification.");
+    input("note", "Unfinished observation from Early mash.");
     $("open-water-preparation").click();
     await wait(() => $("composer").dataset.stage === "strike_water", "HLT view did not retain the mash return point");
+    // HLT treatments is a stage you chose: kept until CraftBeerPi's next step, then the recipe is followed again
+    // (Scott, 12 Nov 2026). The mash note stays a draft there, named with a way back to it.
     recipe.steps[1].status = "D"; recipe.steps[2].status = "A";
     await host(); await wait(synced, "Recipe progress while logging HLT did not settle");
-    check(!$("follow-current-step").hidden && !$("follow-current-step").disabled &&
-      $("follow-current-step").textContent === "Back to mash", "Recipe progress removed the way back to the held mash");
-    $("follow-current-step").click();
-    await wait(() => $("stage-title").textContent === "Saccharification" &&
-      $("note").value === "Unfinished observation from Saccharification.",
-      "Back to mash jumped to the live boil step or lost the held note");
+    await wait(() => $("composer").dataset.stage === "boil" && $("water-return").hidden,
+      "Recipe progress did not follow on to the boil from HLT treatments");
+    const goThere = $("other-drafts").querySelector("button");
+    check(!$("other-drafts").hidden && $("other-drafts").textContent.includes("Unsaved in Early mash") &&
+      goThere?.getAttribute("aria-label") === "Go to Early mash", "Following the recipe hid the held mash note");
+    goThere.click();
+    await wait(() => $("stage-title").textContent === "2 · Early mash" &&
+      $("note").value === "Unfinished observation from Early mash.",
+      "Go there did not return to the mash or lost the held note");
     check($("composer").dataset.stage === "mash_start" && $("vessel").value === "logger-mash",
-      "Back to mash changed the original stage or vessel");
+      "Going back to the mash changed the original stage or vessel");
     input("note", "");
   } else throw new Error("Unknown logger test: " + which);
   return {passed: true, checks};

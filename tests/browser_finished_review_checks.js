@@ -27,7 +27,7 @@ async function post(path, body) {
   return response.json();
 }
 const synced = async () => !(await state()).commands.length &&
-  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("Connected.");
+  $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("BrewScribe server: connected.");
 async function open(dayId) {
   $("show-brew-days").click();
   await wait(() => !$("log-history").hidden, "Saved brew-day view did not open");
@@ -73,7 +73,7 @@ export async function runFinishedReviewCase(which) {
     input("volume", "10.25");
   } else if (which === "library-active") {
     await wait(() => !$("log-history").hidden && $("brew-workspace").hidden,
-      "Brew days did not replace the recording view");
+      "Past brews did not replace the recording view");
     const saved = await state(), day = saved.days.find(day => day.day_id === firstId);
     check(saved.selected === firstId && day.status === "active" && !saved.commands.length,
       "Opening history selected, finished or queued a change to the active brew");

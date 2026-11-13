@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms,
-  reminderTarget, stageLink,
+  hopTarget, reminderRecorded, reminderTarget, shout, stageLink,
 } from "../cbpi4_BrewScribe/web/alarms.js";
 
 const stages = ["strike_water", "mash_start", "mash_end", "boil"];
@@ -46,9 +46,12 @@ test("a prompt stays until CraftBeerPi retires it or no longer lists it as waiti
   assert.deepEqual(alarmQueue(state).map(item => item.id), ["p2", "p3"]);
   state = alarmUpdate(state, {topic: "notification_waiting", data: ["p3", "unknown"]});
   assert.deepEqual(alarmQueue(state).map(item => item.id), ["p3"]);
-  state = alarmsDisconnected(state);
+  state = alarmsDisconnected(state, 1700000000000);
   assert.equal(state.connected, false);
+  assert.equal(state.lostAt, 1700000000000, "the line can say since when it can't see Brew Day");
+  assert.equal(alarmsDisconnected(state, 1700000099999), state, "a second drop keeps the first time");
   assert.deepEqual(alarmQueue(state).map(item => item.id), ["p3"], "kept until a reconnect says otherwise");
+  assert.equal(alarmUpdate(state, {topic: "connection/success"}).lostAt, null);
 });
 
 test("errors and warnings come first, are not repeated, and stay until dismissed; plain information is ignored", () => {
@@ -72,4 +75,32 @@ test("reminders that ask for a BrewScribe reading know their stage; other prompt
   assert.equal(reminderTarget("toString"), null);
   const [item] = alarmQueue(feed(prompt("p9", "BrewScribe: Check first runnings")));
   assert.deepEqual(item.target, {stage: "first_runnings"});
+});
+
+test("a hop alert's RECORD knows its recipe slot, as CraftBeerPi's boil words it", () => {
+  assert.deepEqual(hopTarget("Hop Alert", "Please add Hop 2"), {stage: "boil", hop: "Hop_2_text"});
+  assert.deepEqual(hopTarget("Hop Alert", "Please add 1 oz Magnum (Bittering) (3)"), {stage: "boil", hop: "Hop_3_text"});
+  assert.deepEqual(hopTarget("First Wort Hop Addition!", "Please add hops for first wort"), {stage: "pre_boil", hop: "First_Wort_text"});
+  assert.equal(hopTarget("Hop Alert", "Please add the hops"), null);
+  assert.equal(hopTarget("Rest timer", "Please add Hop 2"), null);
+  const [item] = alarmQueue(feed(prompt("p1", "Hop Alert", "Please add Hop 1")));
+  assert.deepEqual(item.target, {stage: "boil", hop: "Hop_1_text"});
+});
+
+test("a reminder whose reading this brew already has is shown as recorded, newest first", () => {
+  const entry = (kind, stage, at, extra = {}) => ({kind, occurred_at: at, data: {measurement_stage: stage, ...extra}});
+  const entries = [entry("ph", "mash_end", "2026-11-12T19:40:00Z"), entry("ph", "mash_end", "2026-11-12T19:52:00Z"),
+    entry("volume", "mash_end", "2026-11-12T19:55:00Z"), entry("ph", "mash_start", "2026-11-12T18:00:00Z"),
+    entry("addition", "boil", "2026-11-12T21:00:00Z", {recipe_hop_key: "step-7:Hop_1_text"})];
+  assert.equal(reminderRecorded({stage: "mash_end", focus: "ph"}, entries), entries[1]);
+  assert.equal(reminderRecorded({stage: "mash_end"}, entries), entries[2], "any reading, for a reminder that names none");
+  assert.equal(reminderRecorded({stage: "first_runnings"}, entries), null);
+  assert.equal(reminderRecorded({stage: "boil", hop: "Hop_1_text"}, entries), entries[4]);
+  assert.equal(reminderRecorded({stage: "boil", hop: "Hop_11_text"}, entries), null);
+  assert.equal(reminderRecorded(null, entries), null);
+});
+
+test("alarm titles are in capitals, as Brew Day shows them, but pH stays pH", () => {
+  assert.equal(shout("BrewScribe: Check mash pH before mash-out"), "BREWSCRIBE: CHECK MASH pH BEFORE MASH-OUT");
+  assert.equal(shout("Hop Alert"), "HOP ALERT");
 });

@@ -21,7 +21,7 @@ const input = (id, value) => {
   $(id).dispatchEvent(new Event("input", {bubbles: true}));
   $(id).dispatchEvent(new Event("change", {bubbles: true}));
 };
-const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("Connected.") &&
+const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("BrewScribe server: connected.") &&
   $("status").getAttribute("aria-busy") === "false";
 const recipe = {basic: {name: "Once-confirmed recipe"}, steps: [
   {id: "dough", name: "Dough in", type: "MashInStep", status: "I", props: {Kettle: "recipe-mash"}},
@@ -62,7 +62,8 @@ export async function runRecipeCase(name) {
     await wait(async () => currentStage() === "strike_water" && await synced(), "Confirmed idle recipe did not start at strike water");
     let saved = await state();
     dayId = saved.selected; confirmedId = saved.recipeLinks[dayId]?.entry_id;
-    check(!!confirmedId && !saved.recipeLinks[dayId].pending && saved.days[0].name === recipe.basic.name &&
+    // A blank name defaults to the recipe's name and the short date ("Example IPA · Nov 12"; the critique's notes).
+    check(!!confirmedId && !saved.recipeLinks[dayId].pending && saved.days[0].name.startsWith(`${recipe.basic.name} · `) &&
       $("vessel").value === "recipe-hlt" && !(await manual()).length, "Recipe confirmation/default name/vessel was missing or invented a measurement");
     $("volume-range").closest(".reading-adjustment").querySelectorAll("button")[1].click();
     const volume = Number($("volume").value);
@@ -86,7 +87,7 @@ export async function runRecipeCase(name) {
     input("ph", "5.32");
     recipe.steps[1].status = "D"; recipe.steps[2].status = "A"; await host(recipe);
     check(currentStage() === "mash_start" && $("ph").value === "5.32" &&
-      $("vessel").value === "recipe-mash" && $("recipe-link-status").textContent.includes("unfinished"),
+      $("vessel").value === "recipe-mash" && $("recipe-link-status").textContent.includes("Unsaved fields keep you on this stage"),
       "A recipe poll moved the brewer's unfinished mash sample");
     const mash = (await save())[0];
     check(mash.data.measurement_stage === "mash_start" && !!mash.data.recipe_prompt_id,
@@ -99,11 +100,19 @@ export async function runRecipeCase(name) {
   } else if (name === "manual-and-change") {
     await chooseWorksheet("first_runnings");
     await wait(async () => (await state()).selectedContexts[dayId]?.follow_recipe === false, "Manual worksheet override was not remembered");
-    recipe.steps[2].status = "D"; recipe.steps[3].status = "A"; await host(recipe);
+    await host(recipe);
     check(currentStage() === "first_runnings" && !$("follow-current-step").hidden,
       "Recipe polling overrode an explicit worksheet choice");
     $("follow-current-step").click();
-    await wait(() => currentStage() === "post_boil", "Return to current step did not resume recipe following");
+    await wait(() => currentStage() === "boil" && $("follow-state").dataset.state === "following",
+      "Follow recipe did not go back to CraftBeerPi's current step");
+    // Scott, 12 Nov 2026: a stage chosen by hand stays open until CraftBeerPi moves to its next step; then BrewScribe
+    // follows the recipe again, with no button to press.
+    await chooseWorksheet("first_runnings");
+    await wait(async () => (await state()).selectedContexts[dayId]?.follow_recipe === false, "The second hand-chosen stage was not remembered");
+    recipe.steps[2].status = "D"; recipe.steps[3].status = "A"; await host(recipe);
+    await wait(() => currentStage() === "post_boil" && $("follow-state").dataset.state === "following" &&
+      $("follow-current-step").hidden, "BrewScribe did not follow the recipe again when CraftBeerPi moved to its next step");
     input("note", "Actual whirlpool observation");
     await save("note-form");
     const changed = {basic: {name: "Replacement recipe"}, steps: [
@@ -149,19 +158,21 @@ export async function runRecipeCase(name) {
     await host(imported);
     $("start-use-recipe").checked = true;
     $("start-form").requestSubmit();
-    await wait(async () => $("stage-title").textContent === "Saccharification" && await synced(), "Current named rest is not recognizable");
+    // The title is BrewScribe's stage; the recipe's own name for the rest sits under it.
+    await wait(async () => $("stage-title").textContent === "2 · Early mash" &&
+      $("stage-position").textContent === "CraftBeerPi step: Saccharification" && await synced(), "Current named rest is not recognizable");
     dayId = (await state()).selected;
     confirmedId = (await state()).recipeLinks[dayId].entry_id;
     input("ph", "5.32");
     imported.steps[1].status = "D"; imported.steps[2].status = "A";
     await host(imported);
     check($("ph").value === "5.32" && $("vessel").value === "recipe-mash" &&
-      currentStage() === "mash_start" && $("stage-position").textContent.includes("EARLIER"),
+      currentStage() === "mash_start" && $("stage-position").textContent === "CraftBeerPi is at Sparge",
       "Sparge detection moved an unfinished mash sample or called it the current recipe step");
     await save();
-    await wait(() => currentStage() === "first_runnings" && $("stage-title").textContent === "Sparge" &&
+    await wait(() => currentStage() === "first_runnings" && $("stage-title").textContent === "4 · First runnings" &&
       $("vessel").value === "recipe-bk", "Sparge did not automatically select first runnings and receiving boil kettle");
-    check(!$("runnings-guidance").hidden && $("stage-position").textContent.includes("First runnings"),
+    check(!$("runnings-guidance").hidden && $("stage-position").textContent === "CraftBeerPi step: Sparge",
       "Recognized Sparge hides the actual runnings worksheet or stream-sampling guidance");
     input("gravity", "3.2");
     const first = (await save())[0];
@@ -171,7 +182,8 @@ export async function runRecipeCase(name) {
     await wait(() => currentStage() === "last_runnings", "Last runnings cannot be selected next");
     imported.steps[2].status = "D"; imported.steps[3].status = "A";
     await host(imported);
-    check(currentStage() === "last_runnings", "A later recipe poll overrode the explicitly selected last-runnings worksheet");
+    // Scott, 12 Nov 2026: a stage chosen by hand stays open only until CraftBeerPi's next step.
+    await wait(() => currentStage() === "boil", "CraftBeerPi's next step did not end the hand-chosen last-runnings stage");
     check(JSON.stringify((await manual()).find(entry => entry.entry_id === first.entry_id).data) === JSON.stringify(first.data),
       "Recipe progress relabelled an already saved first-runnings sample");
   } else if (name === "reminder-stage-until-next-step") {
@@ -205,7 +217,7 @@ export async function runRecipeCase(name) {
     check(currentStage() === "mash_end", "A recipe poll on the same step left the linked stage");
     input("ph", "5.41");
     linked.steps[0].status = "D"; linked.steps[1].status = "A"; await host(linked);
-    check(currentStage() === "mash_end" && $("ph").value === "5.41" && $("recipe-link-status").textContent.includes("unfinished"),
+    check(currentStage() === "mash_end" && $("ph").value === "5.41" && $("recipe-link-status").textContent.includes("Unsaved fields keep you on this stage"),
       "CraftBeerPi's next step moved an unfinished end-of-mash reading");
     const reading = (await save())[0];
     check(reading.kind === "ph" && reading.data.measurement_stage === "mash_end", "The end-of-mash reading lost its stage");
@@ -219,7 +231,7 @@ export async function runRecipeCase(name) {
     await wait(async () => { const now = await context(); return now.follow_recipe === false && !Object.hasOwn(now, "follow_after_step"); },
       "Pause automatic following did not keep the linked stage for good");
     linked.steps[1].status = "D"; linked.steps[2].status = "A"; await host(linked);
-    check(currentStage() === "pre_boil" && $("recipe-link-status").textContent.includes("paused"),
+    check(currentStage() === "pre_boil" && $("recipe-link-status").textContent.includes("Not following the recipe"),
       "CraftBeerPi's next step overrode a pause the brewer chose");
     $("follow-current-step").click();
     await wait(() => currentStage() === "boil", "Follow did not return to the running boil");

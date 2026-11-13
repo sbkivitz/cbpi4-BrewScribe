@@ -27,7 +27,7 @@ const input = (id, value) => {
   $(id).dispatchEvent(new Event("input", {bubbles: true}));
   $(id).dispatchEvent(new Event("change", {bubbles: true}));
 };
-const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("Connected.") &&
+const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("BrewScribe server: connected.") &&
   $("status").getAttribute("aria-busy") === "false";
 const signature = recipe => JSON.stringify([recipe?.name || recipe?.basic?.name || "",
   recipe?.steps?.map(step => [step.id, step.status, step.props?.Kettle]) || []]);
@@ -78,7 +78,7 @@ async function readings(values) {
   for (const [id, value] of Object.entries(values)) input(id, value);
   $("entry-form").requestSubmit();
   await wait(async () => (await state()).entries.some(entry => !before.has(entry.entry_id) && ["volume", "gravity", "ph"].includes(entry.kind)) &&
-    await synced() && $("save-status").textContent.includes("Synced to BrewScribe"), "Defaulted reading did not produce an exact saved receipt");
+    await synced() && $("save-status-brief").textContent.includes("on the server"), "Defaulted reading did not produce an exact saved receipt");
   const entries = (await state()).entries.filter(entry => !before.has(entry.entry_id) && ["volume", "gravity", "ph"].includes(entry.kind));
   check(entries.every(entry => !entry.data.recipe_prompt_id), "Manual stage invented a recipe reminder link");
   return entries;
@@ -138,7 +138,7 @@ export async function runKettleCase(name) {
             entries.find(e => e.kind === "ph").data.temperature_unit === "c", "Defaulting merged separate sample metadata");
         }
         rememberActual(entries);
-        evidence.stageMatrix.push({stage, id, reason: $("vessel-status").textContent, entryIds: entries.map(e => e.entry_id), receipt: $("save-status").textContent});
+        evidence.stageMatrix.push({stage, id, reason: $("vessel-status").textContent, entryIds: entries.map(e => e.entry_id), receipt: $("save-status-brief").textContent});
       }
       check(!$("transfer-vessel-help").hidden && $("transfer-vessel-help").textContent.includes("source") &&
         $("vessel-label").textContent.includes("source or receiver"), "Transfer pretends its source is a receiving volume");
