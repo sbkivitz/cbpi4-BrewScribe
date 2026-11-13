@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-12T00:08:14.9927715Z",
+  "generatedAt": "2026-11-12T23:28:09.784884Z",
   "title": "Design System: BrewScribe",
   "extensions": {
     "colorMeta": {
@@ -16,22 +16,34 @@
       "face": {"role": "neutral", "displayName": "Black input face"},
       "line": {"role": "neutral", "displayName": "Slate rule"},
       "control-line": {"role": "neutral", "displayName": "Visible control edge"},
-      "amber": {"role": "state", "displayName": "Light amber warning text"},
-      "amber-soft": {"role": "state", "displayName": "Dark amber warning"},
+      "amber": {"role": "state", "displayName": "Light amber attention text"},
+      "amber-soft": {"role": "state", "displayName": "Dark amber attention surface"},
       "error": {"role": "state", "displayName": "Light red error text"},
-      "error-soft": {"role": "state", "displayName": "Dark red error surface"}
+      "error-soft": {"role": "state", "displayName": "Dark red error surface"},
+      "placeholder": {"role": "neutral", "displayName": "Dim hint text"},
+      "action-hover": {"role": "primary", "displayName": "Hovered action blue"},
+      "surface-hover": {"role": "neutral", "displayName": "Hovered slate"},
+      "amber-line": {"role": "state", "displayName": "Amber attention edge"},
+      "error-line": {"role": "state", "displayName": "Red error edge"},
+      "alarm-red": {"role": "state", "displayName": "Brew Day alarm red"}
     },
     "typographyMeta": {
       "display": {"displayName": "Open step", "purpose": "Current recording-step heading."},
       "body": {"displayName": "Body", "purpose": "Ordinary working text."},
       "label": {"displayName": "Field label", "purpose": "Explicit field identity and units."},
-      "reading": {"displayName": "Measured value", "purpose": "Desktop numeric readings."}
+      "reading": {"displayName": "Measured value", "purpose": "Desktop numeric readings."},
+      "alarm-title": {"displayName": "Alarm title", "purpose": "Brew Day alarm titles, in capitals with pH kept lower-case."},
+      "receipt": {"displayName": "Receipt", "purpose": "The large save receipt beside Save."},
+      "small": {"displayName": "Small text", "purpose": "Guidance, captions and supporting copy."},
+      "caption": {"displayName": "Caption", "purpose": "Badges and the captions under two-line buttons."}
     },
     "shadows": [],
     "motion": [],
     "breakpoints": [
       {"name": "desktop", "value": "1001px"},
-      {"name": "phone", "value": "540px"}
+      {"name": "narrow", "value": "1000px"},
+      {"name": "phone", "value": "540px"},
+      {"name": "short", "value": "max-height 560px"}
     ]
   },
   "components": [
@@ -77,22 +89,46 @@
       "name": "Brew Day link",
       "kind": "nav",
       "refersTo": "brew-day-link",
-      "description": "Switches to CraftBeerPi's Brew Day tab. Its caption says what Brew Day is waiting for, and it turns amber while anything is.",
-      "html": "<a class=\"ds-brewday\" href=\"#\" data-state=\"waiting\"><span>Brew Day <span aria-hidden=\"true\">&#8599;</span></span><small>1 waiting</small></a>",
+      "description": "Switches to CraftBeerPi's Brew Day tab, with Brew Day's box-and-arrow mark. Its caption says what Brew Day is waiting for, and it turns amber while anything is. On narrow screens it sits at the far right of the row that scrolls away, not as a third equal cell.",
+      "html": "<a class=\"ds-brewday\" href=\"#\" data-state=\"waiting\"><span>Brew Day <svg viewBox=\"0 0 12 12\" width=\"12\" height=\"12\" aria-hidden=\"true\" style=\"fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round\"><path d=\"M5 1.8H2.4a.6.6 0 0 0-.6.6v7.2c0 .3.3.6.6.6h7.2c.3 0 .6-.3.6-.6V7M7.2 1.8h3v3M10.2 1.8 5.6 6.4\"/></svg></span><small>1 waiting</small></a>",
       "css": ".ds-brewday{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:.3rem .9rem;border:1px solid var(--control-line,#6f8194);border-radius:4px;background:var(--surface-muted,#1e2b37);color:var(--ink,#e8eef3);font:600 16px/1.15 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;text-decoration:none;white-space:nowrap}.ds-brewday small{font-size:.8rem;letter-spacing:.04em;color:var(--muted,#b6c3cf)}.ds-brewday:hover{background:#253545;border-color:var(--accent,#8cc2ff);color:var(--accent,#8cc2ff)}.ds-brewday:focus-visible{outline:3px solid var(--accent,#8cc2ff);outline-offset:3px}.ds-brewday[data-state=waiting]{background:var(--amber-soft,#3a2a06);border-color:#ffb21e;color:var(--amber,#fff1d2)}.ds-brewday[data-state=waiting] small{color:#ffb21e}"
     },
     {
       "name": "Brew Day alarm line",
       "kind": "custom",
       "refersTo": "alarm-line",
-      "description": "One waiting Brew Day item at a time, under the navigation: errors in red, then warnings and prompts in amber. Never on a timer; BrewScribe answers nothing itself.",
-      "html": "<section class=\"ds-alarm\" aria-label=\"Waiting in Brew Day\"><p class=\"ds-alarm-text\"><strong>BrewScribe: Check mash pH before mash-out</strong> Check mash pH again before mash-out or transfer.</p><div class=\"ds-alarm-actions\"><button class=\"ds-alarm-record\" type=\"button\">Record <small>End of mash</small></button><a class=\"ds-alarm-go\" href=\"#\">Answer in Brew Day <span aria-hidden=\"true\">&#8599;</span></a></div></section>",
-      "css": ".ds-alarm{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.5rem 2rem;color:var(--amber,#fff1d2);background:var(--amber-soft,#3a2a06);border-bottom:1px solid #ffb21e;font:16px/1.45 'Barlow','Segoe UI',sans-serif}.ds-alarm-text{flex:1 1 26rem;min-width:0;margin:0}.ds-alarm-text strong{margin-right:.4rem;font:700 1.15rem/1.2 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;letter-spacing:.03em;text-transform:uppercase}.ds-alarm-actions{display:flex;flex-wrap:wrap;gap:.5rem}.ds-alarm-record{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:.3rem .75rem;border:1px solid var(--accent,#8cc2ff);border-radius:4px;background:var(--action,#1c5796);color:#fff;font:600 16px/1.15 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;cursor:pointer}.ds-alarm-record small{font-size:.8rem;letter-spacing:.04em}.ds-alarm-go{display:inline-flex;align-items:center;gap:.3rem;min-height:46px;padding:.65rem .9rem;border:1px solid var(--control-line,#6f8194);border-radius:4px;background:var(--surface-muted,#1e2b37);color:var(--ink,#e8eef3);font:600 16px/1.35 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;text-decoration:none;white-space:nowrap}.ds-alarm-record:focus-visible,.ds-alarm-go:focus-visible{outline:3px solid var(--accent,#8cc2ff);outline-offset:3px}"
+      "description": "One waiting Brew Day item at a time, under the navigation, with Brew Day's icon and a 2px border: errors on Brew Day's red, then warnings and prompts in amber. 'N more waiting' opens a list. Record becomes '✓ pH 5.42 recorded' once the reading is saved; it greys out under 'Can't see Brew Day's alarms since…' if the link drops. Never on a timer, and silent; BrewScribe answers nothing itself.",
+      "html": "<section class=\"ds-alarm\" aria-label=\"Waiting in Brew Day\"><span class=\"ds-alarm-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" width=\"26\" height=\"26\"><path fill=\"currentColor\" d=\"M12 2a6 6 0 0 0-6 6v4.5L4 16v1.5h16V16l-2-3.5V8a6 6 0 0 0-6-6zm-2.5 17a2.5 2.5 0 0 0 5 0z\"/></svg></span><p class=\"ds-alarm-text\"><strong>CHECK MASH pH</strong> It has been 15 minutes since you confirmed mash-in. Check mash pH.</p><div class=\"ds-alarm-actions\"><button class=\"ds-alarm-record\" type=\"button\">Record <small>Early mash</small></button><a class=\"ds-alarm-go\" href=\"#\">Answer in Brew Day <svg viewBox=\"0 0 12 12\" width=\"12\" height=\"12\" aria-hidden=\"true\" style=\"fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round\"><path d=\"M5 1.8H2.4a.6.6 0 0 0-.6.6v7.2c0 .3.3.6.6.6h7.2c.3 0 .6-.3.6-.6V7M7.2 1.8h3v3M10.2 1.8 5.6 6.4\"/></svg></a></div></section>",
+      "css": ".ds-alarm{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.45rem 2rem;color:var(--amber,#fff1d2);background:var(--amber-soft,#3a2a06);border:2px solid #ffb21e;font:16px/1.45 'Barlow','Segoe UI',sans-serif}.ds-alarm-icon{display:inline-flex;color:#ffb21e}.ds-alarm-text{flex:1 1 12rem;min-width:0;margin:0}.ds-alarm-text strong{display:block;font:700 1.25rem/1.15 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;letter-spacing:.06em}.ds-alarm-actions{display:flex;flex-wrap:wrap;gap:.5rem}.ds-alarm-record{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:.3rem .75rem;border:1px solid var(--accent,#8cc2ff);border-radius:4px;background:var(--action,#1c5796);color:#fff;font:600 16px/1.15 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;cursor:pointer}.ds-alarm-record small{font-size:.8rem;letter-spacing:.04em}.ds-alarm-go{display:inline-flex;align-items:center;gap:.3rem;min-height:46px;padding:.65rem .9rem;border:1px solid var(--control-line,#6f8194);border-radius:4px;background:var(--surface-muted,#1e2b37);color:var(--ink,#e8eef3);font:600 16px/1.35 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif;text-decoration:none;white-space:nowrap}.ds-alarm-record:focus-visible,.ds-alarm-go:focus-visible{outline:3px solid var(--accent,#8cc2ff);outline-offset:3px}"
+    },
+    {
+      "name": "Offline bar",
+      "kind": "custom",
+      "refersTo": "offline-bar",
+      "description": "In the sticky top while BrewScribe's server can't be reached, so a save made then isn't taken for one on the server.",
+      "html": "<section class=\"ds-offline\" aria-label=\"Not connected to BrewScribe's server\"><p>Not connected to BrewScribe's server. Saves stay on this device until it's back.</p><button type=\"button\">Retry now</button></section>",
+      "css": ".ds-offline{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem 1rem;padding:.3rem 2rem;color:var(--amber,#fff1d2);background:var(--amber-soft,#3a2a06);border-bottom:2px solid #ffb21e;font:16px/1.45 'Barlow','Segoe UI',sans-serif}.ds-offline p{flex:1 1 18rem;margin:0;font-weight:600}.ds-offline button{min-height:40px;padding:.35rem .75rem;border:1px solid var(--control-line,#6f8194);border-radius:4px;background:var(--surface-muted,#1e2b37);color:var(--ink,#e8eef3);font:600 16px/1.35 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif}"
+    },
+    {
+      "name": "Guidance box",
+      "kind": "custom",
+      "refersTo": "guidance",
+      "description": "Plain guidance and information, in no colour: amber is kept for what needs attention.",
+      "html": "<p class=\"ds-guidance\">CraftBeerPi's automatic pH reminder is disabled. Check pH manually about 15 minutes after mixing.</p>",
+      "css": ".ds-guidance{margin:.75rem 0;padding:.6rem .8rem;color:var(--ink,#e8eef3);background:var(--surface-muted,#1e2b37);border:1px solid var(--line,#2a3b4b);border-radius:5px;font:.9rem/1.45 'Barlow','Segoe UI',sans-serif}"
+    },
+    {
+      "name": "Save receipt",
+      "kind": "custom",
+      "refersTo": "receipt",
+      "description": "Beside Save, in words with the time; Undo for 10 seconds, then Correct…. Receipt numbers only in Recent activity.",
+      "html": "<div class=\"ds-receipt\"><span>✓ Saved · pH 5.42 · 2:28 PM · on the server</span><button type=\"button\">Undo</button></div>",
+      "css": ".ds-receipt{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem}.ds-receipt span{flex:1 1 14rem;color:var(--accent,#8cc2ff);font:600 1.1rem/1.3 'Barlow','Segoe UI',sans-serif;font-variant-numeric:tabular-nums}.ds-receipt button{min-height:46px;padding:.65rem .75rem;border:1px solid var(--control-line,#6f8194);border-radius:4px;background:var(--surface-muted,#1e2b37);color:var(--ink,#e8eef3);font:600 16px/1.35 'Barlow Condensed','Arial Narrow','Segoe UI',sans-serif}"
     }
   ],
   "narrative": {
     "northStar": "Brew Day panel journal",
-    "overview": "Dark slate panels, black input faces, blue actions and clear warning states connect the journal to the actual Brew Day theme requested by Scott on 10 November 2026. The chronological structure remains unchanged. Previous and Next recording stage stay in the sticky app navigation. Per-stage drafts and explicit recording actions are preserved; the journal does not operate brewing equipment.\n\nThe implemented isolated preview still requires human visual review. It does not authorize installation or claim an approved visual composition.",
+    "overview": "Dark slate panels, black input faces, blue actions, amber for attention and red for errors connect the journal to Brew Day's theme (Scott, 10 November 2026; reference C:\\src\\personal\\craftbeerpi4-ui-graphs\\design\\brewday\\DESIGN.md). The open stage comes first: earlier stages fold to one line with their saved values, and the page scrolls the open stage under the sticky top. Previous and Next stay in the sticky navigation; on narrow screens the stage name sits between them while the row above scrolls away. Saved entries are never edited: Undo, Correct and Withdraw add entries (Scott, 12 November 2026). The saved-brews button is Past brews, and BrewScribe is silent: sounds come from the Brew Day tab (Scott, 12 November 2026). The journal does not operate brewing equipment.\n\nThe implemented isolated preview still requires human visual review. It does not authorize installation or claim an approved visual composition.",
     "keyCharacteristics": [
       "Familiar step names and recognizable recorded-entry summaries.",
       "Readable numeric values with explicit units.",
@@ -100,20 +136,27 @@
       "Detailed setup and explanations subordinate to recording controls."
     ],
     "rules": [
-      {"name": "The Current Work Rule", "body": "Make the open step recognizable and keep its real controls exposed. Do not place essential current controls inside a closed disclosure merely to reduce the page height.", "section": "layout"}
+      {
+        "name": "The Current Work Rule",
+        "body": "Make the open step recognizable and keep its real controls exposed. Do not place essential current controls inside a closed disclosure merely to reduce the page height.",
+        "section": "layout"
+      }
     ],
     "dos": [
       "Do keep actual quantities, units and destinations recognizable.",
       "Do distinguish current work from earlier recorded entries.",
       "Do keep free-form notes visible in the open step.",
-      "Do keep uncertainty visible without making every explanation primary."
+      "Do keep uncertainty visible without making every explanation primary.",
+      "Do keep amber for what needs attention."
     ],
     "donts": [
       "Don't use a saved-state appearance for unrecorded fields.",
       "Don't imply physical completion from a recording checkpoint.",
       "Don't replace explicit recipe quantities with decorative metrics.",
       "Don't hide the current form's essential controls to achieve density.",
-      "Don't answer or retire a Brew Day prompt from BrewScribe; only Brew Day does."
+      "Don't answer or retire a Brew Day prompt from BrewScribe; only Brew Day does.",
+      "Don't put example numbers in empty reading boxes.",
+      "Don't edit or delete a saved entry; add a correction or a withdrawal."
     ]
   }
 }

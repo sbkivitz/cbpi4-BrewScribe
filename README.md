@@ -23,7 +23,7 @@ deferred. No merge, installation, or access to real brew records is implied.
 The working logger keeps actual readings, their independent sample temperatures,
 recipe additions, manual entries, per-stage drafts, and exact offline receipts.
 Compact Save feedback distinguishes local storage from server acknowledgement.
-Tools and setup are separate from the primary worksheet. Brew days is review-only.
+Tools and setup are separate from the primary worksheet. Past brews is review-only.
 The first review corrections make the primary numeric inputs visible in the
 initial laptop view, retain a compact recording destination with scrolled Save,
 show exact recorded SG values in activity, and distinguish recipe additions
@@ -34,7 +34,7 @@ The second review corrections put independent sample inputs beside their
 readings, provide a direct Add note action, and return to pending readings after
 a successful note save without exposing the wrong Save while typing another
 note. Pause automatic following keeps the confirmed recipe association; unlinking
-future entries is a separate, confirmed action. The Brew days library lists
+future entries is a separate, confirmed action. Past brews lists
 finished logs only; open logs remain under Current brew.
 
 Acknowledgements must return the original submitted content, source clock,
@@ -107,7 +107,7 @@ local development server, and verification commands.
 
 ### Saved brew days and the displayed version
 
-The persistent **Brew days** button opens a separate saved-day view without
+The persistent **Past brews** button opens a separate saved-day view without
 scrolling through the recording forms. Each choice includes its recorded start
 date and time, brew name, and status, newest first. Times are displayed in the
 device's time zone without changing the saved timestamps. **Current brew**
@@ -447,7 +447,8 @@ reload or phone Save regressions; no redesign was made for those claims.
   **compared in receipt order**; neither invents elapsed time or a flow rate.
   Rate-chart lines remain separate across those gaps.
 - Gravity instrument and scale choices are remembered on this browser for
-  fresh stages and reloads. Existing stage drafts keep their choices, typed
+  fresh stages and reloads. Stage drafts with typed readings keep their choices
+  (since logger.14, a stage with nothing typed uses the latest choice), typed
   readings retain their meaning checks, and per-reading ATC is not remembered.
 - Replacing an unfinished addition quantity updates the live guard to the
   current text, without changing its original unit. A rejected quantity has
@@ -635,10 +636,12 @@ transfer vessels and original typed pH trailing-zero precision are not supported
   observations remain available; no existing reading is credited to a new
   reminder, and a new recipe snapshot starts a separate reminder history.
 
-Saved measurements still cannot be edited or voided in this pre-alpha.
-Record an explanatory note if a saved actual reading was a mistake; the
-original receipt remains unchanged. This limitation has not been disguised
-as an undo feature.
+Saved entries are never edited or deleted. Since logger.14, a mistaken entry
+is put right by adding a new one: **Undo** (for 10 seconds after a save) and
+**Withdraw** add a withdrawal, and **Correct…** adds a replacement that points
+at the original. The original receipt stays in the log and the report, marked
+as replaced or withdrawn; summaries and the report's figures use the standing
+value. See [Critique fixes (logger.14)](#critique-fixes-logger14).
 
 ## What exists locally
 
@@ -684,7 +687,7 @@ value is guessed.
 ## Recording without repeated setup
 
 When no brew day is open, **Start a new brew day** is the first main card,
-separate from **Saved brew days**. **Finish brew day** returns to that start
+separate from **Past brews**. **Finish brew day** returns to that start
 state instead of leaving the completed day as the current log. A clearly
 labelled finished-day confirmation keeps its summary and review actions
 available. Offline Finish and reload preserve this state; the summary
@@ -1036,7 +1039,7 @@ failure is reported and the last saved recipe/checkpoints remain available.
 ## Theme and recording-stage navigation
 
 The logger shares Brew Day's dark slate panel palette, black input faces, blue
-selection/actions and amber warning treatment. The same Barlow 400/500/600 and
+selection/actions and amber for things that need attention. The same Barlow 400/500/600 and
 Barlow Condensed 500/600/700 font files used by Brew Day are bundled locally
 and cached for offline use, including Latin, extended Latin and Vietnamese
 subsets. No online font request is required. Their copyright notices and SIL
@@ -1048,7 +1051,9 @@ recording, including when scrolled down to notes or history. They navigate
 recording worksheets only, preserve each worksheet's draft, and never advance
 CraftBeerPi. The current form's Save row stays below the navigation; resizing
 the app recalculates that offset. Stage navigation is hidden in saved-day
-browsing/review.
+browsing/review. At 1000 px wide and narrower, the stage's name sits between
+them and the row above (Current brew, Past brews, Brew Day) scrolls away; on a
+phone they are arrow buttons either side of the name.
 
 ## Brew Day in its own tab (logger.11)
 
@@ -1057,7 +1062,8 @@ Scott chose this on 11 November 2026; showing BrewScribe inside Brew Day is
 kept for later. BrewScribe only listens to CraftBeerPi here. It never answers
 a prompt and never operates equipment.
 
-- **Brew Day ↗** at the end of the top navigation goes to Brew Day. It
+- **Brew Day**, with Brew Day's box-and-arrow "opens a tab" mark, at the end
+  of the top navigation goes to Brew Day. It
   switches to the Brew Day tab when one of the two tabs opened the other. Tabs
   opened on their own, from bookmarks for example, can't find each other, so
   it opens Brew Day in a new tab instead (checked in Edge and Chromium on 11
@@ -1067,33 +1073,42 @@ a prompt and never operates equipment.
 - BrewScribe opens a receive-only connection to CraftBeerPi's `/ws`, which
   carries the same messages Brew Day's title bar is built from. When Brew Day
   has an error, a warning or a prompt waiting, a line under the navigation
-  shows them one at a time: errors first (red), then warnings, then prompts
-  (amber), with a count of the rest. Each new one is announced once to screen
-  readers. Nothing disappears on a timer. Plain information messages are not
-  shown.
+  shows them one at a time: errors first (on Brew Day's red), then warnings,
+  then prompts (amber), with Brew Day's bell or triangle icon and a 2 px border.
+  "N more waiting: …" names the rest and opens into a list, each with its own
+  buttons. Each new one is announced once to screen readers. Nothing
+  disappears on a timer. Plain information messages are not shown.
 - For a reminder that asks for a reading, **Record** opens that stage with the
-  cursor in the reading. The prompt stays until it's answered in Brew Day;
-  **Answer in Brew Day ↗** switches tabs. **OK** hides an error or warning in
-  this tab only.
-- While BrewScribe follows the recipe, Record (or a stage link) keeps that
-  stage open until CraftBeerPi moves to its next step, then follows the recipe
-  again. Scott chose this on 11 November 2026. An unsaved reading stays put
-  until it's saved, as at any step change. **Follow** goes back straight away;
-  **Pause automatic following** keeps the stage. If BrewScribe already shows
-  that stage, Record only moves the cursor, and a pause you made yourself stays
-  a pause.
+  cursor in the reading. Once that reading is saved, Record becomes "✓ pH 5.42
+  recorded 2:28 PM". The prompt stays until it's answered in Brew Day;
+  **Answer in Brew Day** switches tabs. **OK** hides an error or warning in
+  this tab only. With no brew in progress, Record goes to the Start panel and
+  says why.
+- A hop alert's **Record** opens Boil (Before boil for first-wort hops) at that
+  hop's one-click recipe button. It records nothing by itself.
+- Any stage you choose yourself (Record, a stage link, Previous, Next, the step
+  list or HLT treatments) stays open until CraftBeerPi moves to its next step,
+  then BrewScribe follows the recipe again. Scott chose this for Record on 11
+  November 2026 and for every stage change on 12 November. An unsaved reading
+  stays put until it's saved, as at any step change. **Follow recipe** goes
+  back straight away; **Pause automatic following** keeps the stage. If
+  BrewScribe already shows that stage, Record only moves the cursor, and a
+  pause you made yourself stays a pause.
 - Which reminder opens which stage is listed in `REMINDER_TARGETS` in
   `web/alarms.js`. CraftBeerPi's own "Check mash pH" reminder opens Early mash;
   "BrewScribe: Check mash pH before mash-out" opens End of mash. A test fails
   if a BrewScribe checkpoint reminder has no stage there.
 - If the connection drops, BrewScribe tries again after 2 seconds, doubling up
   to 30 seconds, and straight away when its tab is shown again or the browser
-  comes back online.
+  comes back online. Meanwhile the line stays, greyed, under "Can't see Brew
+  Day's alarms since 2:41 PM", so an old prompt isn't taken for a live one.
 - Brew Day's hop alerts and its timers that run out are prompts too (a hop
   alert waits for *Added*; a timer, titled with its name, for *+5 MIN* or
   *OK*), so they show in this line until they're answered on any screen.
-  BrewScribe makes no sound for them. A phone may pause the sounds of a Brew
-  Day tab that isn't in front; the brewhouse monitor still rings.
+  BrewScribe makes no sound for them, and says so under its server status:
+  "Sounds come from the Brew Day tab" (Scott chose this on 12 November 2026). A
+  phone may pause the sounds of a Brew Day tab that isn't in front; the
+  brewhouse monitor still rings.
 
 Other pages can open a stage with a link to `/brewscribe/#stage=<id>`, aimed
 at the window named `brewscribe`, optionally adding `&focus=ph`, `gravity`,
@@ -1104,7 +1119,7 @@ changes, an open BrewScribe tab does not reload, so unsaved fields are kept.
 BrewScribe removes the `#…` once it has followed the link, so the same link
 works again. An unknown stage shows an error and changes nothing. A plain
 `/brewscribe/` link would reload the tab, so Brew Day should use `#now`.
-Like **Brew Day ↗**, the link reaches an open BrewScribe tab only when one of
+Like **Brew Day**, the link reaches an open BrewScribe tab only when one of
 the two tabs opened the other. Otherwise the browser opens BrewScribe in a new
 tab. Unsaved fields stay in the old tab, which asks before it closes while it
 has any.
@@ -1113,7 +1128,7 @@ The server tells the page where CraftBeerPi is through two tags.
 `<meta name="brewscribe-craftbeerpi">` is `../` inside CraftBeerPi, for `/ws`.
 `<meta name="brewscribe-brew-day">` is Brew Day's own page: the address
 CraftBeerPi's `/` sends the browser on to, from `index_url` in its
-`config.yaml` (normally `/cbpi_ui/static/index.html`). **Brew Day ↗** links to
+`config.yaml` (normally `/cbpi_ui/static/index.html`). **Brew Day** links to
 that page with `#/` added. A link to `/#/` would be a different address from
 the open Brew Day tab's, so the browser would reload Brew Day and lose anything
 half-typed there. Without `index_url`, the link falls back to `/#/`. The
@@ -1130,6 +1145,68 @@ appears only where BrewScribe is installed: Brew Day sends `HEAD /brewscribe/`
 and counts any answer but 404. CraftBeerPi answers 405 there, because it
 registers the dashboard for GET only and has no way to register HEAD. Keep the
 dashboard at `/brewscribe/`; `tests/test_cbpi_http.py` checks it.
+
+## Critique fixes (logger.14)
+
+An Impeccable design critique on 12 November 2026 scored the logger 24/40
+(`.impeccable/critique/`). Scott asked for all five issues and the minor notes,
+and chose **Past brews** for the saved-brews button and a silent BrewScribe
+that says "Sounds come from the Brew Day tab". What changed:
+
+- **The open stage comes first.** Earlier stages fold to one line each, showing
+  the values saved there with no cap. On load, on `#now` and when following
+  the recipe moves to a new step, the page scrolls so the open stage sits just
+  under the sticky top. Its title is BrewScribe's stage, "2 · Early mash", with
+  "CraftBeerPi step: Saccharification" under it, then "Saved here: pH 5.42,
+  2:28 PM. All on the server."
+- **Empty boxes are empty.** The example numbers are gone. The usual range is in
+  the label ("most mashes 5.3–5.5"), "Last saved here: 5.42, 2:28 PM" sits
+  above the boxes, and slider handles appear only once there's a value. Save
+  with every box empty says "Enter a volume, gravity or pH reading first" and
+  marks no box.
+- **Receipts in words.** A large receipt beside Save, naming the vessel and
+  stage: "✓ Saved · pH 5.42 in Mash Tun · Early mash · 2:28 PM · on the
+  server", or "◷ Saved on this device · … · sends when connected". Receipt
+  numbers appear only in Recent activity. When the server can't be reached, an
+  amber bar in the sticky top says so, with **Retry now**.
+- **Undo, Correct… and Withdraw.** For 10 seconds after a save, **Undo** takes
+  it back and puts the typed values back in their boxes if those are still
+  empty; then **Correct…** replaces it. Recent activity offers Correct… on each
+  standing entry of an open brew, and its dialog can also **Withdraw** one.
+  All of these add entries; nothing saved is edited or deleted (Scott, 12
+  November 2026). A replacement is final: withdrawing a correction doesn't
+  bring the original back. **Clear** moved to the far end of the save row; for
+  10 seconds after a clear, **Undo clear** takes its place.
+- **The alarm line** got Brew Day's icons and colours, an openable "N more
+  waiting" list, a greyed state when the link to Brew Day drops, "✓ recorded"
+  once a reminder's reading is saved, and Record on hop alerts. See
+  [Brew Day in its own tab](#brew-day-in-its-own-tab-logger11).
+- **Following the recipe** is said in words with one **Follow recipe** button,
+  and any stage you choose yourself is kept until CraftBeerPi's next step. Each
+  stage has one worksheet and one draft, however you reach it, including After
+  boil. A stage with nothing typed in it uses the gravity instrument and units
+  you chose last; typed numbers keep the ones they were typed with.
+- **Phones and narrow windows.** The stage's name stays pinned between Previous
+  and Next while the row above scrolls away; on a phone they're arrow buttons.
+  Buttons and boxes are 56 px tall (about 9 mm) on phones and touch tablets. In
+  the mash, pH comes before the acid form at every width. The alarm line is
+  compact on a phone, and the pinned Save row keeps to two lines: Save, Undo or
+  Correct…, and Clear; then where it goes, or the receipt in at most two lines.
+  On a short screen CraftBeerPi's message and that receipt get one line each.
+- **Amber means attention.** Guidance boxes, "Server clock not verified" and the
+  Finish button are no longer amber; a clock known to be out of sync still is.
+- **Smaller fixes:** Brix and Plato no longer show long decimals; recorded
+  recipe buttons read "✓ Recorded: …" and keep the cursor after a one-click
+  record; the pH sample-temperature label no longer wraps to three lines on a
+  monitor; the Bru'n Water source link is a full-size target; the Equipment
+  roles choices fit their boxes ("Automatic (no saved role)"); help text says
+  plainly what BrewScribe doesn't do ("BrewScribe never guesses a strength or
+  dose" rather than "No strength or dose is inferred"); the standalone
+  server no longer crashes while logging a request that timed out before it
+  was read.
+
+The report-related notes (the Finish confirmation box and the white report
+page) wait for the report work Scott deferred.
 
 ## Linked SG, Brix and Plato entry
 
@@ -1517,6 +1594,12 @@ Each entry carries `entry_id`, `kind`, `occurred_at`, `source_id`, and `data`.
 Manual `data.recipe_link_id` optionally references an accepted same-day
 confirmation, including a historical confirmation retained after unlink.
 It never reassigns older entries; queued confirmation must upload first.
+A volume, gravity, pH, addition or note entry may carry `data.replaces`: the
+`entry_id` of an earlier entry of the same kind in the same brew log, which it
+corrects. A `withdrawal` entry takes entries back with `data.withdraws`, a list
+of 1 to 100 distinct entry IDs of readings, additions or notes in the same log,
+and an optional `data.reason`. Both are checked when stored; neither changes
+the earlier entries, which stay in the log and the report.
 An HTTP acknowledgement means the whole batch was committed. Clients must
 retain their queue until acknowledgement and reuse the original IDs on retry.
 Conflicts return HTTP 409; clients must preserve the conflicting local entries

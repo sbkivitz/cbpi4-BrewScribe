@@ -4,26 +4,38 @@ description: A clear working journal for actual brew-day observations.
 colors:
   ink: "#e8eef3"
   muted: "#b6c3cf"
+  placeholder: "#8b9cad"
   accent: "#8cc2ff"
   action: "#1c5796"
+  action-hover: "#2a6fc0"
   on-action: "#ffffff"
   paper: "#0f161d"
   bar: "#0a1016"
   surface: "#17212b"
   surface-muted: "#1e2b37"
+  surface-hover: "#253545"
   face: "#030609"
   line: "#2a3b4b"
   control-line: "#6f8194"
   amber: "#fff1d2"
   amber-soft: "#3a2a06"
+  amber-line: "#ffb21e"
   error: "#ffc9c4"
   error-soft: "#2b1315"
+  error-line: "#ff4a4a"
+  alarm-red: "#6e1414"
 typography:
   display:
     fontFamily: '"Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Segoe UI", sans-serif'
     fontSize: "2rem"
     fontWeight: 700
     lineHeight: 1.2
+  alarm-title:
+    fontFamily: "{typography.display.fontFamily}"
+    fontSize: "1.25rem"
+    fontWeight: 700
+    lineHeight: 1.15
+    letterSpacing: ".06em"
   body:
     fontFamily: '"Barlow", "Segoe UI", system-ui, sans-serif'
     fontSize: "16px"
@@ -36,7 +48,34 @@ typography:
     fontSize: "1.5rem"
     fontWeight: 600
     lineHeight: 1.2
+  receipt:
+    fontSize: "1.1rem"
+    fontWeight: 600
+    lineHeight: 1.3
+  small:
+    fontSize: ".875rem"
+  caption:
+    fontSize: ".8rem"
+  scale:
+    eyebrow: ".75rem"
+    caption: ".8rem"
+    small-tight: ".85rem"
+    small: ".875rem"
+    guidance: ".9rem"
+    body: "1rem"
+    step-list: "1.05rem"
+    receipt: "1.1rem"
+    stage-name-bar: "1.15rem"
+    sample: "1.2rem"
+    alarm-title: "1.25rem"
+    nudge: "1.35rem"
+    heading: "1.4rem"
+    reading-monitor: "1.5rem"
+    title-phone: "1.65rem"
+    reading: "1.75rem"
+    display: "2rem"
 rounded:
+  track: "3px"
   control: "4px"
   notice: "5px"
   container: "6px"
@@ -51,6 +90,7 @@ components:
     textColor: "{colors.on-action}"
     rounded: "{rounded.control}"
     padding: ".65rem .75rem"
+    height: "46px; 56px on phones and touch tablets"
   button-secondary:
     backgroundColor: "{colors.surface-muted}"
     textColor: "{colors.ink}"
@@ -71,7 +111,24 @@ components:
   alarm-line:
     backgroundColor: "{colors.amber-soft}"
     textColor: "{colors.amber}"
-    padding: ".5rem 2rem"
+    border: "2px solid {colors.amber-line}"
+    padding: ".45rem 2rem"
+  alarm-line-error:
+    backgroundColor: "{colors.alarm-red}"
+    textColor: "#ffffff"
+    border: "2px solid {colors.error-line}"
+  offline-bar:
+    backgroundColor: "{colors.amber-soft}"
+    textColor: "{colors.amber}"
+    border: "0 0 2px {colors.amber-line}"
+  guidance:
+    backgroundColor: "{colors.surface-muted}"
+    textColor: "{colors.ink}"
+    border: "1px {colors.line}"
+    rounded: "{rounded.notice}"
+  receipt:
+    typography: "{typography.receipt}"
+    textColor: "{colors.accent}"
 ---
 
 # Design System: BrewScribe
@@ -85,9 +142,10 @@ connect the journal to the Brew Day dashboard. The chronology remains visible;
 one recording step is open at a time. Its readings, recipe quantities and notes
 remain the working content, not equipment controls or decorative statistics.
 
-Scott requested the shared theme on 10 November 2026. Its actual reference is
-`C:\src\personal\craftbeerpi4-ui-impeccable\DESIGN.md` and
-`proposal\brew-day.css`, rather than the older light worksheet proposal.
+Scott requested the shared theme on 10 November 2026. Its reference is Brew
+Day's current design record, `C:\src\personal\craftbeerpi4-ui-graphs\design\brewday\DESIGN.md`,
+with `brew-day.css` beside it (branch `brewday-graphs`). Earlier versions of
+this file pointed at `craftbeerpi4-ui-impeccable`, an older copy.
 
 This document records the implemented isolated preview. The human selected
 the chronological structure; visual details remain provisional for human review.
@@ -99,29 +157,54 @@ It does not authorize installation or claim an approved visual composition.
 - Distinct unsaved, local-save and server-receipt states.
 - Detailed setup and explanations subordinate to recording controls.
 
+**Decisions on record (Scott, 12 November 2026, after the Impeccable critique):**
+- The saved-brews button is **Past brews**.
+- BrewScribe makes no sounds. It says so: "Sounds come from the Brew Day tab".
+- A stage you choose yourself (Previous, Next, the step list, HLT treatments,
+  RECORD or a Brew Day link) is kept until CraftBeerPi moves to its next step;
+  then the recipe is followed again.
+- Saved entries are never edited or deleted. Undo, Correct… and Withdraw add
+  new entries that point at the old one; the report and summaries use the
+  latest standing value.
+
 ## Colors
 
 The palette shares Brew Day's slate surfaces, blue selection/action family,
-black input faces and amber warnings.
+black input faces, amber for attention and red for errors.
 
 ### Primary
 
 - **Blue:** selected navigation, save actions, links and focus indicators.
-  Filled actions use white text; links and focus use the lighter blue.
+  Filled actions use white text (`action`, lighter `action-hover` on hover);
+  links and focus use the lighter blue `accent`.
 
 ### Neutral
 
 - **Off-white:** ordinary text, readings and headings.
 - **Slate-tinted secondary text:** supporting labels and recorded-entry summaries.
+  Placeholder text, where any remains, uses the dimmer `placeholder` grey.
 - **Dark canvas, raised slate panels and black faces:** separate page, working
-  surfaces and editable observations.
+  surfaces and editable observations. Secondary buttons and the step list lift
+  to `surface-hover` on hover.
 - **Slate rules:** separate chronological steps and related field groups.
+- **Guidance boxes:** raised slate with a thin slate border, and no coloured
+  stripe down one side. Stage guidance, the
+  pH-reminder-is-off note, "Server clock not verified", the Start panel's
+  explanation and "Start a brew log above" use it.
 
 ### State
 
-- **Light amber on dark amber:** uncertainty, unrecorded fields and warnings.
-  Warning styling does not look like a successful receipt.
-- **Light red on dark red:** actual errors, with explicit corrective text.
+- **Amber is for things that need you:** a prompt or alarm waiting in Brew Day,
+  BrewScribe's server out of reach (the offline bar), unsaved fields and other
+  drafts, entries waiting to send, a recipe not being followed, a server clock
+  known to be out of sync, a reminder status that can't be read, and the
+  wrong-vessel warning. Text is light amber (`amber`) on dark amber
+  (`amber-soft`), edged in `amber-line`. Guidance, "clock not verified" and the
+  Finish button are not amber (the critique: amber everywhere stops meaning
+  anything).
+- **Light red on dark red:** actual errors, with explicit corrective text, edged
+  in `error-line`. A Brew Day error in the alarm line uses Brew Day's own
+  `alarm-red` with white text.
 - Do not borrow the dashboard's red PV / green SV semantics for manual pH,
   gravity or volume entry. BrewScribe does not operate the brewing equipment.
 
@@ -133,30 +216,65 @@ for headings and buttons. Brew Day's licensed font files are bundled under
 cached by the offline shell. Segoe UI / Arial Narrow remain loading fallbacks.
 The logger does not require a Google Fonts request or a live network.
 Step titles are bold and larger than field-group labels. Actual numbers use
-tabular numerals; display examples are short enough to fit the paired inputs.
+tabular numerals.
 
 The desktop reading scale is larger than body text, while independent sample
-temperatures remain visually secondary. Narrow-screen values retain the
-larger existing scale. Supporting copy uses the smaller body variant, not
+temperatures remain visually secondary. Narrow-screen values use a larger
+scale still (1.75rem). Supporting copy uses the smaller body variant, not
 smaller interactive controls.
+
+`style.css` uses 17 sizes. By role:
+
+| Role | Sizes |
+| --- | --- |
+| Stage title, page title | 2rem; 1.75rem (1.65rem on phones) |
+| Reading boxes | 1.75rem (1.5rem on a monitor); sample temperatures 1.2rem (1.1rem) |
+| Section headings | 1.4rem (h2); 1.2rem (reading-group legends) |
+| Alarm title | 1.25rem, capitals, `pH` kept lower-case |
+| Receipt, step list, stage name in the top bar | 1.1rem; 1.05–1.15rem |
+| Body, labels, buttons | 1rem; slider nudges 1.35rem |
+| Small text: guidance, errors, captions | .9rem, .875rem, .85rem |
+| Badges and tiny captions | .8rem; eyebrow .75rem |
+
+That is more sizes than a tight scale needs; merging .85/.875/.9rem and
+1.05/1.1/1.15rem is a later tidy-up, not a rule.
 
 ## Layout
 
 The page is bounded by a maximum width of `1440px`. Ordered step headings run
 vertically; an open panel contains a single shared recording editor. Earlier
-steps show short summaries of actual entries, not invented completion states.
+steps fold to one line each, with the values saved there (no count, no cap), not
+invented completion states.
+
+The open stage is the first thing seen: on load, on `#now`, and when the page
+follows the recipe to a new step, it scrolls to sit just under the sticky top,
+with the step before it as one line of context. Its title is BrewScribe's stage
+("2 · Early mash"), with "CraftBeerPi step: Saccharification" under it, then
+"Saved here: pH 5.42, 2:28 PM. All on the server." when anything is saved there.
 
 At `1001px` and above, three reading groups occupy the left of a `2.2fr / 1fr`
 working grid. The right contains explicit recipe additions, a visible note
 form, and manual additions. Routine guidance follows the actual input fields;
 HLT preparation and mash pH adjustment each keep shortcuts and their shared
 amount/Save form together. Initial salts are not promoted as mash adjustments.
-The HLT form has a local return-to-mash action. Detailed preferences and target
-explanations remain inside More rather than above the entry controls.
+The HLT form has a local return to the stage you came from. Detailed preferences
+and target explanations remain inside More rather than above the entry controls.
 
-Below the desktop boundary the work stacks vertically. The vessel and input
-jumps precede support material. At the `540px` boundary, compact navigation
-and intact short receipt labels accommodate the secondary phone use.
+Below the desktop boundary the work stacks in the same reading order as a
+monitor: stage notices, the vessel and input jumps, the readings, the note, then
+additions. In the mash that puts pH before the acid form ("Mash pH first, then
+acid actually added"). HLT preparation keeps its treatments first, since they
+are that stage's main work.
+
+At `1000px` and below, the top's first row (Current brew, Past brews, and
+Brew Day at the far right, not as a third equal cell) scrolls away. The stage
+row under it stays, with the stage's name between Previous stage and Next stage.
+At `540px` and below, Previous and Next become arrow buttons either side of the
+name (their words stay for screen readers) and the alarm line compacts (see
+below). The pinned Save row keeps to two lines: Save, its Undo or Correct…, and
+Clear (or Undo clear) at the far end; then where it goes, or the receipt in at
+most two lines. On a screen under `560px` tall, such as a phone on its side,
+CraftBeerPi's alarm message and that receipt get one line each.
 
 **The Current Work Rule.** Make the open step recognizable and keep its real
 controls exposed. Do not place essential current controls inside a closed
@@ -167,18 +285,20 @@ disclosure merely to reduce the page height.
 This is a flat working interface. Slate surfaces, spacing and thin rules
 separate the work; decorative shadows are not part of its vocabulary.
 Sticky navigation and the active form's save row have functional stacking
-levels. Only the form being edited receives the sticky secondary save action.
+levels. Only the form being edited receives the sticky secondary save action;
+Save readings then stops sticking but stays in place (no blank band).
 The navigation keeps Previous stage and Next stage visible while scrolling.
-When the Brew Day alarm line shows, it sticks with the navigation as one block.
-That block's measured height controls the save-row offset, including the
-two-row narrow-screen navigation.
+The offline bar and the Brew Day alarm line stick with the navigation as one
+block. That block's measured height, less the first row that scrolls away on
+narrow screens, sets the save row's offset.
 
 ## Shapes
 
 Controls use gently curved corners. Notices and secondary containers retain
 their own established corner sizes. The chronological list is separated by
-rules rather than a collection of nested cards. All visible interactive
-targets retain at least a `44px` height.
+rules rather than a collection of nested cards. Visible interactive targets are
+at least `44px` tall on a monitor. On phones and touch tablets they are `56px`,
+about 9 mm, for wet fingers (46px is about 7 mm on a phone).
 
 ## Components
 
@@ -186,51 +306,90 @@ targets retain at least a `44px` height.
 
 Primary save actions are blue with white text. Secondary choices use raised
 slate faces with light text. Quiet actions use underlined light-blue text,
-not unlabeled icons.
+not unlabeled icons; the one exception is the phone's Previous/Next arrows,
+which sit either side of the stage name they move between.
 Hover and visible keyboard focus preserve the distinction between an action
-and supporting text.
+and supporting text. Finish brew day is an ordinary secondary button; Withdraw,
+inside the Correct dialog, keeps an amber outline.
+
+A recipe addition already recorded reads "✓ Recorded: Magnum · 1.00 oz",
+greyed but focusable; pressing it again does nothing. After a one-click record
+the cursor stays on that button.
 
 ### Reading inputs
 
 Group labels identify volume, gravity and pH. Units stay beside the numeric
 fields; independent sample-temperature fields remain associated with their
 own readings. Fine adjustments follow the direct-entry inputs.
+Empty boxes stay empty: no example numbers that could pass for readings. A
+usual range goes in the label instead ("pH · most mashes 5.3–5.5", Bru'n
+Water's figure), and "Last saved here: 5.42, 2:28 PM" sits above the boxes.
+Slider handles stay hidden until there's a value to nudge.
+Where a reading group has less than about 340px (each third of a monitor), the
+sample temperature goes under its reading rather than squeezing its label.
 Gravity exposes SG, Brix and Plato in that keyboard and visual order, with
 consistent input sizes and one shared slider. The nearby status identifies the
 entered value and scale; calculated equivalents remain display-only. Longer
 conversion assumptions are available in a disclosure. An error in a linked
 field spans the gravity group rather than wrapping inside a narrow input column.
-Calculated SG uses exactly three decimal places. Manually entered originals
-retain their precision; formatting does not rewrite observations.
+Calculated SG uses exactly three decimal places; calculated Brix and Plato up
+to three, without trailing zeros.
+Manually entered originals retain their precision; formatting does not rewrite
+observations. Save with every box empty marks no box; it says "Enter a volume,
+gravity or pH reading first" and puts the cursor in the stage's first reading.
 
 ### Step navigation
 
 Each closed step has a keyboard-operable heading button with an associated
 panel and explicit expanded state. Opening a step exposes the same working
-editor without duplicating form controls. Previous/Next lives in the sticky
-app navigation, outside the long worksheet. It disappears while browsing or
-reviewing saved days, preserves per-stage drafts, and never advances CraftBeerPi.
+editor without duplicating form controls; each stage keeps one worksheet and
+one draft, however it was reached. Previous/Next lives in the sticky app
+navigation, outside the long worksheet. It disappears while browsing or
+reviewing saved days, preserves per-stage drafts, and never advances
+CraftBeerPi. Whether the page is following the recipe is said in words ("●
+Following the recipe", "Here until the recipe moves on", "Not following the
+recipe"), with one **Follow recipe** button to go back to it.
 
 ### Brew Day link and alarm line
 
-BrewScribe runs in its own tab beside Brew Day. **Brew Day ↗** ends the
-navigation as a secondary-button link, with a small caption under its name:
-checking…, no alarms, N waiting or not connected. It turns amber while anything
-is waiting. Name and caption take two lines, never three. It sits beside
-**Brew days**, the saved-day review; the arrow and caption carry the
-difference, and the shared word is provisional.
+BrewScribe runs in its own tab beside Brew Day. **Brew Day**, with Brew Day's
+own box-and-arrow "opens a tab" mark, ends the navigation as a secondary-button
+link, with a small caption under its name: checking…, no alarms, N waiting or
+not connected. It turns amber while anything is waiting. Name and caption take
+two lines, never three. It sits beside **Past brews**, the saved-day review.
 
 The alarm line sits directly under the navigation and shows one item at a time,
-in Brew Day's title-bar order: errors (red), then warnings and prompts (amber),
-followed by "N more waiting". The title is in the heading face, in capitals,
-then the message in body text. Actions sit at the right on desktop and share
-the full width on phones. **Record**, with the stage name beneath it, appears
-only for reminders that ask for a reading. **OK** hides an error or warning in
-this tab only. **Answer in Brew Day ↗** switches tabs; BrewScribe answers
-nothing itself. The line is announced once and never disappears on a timer.
-Hop alerts and Brew Day timers that run out arrive as prompts and show here
-the same way. The line is silent: Brew Day and the brewhouse monitor make the
-sounds.
+in Brew Day's title-bar order: errors (Brew Day's red), then warnings and
+prompts (amber), each with Brew Day's icon (a bell for a prompt, a triangle for
+a warning) and a 2px border. The title is in the heading face, in capitals with
+"pH" kept lower-case, then the message in body text. Actions sit at the right
+on desktop and share the full width on phones.
+
+- **Record**, with the stage name beneath it, appears for reminders that ask
+  for a reading. Once that reading is saved it becomes "✓ pH 5.42 recorded
+  2:28 PM": the prompt still waits in Brew Day, but there's nothing left to
+  record. With no brew in progress, Record goes to the Start panel and says why.
+- **Record** on a hop alert opens Boil (Before boil for first-wort hops) at that
+  hop's recipe button. It records nothing by itself.
+- **OK** hides an error or warning in this tab only.
+- **Answer in Brew Day** switches tabs; BrewScribe answers nothing itself.
+- "N more waiting: titles" is a full-width toggle that opens the list, each
+  item with its own Record or OK.
+- If the link to Brew Day drops, what was showing stays, greyed, under "Can't
+  see Brew Day's alarms since 2:41 PM", so an old prompt isn't taken for live.
+
+The line is announced once and never disappears on a timer. Hop alerts and
+Brew Day timers that run out arrive as prompts and show here the same way.
+The line is silent: Brew Day and the brewhouse monitor make the sounds, and the
+status line under the server's says "Sounds come from the Brew Day tab". On a
+phone the icon shrinks and CraftBeerPi's message is cut to three lines (one on
+a short screen); Brew Day shows all of it.
+
+### Offline bar
+
+When BrewScribe's server can't be reached, an amber bar in the sticky top says
+so, with **Retry now**: a save made then stays on this device until it's back,
+and isn't taken for one on the server.
 
 ### Notes
 
@@ -240,9 +399,18 @@ does not remain beside newly typed content.
 
 ### Receipts
 
-The compact state stays near the action, with the actual destination retained.
-Longer receipt details are ordinary readable text outside the sticky row.
-Short phone states remain intact rather than breaking inside a word.
+A large receipt sits beside Save, in words, naming the vessel, stage and time:
+"✓ Saved · pH 5.42 in Mash Tun · Early mash · 2:28 PM · on the server", or
+"◷ Saved on this device · pH 5.42 in Mash Tun · Early mash · 2:28 PM · sends
+when connected".
+For 10 seconds **Undo** sits beside it (it withdraws the entry and puts the
+typed values back if their boxes are still empty), then **Correct…**. Receipt
+numbers appear only in Recent activity, which also offers Correct… on each
+standing entry of an open brew and marks replaced and withdrawn ones. **Clear**
+sits at the far end of the save row, away from Save. For 10 seconds after a
+clear, **Undo clear** takes its place: there's nothing left to clear, and typing
+again brings Clear back. Short phone states remain intact rather than breaking
+inside a word.
 
 ## Do's and Don'ts
 
@@ -251,6 +419,7 @@ Short phone states remain intact rather than breaking inside a word.
 - **Do** distinguish current work from earlier recorded entries.
 - **Do** keep free-form notes visible in the open step.
 - **Do** keep uncertainty visible without making every explanation primary.
+- **Do** keep amber for what needs attention.
 
 ### Don't:
 - **Don't** use a saved-state appearance for unrecorded fields.
@@ -258,3 +427,5 @@ Short phone states remain intact rather than breaking inside a word.
 - **Don't** replace explicit recipe quantities with decorative metrics.
 - **Don't** hide the current form's essential controls to achieve density.
 - **Don't** answer or retire a Brew Day prompt from BrewScribe; only Brew Day does.
+- **Don't** put example numbers in empty reading boxes.
+- **Don't** edit or delete a saved entry; add a correction or a withdrawal.
