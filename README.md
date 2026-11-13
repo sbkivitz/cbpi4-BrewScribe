@@ -1361,6 +1361,28 @@ Scott's design notes on 13 November 2026, and what changed:
 Brew Day colours in the real CraftBeerPi; the browser suites check Change from a
 click and from the keyboard.
 
+## Choosing a stage during a refresh (logger.20)
+
+Found while testing logger.19 on 13 November 2026: choosing a stage could,
+rarely, leave the page on CraftBeerPi's step instead. Choosing a stage
+(Previous, Next, the step list, RECORD or a Brew Day link) switches the page,
+then writes the choice to the browser's storage. If the 15-second refresh, or a
+dropped connection, redrew the page between the two, that redraw still read
+"following the recipe" and went back to CraftBeerPi's step. The choice then
+arrived and held the page there, under "Here until the recipe moves on", and a
+reading saved then went to that stage. It had been possible since stage links
+arrived in logger.11.
+
+Now each choice is counted as its write starts, and a redraw that read storage
+before the latest choice leaves the stage alone; the redraw after the write
+follows the recipe from the chosen stage. Pause automatic following, Unlink
+recipe and the return from HLT treatments are counted the same way.
+
+`tests/browser_recipe_checks.js` forces that gap: it takes the page offline,
+which redraws at once, and presses Next in the same moment. Without the fix it
+fails every time, with the page held on First runnings; with it, Last runnings
+stays chosen through the next refresh.
+
 ## Linked SG, Brix and Plato entry
 
 The gravity group shows editable **SG**, **°Bx** and **°P** fields together.

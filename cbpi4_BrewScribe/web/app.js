@@ -46,6 +46,11 @@ let mashVessel, additionTargetSignature;
 let vesselListOpen = false, vesselListHome = "volume", vesselListContext = "";
 let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
+/* Counts stage choices (and pauses or unlinks of recipe following), each counted as its storage write starts. A redraw
+   notes it as its storage read starts, and the browser applies the two in that order, so a redraw that read before a
+   choice knows its copy is old and leaves the stage alone. Without this, the 15-second refresh could land between a
+   choice and its write, put the page back on CraftBeerPi's step and hold it there (13 Nov 2026). */
+let contextGeneration = 0;
 let expectedHops = [], expectedFinings = [], expectedHopContext = "";
 let reportView = {key: "", dayId: "", loaded: false, blocked: false, offline: false};
 let reportTimer;
@@ -760,6 +765,7 @@ async function chooseContext(prompt, stage, {bringIntoView = false, followRecipe
       else followAfterStep = recipeStepNow(live);
     }
   }
+  contextGeneration++;
   recordingPrompt = prompt ? {...prompt, ...(stage ? {measurement_stage: stage.id} : {}), dayId: selected} : undefined;
   manualStage = !prompt && stage ? {...stage, dayId: selected} : undefined;
   contextWarning = "";
@@ -1754,7 +1760,9 @@ function recipeForLog(state, day) {
   return {...recipe, steps: [...steps.values()]};
 }
 
-async function followConfirmedRecipe(state, day) {
+async function followConfirmedRecipe(state, day, generation) {
+  // A stage chosen since this redraw read storage stands; the redraw after its write follows the recipe from there.
+  if (generation !== contextGeneration) return;
   followingRecipe = false;
   followResumesAtNextStep = false;
   recipeFollowNotice = "";
@@ -2031,6 +2039,7 @@ function initializeSelectedDay(state) {
 
 async function render() {
   if (!db) return;
+  const generation = contextGeneration;
   const state = await localState(db);
   initializeSelectedDay(state);
   const day = state.days.find(item => item.day_id === selected);
@@ -2053,7 +2062,7 @@ async function render() {
   if (restoredDay !== selected) restoreContext(state);
   if (recordingPrompt && recordingPrompt.dayId !== selected) recordingPrompt = undefined;
   if (manualStage && manualStage.dayId !== selected) manualStage = undefined;
-  await followConfirmedRecipe(state, day);
+  await followConfirmedRecipe(state, day, generation);
   const dayCommands = state.commands.filter(command => command.dayId === selected);
   vessels = state.vessels || [];
   const recipe = recipeForLog(state, day);
@@ -3318,6 +3327,7 @@ $("water-return").addEventListener("click", () => run(async () => {
   if (!resume && previous.step && previous.recipeLinkId === activeRecipeLink?.entry_id) {
     followingStep = previous.step;
     const saved = (await localState(db)).selectedContexts[selected];
+    contextGeneration++;
     await rememberContext(db, selected, {stage_id: previous.stage?.id || "",
       prompt_id: previous.prompt?.prompt_id || "", recipe_step_id: previous.step.id,
       recipe_link_id: previous.recipeLinkId, follow_recipe: false,
@@ -3338,6 +3348,7 @@ $("stop-following").addEventListener("click", () => run(async () => {
   if (!activeRecipeLink?.recipe) throw new Error("Confirm a recipe before pausing its worksheet following.");
   stashDraft();
   const state = await localState(db), previous = state.selectedContexts[selected];
+  contextGeneration++;
   await rememberContext(db, selected, {
     stage_id: previous?.stage_id || recordingPrompt?.measurement_stage || manualStage?.id || "",
     prompt_id: previous?.prompt_id || recordingPrompt?.prompt_id || "",
@@ -3352,6 +3363,7 @@ $("unlink-recipe").addEventListener("click", () => run(async () => {
   if (!confirm("Unlink the recipe for future entries? Existing records keep their original association. This does not stop CraftBeerPi or change your saved recipe.")) return;
   stashDraft();
   await confirmRecipeLink(db, selected, {entry_id: uuid(), recipe: null});
+  contextGeneration++;
   activeRecipeLink = null;
   recordingPrompt = manualStage = followingStep = undefined;
   contextRecipeLinkId = "";

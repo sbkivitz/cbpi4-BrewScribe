@@ -224,6 +224,20 @@ export async function runRecipeCase(name) {
     await wait(() => currentStage() === "first_runnings", "Following did not resume at CraftBeerPi's next step after the save");
     saved = await context();
     check(saved.follow_recipe === true && !Object.hasOwn(saved, "follow_after_step"), "Resumed following kept the link's pause");
+    // A redraw that read storage just before a stage was chosen used to undo the choice: the 15-second refresh landed
+    // there, put the page back on CraftBeerPi's step and held it (13 Nov 2026). Going offline redraws at once, so Next
+    // lands in that gap every time.
+    window.dispatchEvent(new Event("offline"));
+    $("next-stage").click();
+    await wait(async () => currentStage() === "last_runnings" && (await context()).follow_after_step === "sparge",
+      "Next during a redraw didn't keep Last runnings until the step after Sparge");
+    window.dispatchEvent(new Event("online"));
+    await wait(synced, "BrewScribe didn't reconnect after the redraw check");
+    check(currentStage() === "last_runnings" && (await context()).follow_recipe === false,
+      "The next refresh took the page off the chosen Last runnings");
+    $("follow-current-step").click();
+    await wait(async () => currentStage() === "first_runnings" && (await context()).follow_recipe === true,
+      "Follow recipe didn't go back to First runnings");
     location.hash = "#stage=pre_boil";
     await wait(async () => currentStage() === "pre_boil" && !location.hash && (await context()).follow_after_step === "sparge",
       "The before-boil link did not wait for the step after Sparge");
