@@ -1,5 +1,5 @@
 const prefix = `brewscribe-shell-${encodeURIComponent(self.registration.scope)}-`;
-const cacheName = prefix + "0.1.0.dev36+logger.16";
+const cacheName = prefix + "0.1.0.dev37+logger.17";
 const assets = ["./", "./app.js", "./alarms.js", "./storage.js", "./math.js", "./vessels.js", "./recipe.js", "./style.css"];
 assets.push("./fonts/barlow.css", "./fonts/OFL-Barlow.txt", "./fonts/OFL-BarlowCondensed.txt");
 for (const font of ["Barlow-400", "Barlow-500", "Barlow-600",
