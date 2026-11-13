@@ -359,11 +359,17 @@ not connected. It turns amber while anything is waiting. Name and caption take
 two lines, never three. It sits beside **Past brews**, the saved-day review.
 
 The alarm line sits directly under the navigation and shows one item at a time,
-in Brew Day's title-bar order: errors (Brew Day's red), then warnings and
-prompts (amber), each with Brew Day's icon (a bell for a prompt, a triangle for
-a warning) and a 2px border. The title is in the heading face, in capitals with
-"pH" kept lower-case, then the message in body text. Actions sit at the right
-on desktop and share the full width on phones.
+in Brew Day's title-bar order, the most urgent first (Amber's rule for the
+brew-day screen, 12 November 2026): errors (Brew Day's red); then, in amber, a
+timer that has run out; what the brew waits on, a question sent as a warning
+(a hop to add, Resume brew?, the hold before the boil) or the current step's
+own question (the sparge's, a NotificationStep's); warnings without buttons;
+and last whatever holds nothing up, BrewScribe's reminders among them. Oldest
+first within each. So the two tabs show the same thing first, and a hop alert
+never waits behind a reminder. Each has Brew Day's icon (a bell for a prompt, a
+triangle for a warning) and a 2px border. The title is in the heading face, in
+capitals with "pH" kept lower-case, then the message in body text. Actions sit
+at the right on desktop and share the full width on phones.
 
 - **Record**, with the stage name beneath it, appears for reminders that ask
   for a reading. Once that reading is saved it becomes "✓ pH 5.42 recorded

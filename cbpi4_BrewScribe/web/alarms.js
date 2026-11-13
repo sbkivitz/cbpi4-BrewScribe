@@ -86,7 +86,7 @@ export function stageLink(hash, stageIds) {
 }
 
 export function emptyAlarms() {
-  return {connected: false, lostAt: null, prompts: [], notices: []};
+  return {connected: false, lostAt: null, step: "", prompts: [], notices: []};
 }
 // What was showing stays, marked as no longer live, with the time the link dropped (null if it never connected).
 export function alarmsDisconnected(state, now = Date.now()) {
@@ -97,14 +97,26 @@ const text = value => String(value ?? "").trim();
 export function shout(title) {
   return text(title).toUpperCase().replace(/\bPH\b/g, "pH");
 }
+// The current step as Brew Day reads it: the one running, else a stopped or failed one, else the next not started.
+function currentStep(steps) {
+  const first = statuses => steps.find(step => statuses.includes(step?.status));
+  return text((first(["A"]) ?? first(["S", "E"]) ?? first(["I"]))?.name);
+}
 
 /* One message from CraftBeerPi's /ws, the same ones Brew Day's title bar is built from. A prompt (a notification
    with buttons) stays until CraftBeerPi retires it: answered in Brew Day, or no longer needed. Errors and warnings
-   stay until dismissed here. Anything else returns the same state, so callers can skip redrawing. */
+   stay until dismissed here. The recipe's steps (sent as a page connects, and as they change) say which step is
+   current. Anything else returns the same state, so callers can skip redrawing. */
 export function alarmUpdate(state, message) {
   if (!message || typeof message !== "object") return state;
   const {topic} = message;
   if (topic === "connection/success") return state.connected ? state : {...state, connected: true, lostAt: null};
+  if (topic === "step_update" || topic === "mash_profile_update") {
+    const steps = topic === "step_update" ? message.data : message.data?.steps;
+    if (!Array.isArray(steps)) return state;
+    const step = currentStep(steps);
+    return step === state.step ? state : {...state, step};
+  }
   if (topic === "notification_waiting" || topic === "notification_retired") {
     const keep = topic === "notification_waiting"
       ? new Set((Array.isArray(message.data) ? message.data : []).map(String))
@@ -115,11 +127,11 @@ export function alarmUpdate(state, message) {
   // CraftBeerPi's own spelling of the topic.
   if (topic !== "notifiaction") return state;
   const id = text(message.id), title = text(message.title), body = text(message.message);
+  const tone = text(message.type).toLowerCase();
   if (Array.isArray(message.action) && message.action.length) {
     if (!id || state.prompts.some(prompt => prompt.id === id)) return state;
-    return {...state, prompts: [...state.prompts, {id, title, message: body}]};
+    return {...state, prompts: [...state.prompts, {id, title, message: body, type: tone}]};
   }
-  const tone = text(message.type).toLowerCase();
   if (tone !== "error" && tone !== "warning") return state;
   if (state.notices.some(notice => notice.tone === tone && notice.title === title && notice.message === body)) return state;
   const notice = {key: `${tone}:${id || `${title}\n${body}`}`, tone, title, message: body};
@@ -130,13 +142,24 @@ export function dismissNotice(state, key) {
   return notices.length === state.notices.length ? state : {...state, notices};
 }
 
-// In Brew Day's title-bar order: errors, then warnings, then prompts. A reminder that asks for a reading, or a hop
-// alert, has a target: the stage RECORD opens.
+// CraftBeerPi's words for a Brew Day timer that has run out (TimersController._finish), as Brew Day's screen reads them.
+const TIMER_RAN_OUT = /^The \d+(?::\d\d){1,2} timer has run out\.$/;
+/* In Brew Day's title-bar order, the most urgent first (Amber's rule for the brew-day screen, 12 Nov 2026), so both
+   tabs show the same thing first and a hop alert never waits behind a reminder. Oldest first within each:
+   CraftBeerPi's errors; a timer that has run out; what the brew waits on, a question sent as a warning or an error
+   (a hop to add, Resume brew?, the hold before the boil) or the current step's own (the sparge's, a NotificationStep's);
+   warnings without buttons; then everything else, which holds nothing up: BrewScribe's reminders, Check mash pH,
+   Brewing Complete. A reminder that asks for a reading, or a hop alert, has a target: the stage RECORD opens. */
 export function alarmQueue(state) {
+  const rank = prompt => TIMER_RAN_OUT.test(prompt.message) ? 0
+    : prompt.type === "warning" || prompt.type === "error" || (!!state.step && prompt.title === state.step) ? 1 : 2;
+  const prompts = state.prompts.map((prompt, index) => ({rank: rank(prompt), index, item: {...prompt,
+    key: `prompt:${prompt.id}`, tone: "prompt", target: reminderTarget(prompt.title) ?? hopTarget(prompt.title, prompt.message)}}))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index);
   return [
     ...state.notices.filter(notice => notice.tone === "error"),
+    ...prompts.filter(prompt => prompt.rank < 2).map(prompt => prompt.item),
     ...state.notices.filter(notice => notice.tone === "warning"),
-    ...state.prompts.map(prompt => ({...prompt, key: `prompt:${prompt.id}`, tone: "prompt",
-      target: reminderTarget(prompt.title) ?? hopTarget(prompt.title, prompt.message)})),
+    ...prompts.filter(prompt => prompt.rank === 2).map(prompt => prompt.item),
   ];
 }

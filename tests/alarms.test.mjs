@@ -54,7 +54,7 @@ test("a prompt stays until CraftBeerPi retires it or no longer lists it as waiti
   assert.equal(alarmUpdate(state, {topic: "connection/success"}).lostAt, null);
 });
 
-test("errors and warnings come first, are not repeated, and stay until dismissed; plain information is ignored", () => {
+test("errors come first; errors and warnings are not repeated, and stay until dismissed; plain information is ignored", () => {
   const warning = {topic: "notifiaction", id: "w1", type: "warning", title: "WARNING", message: "Sensor slow", action: []};
   let state = feed(prompt("p1", "Hop Alert"), warning, {...warning, id: "w2"},
     {topic: "notifiaction", id: "e1", type: "error", title: "ERROR", message: "Actor still on", action: []},
@@ -65,6 +65,38 @@ test("errors and warnings come first, are not repeated, and stay until dismissed
   state = dismissNotice(state, error.key);
   assert.deepEqual(alarmQueue(state).map(item => item.tone), ["warning", "prompt"]);
   assert.equal(dismissNotice(state, error.key), state);
+});
+
+// The recipe's steps as CraftBeerPi sends them on /ws, with each status in turn.
+const steps = (...statuses) => ["Mash Out", "Batch Sparge", "Boil Step"].map((name, index) => ({name, status: statuses[index]}));
+const ask = (id, title, type, message = "") => ({...prompt(id, title, message), type});
+
+test("the most urgent first, as Brew Day's title bar orders them, and oldest first within each", () => {
+  let state = feed({topic: "mash_profile_update", data: {basic: {}, steps: steps("A", "I", "I")}},
+    ask("r1", "BrewScribe: Check mash pH before mash-out", "info"), ask("r2", "Check mash pH", "info"),
+    {topic: "notifiaction", id: "w1", type: "warning", title: "Brew Steps", message: "Stop the step first.", action: []},
+    {topic: "step_update", data: steps("D", "A", "I")},
+    ask("r3", "BrewScribe: Check first runnings", "info"), ask("s1", "Batch Sparge", "info", "Start the runoff."),
+    ask("h1", "Hop Alert", "warning", "Please add Hop 1"), ask("t1", "Timer 1", "warning", "The 10:00 timer has run out."),
+    {topic: "notifiaction", id: "e1", type: "error", title: "ERROR", message: "Sensor has not reported.", action: []});
+  assert.deepEqual(alarmQueue(state).map(item => item.key),
+    ["error:e1", "prompt:t1", "prompt:s1", "prompt:h1", "warning:w1", "prompt:r1", "prompt:r2", "prompt:r3"]);
+  state = alarmUpdate(state, {topic: "step_update", data: steps("D", "D", "I")});
+  assert.deepEqual(alarmQueue(state).map(item => item.key).slice(-4), ["prompt:r1", "prompt:r2", "prompt:r3", "prompt:s1"],
+    "the sparge's question is no longer what the brew waits on once the sparge is over");
+});
+
+test("the current step is the one Brew Day means: running, else stopped or failed, else the next not started", () => {
+  const step = (...statuses) => alarmUpdate(emptyAlarms(), {topic: "step_update", data: steps(...statuses)}).step;
+  assert.equal(step("D", "A", "I"), "Batch Sparge");
+  assert.equal(step("D", "S", "I"), "Batch Sparge");
+  assert.equal(step("E", "I", "I"), "Mash Out");
+  assert.equal(step("D", "D", "I"), "Boil Step", "the boil held for the brewer");
+  assert.equal(step("D", "D", "D"), "");
+  const state = feed({topic: "step_update", data: steps("D", "A", "I")});
+  assert.equal(alarmUpdate(state, {topic: "step_update", data: steps("D", "A", "I")}), state,
+    "a timer's tick on the same step changes nothing, so the page doesn't redraw every second");
+  assert.equal(alarmUpdate(state, {topic: "step_update", data: {}}), state);
 });
 
 test("reminders that ask for a BrewScribe reading know their stage; other prompts don't", () => {

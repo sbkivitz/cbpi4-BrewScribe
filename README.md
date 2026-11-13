@@ -1076,8 +1076,9 @@ a prompt and never operates equipment.
 - BrewScribe opens a receive-only connection to CraftBeerPi's `/ws`, which
   carries the same messages Brew Day's title bar is built from. When Brew Day
   has an error, a warning or a prompt waiting, a line under the navigation
-  shows them one at a time: errors first (on Brew Day's red), then warnings,
-  then prompts (amber), with Brew Day's bell or triangle icon and a 2 px border.
+  shows them one at a time, in the order Brew Day's title bar shows them, with
+  Brew Day's bell or triangle icon and a 2 px border. See
+  [The alarm line's order](#the-alarm-lines-order-logger16).
   "N more waiting: …" names the rest and opens into a list, each with its own
   buttons. Each new one is announced once to screen readers. Nothing
   disappears on a timer. Plain information messages are not shown.
@@ -1232,6 +1233,30 @@ stay in Brew Day until you press OK on each or reset the recipe.
 
 `tests/test_native_checkpoints_core.py` checks STOP, START and NEXT on
 CraftBeerPi's own step controller.
+
+## The alarm line's order (logger.16)
+
+On 12 November 2026 Amber, who designs Brew Day, changed which question its
+title bar shows first: the most urgent, rather than the oldest. BrewScribe's
+alarm line follows the same order, so both tabs show the same thing first. It
+matters most on a phone, where BrewScribe may be in front and the Brew Day tab
+paused and silent: a hop alert or a timer that has run out no longer waits
+behind older reminders. The order, oldest first within each:
+
+1. CraftBeerPi's errors.
+2. A timer that has run out ("The 10:00 timer has run out.").
+3. What the brew waits on: a question CraftBeerPi sends as a warning or an
+   error (a hop to add, Resume brew?, the hold before the boil), or the current
+   step's own question, titled with the step's name (the sparge's SPARGE
+   STARTED, Whirlpool Hop's NEXT STEP).
+4. Warnings without buttons.
+5. Everything else, which holds nothing up: BrewScribe's reminders, Check mash
+   pH, Brewing Complete and other plugins' questions.
+
+The current step is Brew Day's: the one running, else a stopped or failed one,
+else the next not started. BrewScribe reads it from the recipe CraftBeerPi
+sends on `/ws` as the tab connects, and from its step updates after that.
+`tests/alarms.test.mjs` checks the order with the cases Brett saw at the sparge.
 
 ## Linked SG, Brix and Plato entry
 
