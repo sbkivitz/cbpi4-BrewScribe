@@ -355,6 +355,22 @@ export async function addEntries(db, dayId, entries) {
   });
 }
 
+/* Entries taken back by a later entry, as the server counts them (store.superseded_entries): a correction names the
+   entry it replaces, and Undo or Withdraw adds a "withdrawal" naming what it takes back. The log keeps them all
+   (Scott, 12 Nov 2026). Map of entry ID → {how: "replaced" | "withdrawn", by: the later entry}. */
+export function supersededEntries(entries) {
+  const gone = new Map();
+  const ordered = [...entries].sort((a, b) => !!a.pending - !!b.pending || (a.sequence ?? 0) - (b.sequence ?? 0));
+  for (const entry of ordered) {
+    const targets = entry.kind === "withdrawal" ? entry.data?.withdraws || []
+      : entry.data?.replaces ? [entry.data.replaces] : [];
+    for (const id of targets) {
+      if (!gone.has(id)) gone.set(id, {how: entry.kind === "withdrawal" ? "withdrawn" : "replaced", by: entry});
+    }
+  }
+  return gone;
+}
+
 export async function changeDay(db, dayId, kind) {
   return transact(db, ["days", "commands", "settings"], "readwrite", async tx => {
     const days = tx.objectStore("days");

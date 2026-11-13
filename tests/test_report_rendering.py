@@ -546,6 +546,28 @@ class ReportDownloadTests(unittest.TestCase):
             self.assertEqual(saved["recorded_entries"], [entry_id])
             self.assertFalse(any("unconfirmed" in warning for warning in summary["warnings"]))
 
+    def test_a_withdrawn_reading_no_longer_answers_its_checkpoint_but_a_correction_does(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = BrewDayStore(root / "test.sqlite3", clock=lambda: datetime(2026, 10, 30, 22, tzinfo=timezone.utc))
+            day = SummaryManager(store, root / "archives").start_day(name="Taken back")
+            store.observe_recipe({"name": "Porter recipe", "steps": [
+                {"id": "mash-step", "name": "Mash rest", "type": "MashStep", "status": "A", "props": {}},
+            ]})
+            prompt_id = store.recipe_prompts(day.day_id)[0]["prompt_id"]
+            reading = lambda value, **extra: Entry(str(uuid4()), "ph", "2026-10-30T21:59:00Z", "phone", {
+                "vessel": "Mash tun", "value": value, "recipe_prompt_id": prompt_id, **extra,
+            })
+            first = reading(5.42)
+            store.append(day.day_id, [first])
+            fixed = reading(5.24, replaces=first.entry_id)
+            store.append(day.day_id, [fixed])
+            self.assertEqual(store.recipe_prompts(day.day_id)[0]["recorded_entries"], [fixed.entry_id])
+            store.append(day.day_id, [Entry(str(uuid4()), "withdrawal", "2026-10-30T22:00:00Z", "phone", {
+                "withdraws": [fixed.entry_id],
+            })])
+            self.assertEqual(store.recipe_prompts(day.day_id)[0]["recorded_entries"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

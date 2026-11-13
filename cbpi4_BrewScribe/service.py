@@ -100,6 +100,12 @@ def _normalized_recipe(value):
     return normalized
 
 
+def _entry_reference(value, label):
+    if not isinstance(value, str) or _identifier(value) != value:
+        raise ValueError(f"{label} must be the entry's ID as BrewScribe wrote it")
+    return value
+
+
 def validate_manual_entry(value: dict) -> Entry:
     _object(
         value,
@@ -109,15 +115,17 @@ def validate_manual_entry(value: dict) -> Entry:
     if "source_clock" in value:
         validate_clock_context(value["source_clock"])
     kind, data = value["kind"], value["data"]
+    # A correction is a new entry naming the one it replaces; the log itself is never edited (Scott, 12 Nov 2026).
+    correction = {"replaces"}
     if kind == "volume":
         _object(
             data,
-            {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "unit", "temperature", "temperature_unit", "basis"},
+            {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "unit", "temperature", "temperature_unit", "basis"} | correction,
             {"vessel", "value", "unit"},
         )
         _text(data["vessel"], "Vessel")
         if _finite(data["value"], "Volume") < 0:
-            raise ValueError("Volume must be nonnegative")
+            raise ValueError("Volume can't be negative")
         if data["unit"] not in ("us_gal", "l"):
             raise ValueError("Volume unit must be us_gal or l")
         if "basis" in data and data["basis"] not in ("observed", "reference"):
@@ -130,7 +138,7 @@ def validate_manual_entry(value: dict) -> Entry:
                 "vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "instrument", "value", "scale", "temperature",
                 "temperature_unit", "calibration_temperature", "wort_correction_factor",
                 "temperature_compensation", "atc_range_confirmed",
-            },
+            } | correction,
             {"vessel", "instrument", "value", "scale"},
         )
         _text(data["vessel"], "Vessel")
@@ -164,19 +172,19 @@ def validate_manual_entry(value: dict) -> Entry:
             if instrument != "refractometer" or not isinstance(data["atc_range_confirmed"], bool):
                 raise ValueError("ATC range confirmation must be true or false for a refractometer")
     elif kind == "ph":
-        _object(data, {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "temperature", "temperature_unit"}, {"vessel", "value"})
+        _object(data, {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "temperature", "temperature_unit"} | correction, {"vessel", "value"})
         _text(data["vessel"], "Vessel")
         if not 0 <= _finite(data["value"], "pH") <= 14:
             raise ValueError("pH must be between 0 and 14")
         _temperature(data)
     elif kind == "note":
-        _object(data, {"text", "recipe_prompt_id", "recipe_link_id", "measurement_stage"}, {"text"})
+        _object(data, {"text", "recipe_prompt_id", "recipe_link_id", "measurement_stage"} | correction, {"text"})
         _text(data["text"], "Note", 4000)
     elif kind == "addition":
         _object(data, {
             "vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "name", "amount", "unit",
             "addition_type", "alpha_acid_percent", "quantity_input", "recipe_hop_key", "recipe_addition_key",
-        }, {"vessel", "name", "amount", "unit"})
+        } | correction, {"vessel", "name", "amount", "unit"})
         for field in ("vessel", "name", "unit"):
             _text(data[field], field)
         if _finite(data["amount"], "Addition amount") <= 0:
@@ -200,8 +208,22 @@ def validate_manual_entry(value: dict) -> Entry:
                 raise ValueError("Alpha acid percentage is only supported for hop additions")
             if not 0 <= _finite(data["alpha_acid_percent"], "Alpha acid percentage") <= 100:
                 raise ValueError("Alpha acid percentage must be between 0 and 100")
+    elif kind == "withdrawal":
+        # Undo, or Withdraw: takes back earlier entries without deleting them. They stay in the log and the report.
+        _object(data, {"withdraws", "reason"}, {"withdraws"})
+        targets = data["withdraws"]
+        if not isinstance(targets, list) or not 1 <= len(targets) <= 100:
+            raise ValueError("A withdrawal names between 1 and 100 entries")
+        for target in targets:
+            _entry_reference(target, "A withdrawn entry")
+        if len(set(targets)) != len(targets):
+            raise ValueError("A withdrawal names each entry once")
+        if "reason" in data:
+            _text(data["reason"], "Reason", 500)
     else:
-        raise ValueError("This endpoint accepts volume, gravity, pH, addition, and note entries")
+        raise ValueError("This endpoint accepts volume, gravity, pH, addition, note and withdrawal entries")
+    if "replaces" in data:
+        _entry_reference(data["replaces"], "The replaced entry")
     if "vessel_id" in data:
         _text(data["vessel_id"], "Vessel ID")
     if "recipe_prompt_id" in data:

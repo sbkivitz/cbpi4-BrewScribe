@@ -26,7 +26,7 @@ from .assets import Asset
 from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
 from .report import display_zone, render_report
-from .store import BrewDayStore, ConflictError, NotFoundError
+from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
 from .temperature_graphs import render_temperature_graphs
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 
@@ -310,6 +310,12 @@ class SummaryManager:
         groups = defaultdict(list)
         warnings = []
         calculations = []
+        # A replaced or withdrawn reading stays in the log but is left out of every calculation.
+        gone = superseded_entries(entries)
+        entries = [
+            entry for entry in entries
+            if getattr(entry, "entry_id", None) not in gone and entry.kind != "withdrawal"
+        ]
         for entry in entries:
             if entry.kind in {"ph", "gravity"} and isinstance(entry.data.get("temperature"), (int, float)):
                 temperature = entry.data["temperature"]

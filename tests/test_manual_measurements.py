@@ -6,8 +6,9 @@ from pathlib import Path
 from uuid import uuid4
 
 from cbpi4_BrewScribe.calculations import refractometer_estimate
+from cbpi4_BrewScribe.report import render_report
 from cbpi4_BrewScribe.service import APIError, BrewDayService
-from cbpi4_BrewScribe.store import BrewDayStore
+from cbpi4_BrewScribe.store import BrewDayStore, superseded_entries
 from cbpi4_BrewScribe.summary import SummaryManager
 
 
@@ -32,6 +33,60 @@ class ManualMeasurementTests(unittest.TestCase):
         self.assertEqual(response["entries"][0]["data"], entry["data"])
         self.assertEqual(self.store.get_day(self.day.day_id).recipe, {})
         self.assertEqual(self.service.handle("POST", self.target, {"entries": [entry]})[1], response)
+
+    def withdrawal(self, *targets):
+        return {**self.entry("withdrawal"), "data": {"withdraws": list(targets)}}
+
+    def test_correct_and_undo_add_entries_and_leave_the_originals_in_the_log(self):
+        # Scott, 12 Nov 2026: Correct... and Undo never edit the log; they add entries naming what they take back.
+        first, second = (self.entry("volume", value=value, unit="us_gal", measurement_stage="mash_start") for value in (7.5, 7.0))
+        ph = self.entry("ph", value=5.42, measurement_stage="mash_start")
+        self.service.handle("POST", self.target, {"entries": [first, second, ph]})
+        fixed = self.entry("volume", value=6.5, unit="us_gal", measurement_stage="mash_start", replaces=first["entry_id"])
+        undo = self.withdrawal(ph["entry_id"])
+        _, response = self.service.handle("POST", self.target, {"entries": [fixed, undo]})
+        self.assertEqual([entry["data"] for entry in response["entries"]], [fixed["data"], undo["data"]])
+        self.assertEqual(self.service.handle("POST", self.target, {"entries": [fixed, undo]})[1], response)
+        stored = self.store.entries(self.day.day_id)
+        self.assertTrue({first["entry_id"], ph["entry_id"]} <= {entry.entry_id for entry in stored})
+        self.assertEqual(superseded_entries(stored), {
+            first["entry_id"]: ("replaced", fixed["entry_id"]), ph["entry_id"]: ("withdrawn", undo["entry_id"]),
+        })
+        calculations, _ = SummaryManager._calculations(stored)
+        self.assertEqual([(item["from_volume"], item["to_volume"]) for item in calculations], [(7.0, 6.5)])
+
+    def test_corrections_and_withdrawals_must_name_a_reading_already_in_this_log(self):
+        ph = self.entry("ph", value=5.42)
+        self.service.handle("POST", self.target, {"entries": [ph]})
+        started = self.store.entries(self.day.day_id)[0].entry_id
+        for bad in (
+            self.withdrawal(str(uuid4())), self.withdrawal(), self.withdrawal(started),
+            self.withdrawal(ph["entry_id"], ph["entry_id"]), self.withdrawal(ph["entry_id"].upper()),
+            {**self.entry("withdrawal"), "data": {"withdraws": [ph["entry_id"]], "vessel": "Mash Tun"}},
+            self.entry("volume", value=7, unit="us_gal", replaces=ph["entry_id"]),
+            self.entry("ph", value=5.3, replaces=str(uuid4())),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(APIError):
+                self.service.handle("POST", self.target, {"entries": [bad]})
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 2)
+
+    def test_the_report_keeps_taken_back_entries_but_reads_only_the_ones_that_stand(self):
+        ph, wrong = self.entry("ph", value=5.42), self.entry("ph", value=4.2)
+        self.service.handle("POST", self.target, {"entries": [ph, wrong]})
+        self.service.handle("POST", self.target, {"entries": [
+            self.entry("ph", value=5.24, replaces=ph["entry_id"]), self.withdrawal(wrong["entry_id"]),
+        ]})
+        self.service.summaries.finish_day(self.day.day_id, "manual")
+        with zipfile.ZipFile(self.service.summaries.download(self.day.day_id).path) as archive:
+            summary = json.loads(archive.read("summary.json"))
+        page = render_report(summary, "")
+        overview = page[page.index('id="reading-overview"'):page.index("</section>", page.index('id="reading-overview"'))]
+        self.assertIn("5.24", overview)
+        self.assertNotIn("5.42", overview)
+        self.assertIn("Replaced by the correction at receipt #", page)
+        self.assertIn("Withdrawn at receipt #", page)
+        self.assertIn("Entries withdrawn", page)
+        self.assertEqual(page.count('class="entry superseded"'), 2)
 
     def test_strike_water_and_water_additions_keep_original_quantity_and_units(self):
         readings = [

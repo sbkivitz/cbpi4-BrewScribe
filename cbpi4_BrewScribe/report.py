@@ -12,6 +12,7 @@ from uuid import UUID
 
 from .temperature_graphs import GRAPH_STYLES
 from .recipe_reference import _VOLUMES, _MASSES, _number as _reference_number
+from .store import superseded_entries
 
 
 STAGES = {
@@ -280,11 +281,38 @@ def _recipe_links(summary):
 def _timeline(summary, zone):
     prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
     recipe_links = _recipe_links(summary)
+    # Corrections and withdrawals add entries; nothing is edited. Each side says where the other is.
+    by_id = {entry["entry_id"]: entry for entry in summary["entries"]}
+    gone = superseded_entries(summary["entries"])
+
+    def receipt(entry_id):
+        return f"receipt #{by_id[entry_id]['sequence']}" if entry_id in by_id else "an entry not in this report"
+
     cards = []
     for entry in summary["entries"]:
-        title, reading, extra = _event_content(entry, prompts)
+        if entry["kind"] == "withdrawal":
+            title, extra = "Entries withdrawn", [
+                "Taken back with Undo or Withdraw. They stay in this log, but readings and calculations leave them out.",
+            ]
+            reading = "; ".join(
+                f"{_event_content(by_id[target], prompts)[1]} ({receipt(target)})" if target in by_id else receipt(target)
+                for target in entry["data"].get("withdraws") or ()
+            )
+            if entry["data"].get("reason"):
+                extra.append(f"Reason: {entry['data']['reason']}")
+        else:
+            title, reading, extra = _event_content(entry, prompts)
+            extra = list(extra)
+            if entry["data"].get("replaces"):
+                extra.append(f"Corrects {receipt(entry['data']['replaces'])}.")
+        how = gone.get(entry["entry_id"])
+        if how:
+            extra.append(
+                f"{'Replaced by the correction at' if how[0] == 'replaced' else 'Withdrawn at'} {receipt(how[1])}. "
+                "Readings and calculations leave it out."
+            )
         cards.append(
-            f'<li class="entry"><p class="eyebrow">Receipt #{_escape(entry["sequence"])} · '
+            f'<li class="entry{" superseded" if how else ""}"><p class="eyebrow">Receipt #{_escape(entry["sequence"])} · '
             f'{_escape(_context(entry, prompts, recipe_links))}</p>'
             f'<h3>{_escape(title)}</h3><p class="reading">{_escape(reading)}</p>'
             + "".join(f"<p>{_escape(line)}</p>" for line in extra)
@@ -296,9 +324,13 @@ def _timeline(summary, zone):
 def _reading_overview(summary):
     prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
     recipe_links = _recipe_links(summary)
+    gone = superseded_entries(summary["entries"])
     cards = []
     for kind, label in (("volume", "Volume"), ("gravity", "Gravity"), ("ph", "pH")):
-        entry = next((entry for entry in reversed(summary["entries"]) if entry["kind"] == kind), None)
+        entry = next((
+            entry for entry in reversed(summary["entries"])
+            if entry["kind"] == kind and entry["entry_id"] not in gone
+        ), None)
         if entry is None:
             cards.append(f'<article class="reading-card"><h3>{label}</h3><p>Not recorded</p></article>')
             continue
@@ -484,6 +516,7 @@ dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.5rem 1rem}
 dt{font-weight:600}dd{margin:0}.timeline{list-style:none;padding:0}
 .entry,.calculation,.recipe-reference{background:white;border:1px solid #d5dbe3;border-radius:12px;padding:1rem;margin:1rem 0}
 .eyebrow,.event-time{font-size:.875rem;color:#48576a}.reading{font-size:1.15rem;font-weight:600}
+.entry.superseded{background:#f3f5f8}.entry.superseded .reading{text-decoration:line-through;color:#48576a}
 aside{border-left:4px solid #8a6413;background:#fff3cd;padding:1rem}aside h2{margin-top:0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.875rem}
 details{margin:1rem 0}summary{cursor:pointer;font-weight:600}

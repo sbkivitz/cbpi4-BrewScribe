@@ -25,8 +25,33 @@ class NotFoundError(LookupError):
 
 
 ENTRY_KINDS = frozenset(
-    {"volume", "gravity", "ph", "addition", "note", "sensor", "step", "equipment", "calibration"}
+    {"volume", "gravity", "ph", "addition", "note", "withdrawal", "sensor", "step", "equipment", "calibration"}
 )
+# What the brewer records by hand, and so what a correction or a withdrawal may refer to.
+MANUAL_KINDS = frozenset({"volume", "gravity", "ph", "addition", "note"})
+
+
+def superseded_entries(entries) -> dict:
+    """Entries taken back by a later entry: {entry_id: ("replaced" or "withdrawn", the later entry's ID)}.
+
+    The log is never edited (Scott, 12 Nov 2026). A correction is a new entry naming the one it replaces; Undo and
+    Withdraw add a "withdrawal" entry naming what they take back. All of them stay in the log and the report, but
+    readings, calculations and recipe checkpoints use neither a replaced nor a withdrawn entry. Takes stored entries
+    or their dictionaries.
+    """
+    gone = {}
+    for entry in entries:
+        kind, data, entry_id = (
+            (entry.get("kind"), entry.get("data"), entry.get("entry_id")) if isinstance(entry, dict)
+            else (getattr(entry, "kind", None), getattr(entry, "data", None), getattr(entry, "entry_id", None))
+        )
+        data = data or {}
+        if kind == "withdrawal":
+            for target in data.get("withdraws") or ():
+                gone.setdefault(target, ("withdrawn", entry_id))
+        elif kind in MANUAL_KINDS and data.get("replaces"):
+            gone.setdefault(data["replaces"], ("replaced", entry_id))
+    return gone
 
 
 def _text(value: str, label: str, limit: int = 128) -> str:
@@ -423,6 +448,7 @@ class BrewDayStore:
             ):
                 raise ConflictError("An entry ID was reused with different content")
             return self._entry(db, previous)
+        self._check_references(db, day_id, entry_id, entry)
         name = entry.data.get("name")
         if entry.kind == "addition" and isinstance(name, str) and re.search(r"\bwhir(?:l)?floc\b", name, re.IGNORECASE):
             if entry.data.get("addition_type") not in (None, "fining"):
@@ -451,6 +477,25 @@ class BrewDayStore:
         return self._entry(
             db, db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
         )
+
+    @staticmethod
+    def _check_references(db, day_id: str, entry_id: str, entry: Entry):
+        """A correction or a withdrawal must name readings, additions or notes already in the same brew log; a
+        correction, one of its own kind. Entries arrive in the order they were saved, so they always do."""
+        if entry.kind == "withdrawal":
+            targets, what = list(entry.data.get("withdraws") or ()), "Undo or Withdraw"
+        elif entry.kind in MANUAL_KINDS and "replaces" in entry.data:
+            targets, what = [entry.data["replaces"]], "A correction"
+        else:
+            return
+        for target in targets:
+            row = db.execute(
+                "SELECT kind FROM entries WHERE entry_id=? AND day_id=?", (target, day_id)
+            ).fetchone()
+            if row is None or row["kind"] not in MANUAL_KINDS or target == entry_id:
+                raise ValueError(f"{what} must refer to a reading, addition or note already in this brew log")
+            if entry.kind != "withdrawal" and row["kind"] != entry.kind:
+                raise ValueError("A correction must be the same kind of entry as the one it replaces")
 
     def _lifecycle(
         self, db, day_id: str, action: str, when: str,
@@ -812,13 +857,20 @@ class BrewDayStore:
 
     @staticmethod
     def _recipe_prompts(db, day_id):
+        manual = [
+            {"entry_id": row["entry_id"], "kind": row["kind"], "data": json.loads(row["data"])}
+            for row in db.execute(
+                "SELECT entry_id, kind, data FROM entries WHERE day_id=? AND kind IN "
+                "('volume', 'gravity', 'ph', 'addition', 'note', 'withdrawal') ORDER BY sequence",
+                (day_id,),
+            )
+        ]
+        # A withdrawn reading no longer answers its checkpoint; a correction answers it in its place.
+        gone = superseded_entries(manual)
         recorded = {}
-        for entry in db.execute(
-            "SELECT entry_id, data FROM entries WHERE day_id=? AND kind IN ('volume', 'gravity', 'ph', 'addition', 'note') ORDER BY sequence",
-            (day_id,),
-        ):
-            prompt_id = json.loads(entry["data"]).get("recipe_prompt_id")
-            if prompt_id:
+        for entry in manual:
+            prompt_id = entry["data"].get("recipe_prompt_id")
+            if prompt_id and entry["kind"] in MANUAL_KINDS and entry["entry_id"] not in gone:
                 recorded.setdefault(prompt_id, []).append(entry["entry_id"])
         boundaries = [
             row["sequence"] for row in db.execute(
