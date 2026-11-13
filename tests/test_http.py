@@ -1,5 +1,7 @@
 import http.client
 import json
+import socket
+import sys
 import tempfile
 import threading
 import unittest
@@ -124,6 +126,16 @@ class HTTPTests(unittest.TestCase):
                 self.assertIn("timeout", json.loads(response.read())["error"])
         finally:
             connection.close()
+
+    def test_connection_that_sends_nothing_times_out_and_is_logged_without_an_error(self):
+        errors = []
+        self.server.handle_error = lambda *_args: errors.append(sys.exc_info()[1])
+        with patch("cbpi4_BrewScribe.__main__.REQUEST_TIMEOUT_SECONDS", 0.1), \
+                self.assertLogs("cbpi4_BrewScribe.__main__", level="INFO") as logs, \
+                socket.create_connection(("127.0.0.1", self.port), timeout=2) as client:
+            self.assertEqual(client.recv(1), b"")
+        self.assertEqual(errors, [])
+        self.assertIn("INFO:cbpi4_BrewScribe.__main__:- -", logs.output)
 
     def test_validation_overflow_returns_json_instead_of_dropping_the_connection(self):
         start = {"day_id": str(uuid4()), "started_at": "2026-10-25T20:00:00Z"}

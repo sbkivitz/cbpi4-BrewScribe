@@ -173,8 +173,10 @@ class Handler(BaseHTTPRequestHandler):
         self._handle(True)
 
     def log_message(self, fmt, *args):
-        # Avoid writing user-entered query strings or measurements to access logs.
-        logger.info("%s %s", self.command, urlsplit(self.path).path)
+        # Avoid writing user-entered query strings or measurements to access logs. A request that timed out
+        # before its first line was read has no method or path yet.
+        path = urlsplit(getattr(self, "path", "") or "").path
+        logger.info("%s %s", getattr(self, "command", None) or "-", path or "-")
 
 
 def main():
