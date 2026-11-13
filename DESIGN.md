@@ -377,7 +377,9 @@ at the right on desktop and share the full width on phones.
   record. With no brew in progress, Record goes to the Start panel and says why.
 - **Record** on a hop alert opens Boil (Before boil for first-wort hops) at that
   hop's recipe button. It records nothing by itself.
-- **OK** hides an error or warning in this tab only.
+- **OK** hides an error or warning in this tab only. An OK in Brew Day takes
+  it, and its copies in the same words, out of BrewScribe too, even from a tab
+  that was asleep when the OK came (logger.18).
 - **Answer in Brew Day** switches tabs; BrewScribe answers nothing itself.
 - "N more waiting: titles" is a full-width toggle that opens the list, each
   item with its own Record or OK.

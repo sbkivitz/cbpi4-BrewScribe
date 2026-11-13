@@ -12,14 +12,21 @@ gravity with the sample temperature dragged on its slider, click Save, and reloa
 BrewScribe's server returns it. Every check that fails is listed, in a brewer's words, so one run shows everything that
 would go wrong for him.
 
+A third test raises two copies of a warning and an error in that CraftBeerPi, OKs the warning as Brew Day's OK does, and
+checks that the warning leaves BrewScribe while the error stays (Scott, 13 Nov 2026). It then takes the tab offline, as
+a sleeping phone is, OKs a later warning, and checks that warning has gone once the tab is back online. It needs a
+CraftBeerPi that tells pages what was OK'd (Brett's core 165097e); with one that doesn't, it is skipped and says why.
+
 It needs the CraftBeerPi environment on the path, as the other host tests do, and Microsoft Edge or Chrome. Without them
 it is skipped and says why, unless BREWSCRIBE_REQUIRE_BROWSER_TEST=1 makes that a failure; release builds set it.
-BREWSCRIBE_BUILD_UNDER_TEST names a wheel or folder to test instead of this checkout. BREWSCRIBE_TEST_ARTIFACTS names a
-folder to keep a screenshot and CraftBeerPi's log in. BREWSCRIBE_TEST_BROWSER names the browser to use.
+BREWSCRIBE_BUILD_UNDER_TEST names a wheel or folder to test instead of this checkout. BREWSCRIBE_TEST_CRAFTBEERPI names
+the CraftBeerPi checkout to run instead of the one on the path. BREWSCRIBE_TEST_ARTIFACTS names a folder to keep
+screenshots and CraftBeerPi's logs in. BREWSCRIBE_TEST_BROWSER names the browser to use.
 """
 
 import asyncio
 import base64
+import contextlib
 import importlib.util
 import json
 import os
@@ -74,6 +81,45 @@ web.run_app = lambda app, **options: run_app(app, **dict(options, host="127.0.0.
 from cbpi.cli import main
 sys.exit(main())
 """
+
+# Test-only, loaded only by the warning test: raises a plain warning or error the way a sensor or kettle does, and
+# drops every page's /ws link, as a phone's sleep or a Wi-Fi blip does. Never part of a BrewScribe build.
+HELPER = '''import asyncio
+
+from aiohttp import web
+from cbpi.api.dataclasses import NotificationType
+
+
+def setup(cbpi):
+    async def notify(request):
+        body = await request.json()
+        kind = NotificationType.ERROR if body.get("type") == "error" else NotificationType.WARNING
+        return web.json_response({"id": cbpi.notification.notify(body["title"], body["message"], kind)})
+
+    async def drop_pages(request):
+        pages = list(cbpi.ws._clients)
+        for page in pages:
+            # Without waiting for the page's reply: a page that is offline never sends one.
+            asyncio.ensure_future(page.close())
+        return web.json_response({"dropped": len(pages)})
+
+    cbpi.app.router.add_post("/brewscribe-test/notify", notify)
+    cbpi.app.router.add_post("/brewscribe-test/drop-pages", drop_pages)
+'''
+
+
+def craftbeerpi_core():
+    """The CraftBeerPi checkout to run: BREWSCRIBE_TEST_CRAFTBEERPI, else the one on the path."""
+    named = os.environ.get("BREWSCRIBE_TEST_CRAFTBEERPI")
+    return Path(named) if named else Path(importlib.util.find_spec("cbpi").origin).parents[1]
+
+
+def tells_pages_what_was_seen(core):
+    """Whether this CraftBeerPi tells pages about a warning OK'd in Brew Day (Brett's core 165097e, 13 Nov 2026)."""
+    try:
+        return "notification_seen" in (core / "cbpi" / "controller" / "notification_controller.py").read_text(encoding="utf-8")
+    except OSError:
+        return False
 
 
 def find_browser():
@@ -150,8 +196,8 @@ async def until(check, seconds):
 class CraftBeerPiHost:
     """CraftBeerPi itself, run by `cbpi setup` and `cbpi start`, in a folder and on a port of the test's own."""
 
-    def __init__(self, root, build):
-        self.root, self.build = root, build
+    def __init__(self, root, build, core=None, helper=False):
+        self.root, self.build, self.core, self.helper = root, build, core, helper
         self.config = root / "config"
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
@@ -161,18 +207,32 @@ class CraftBeerPiHost:
 
     def _environment(self):
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
-        # The build under test first, so CraftBeerPi loads it rather than any BrewScribe installed beside CraftBeerPi.
-        paths = [str(self.build)]
+        startup = self.root / "startup"
+        startup.mkdir(exist_ok=True)
+        if sys.platform == "win32":
+            (startup / "sitecustomize.py").write_text(WMI_SKIP, encoding="utf-8")
+        # CraftBeerPi loads a plugin only if it can read its installed version, which a source folder doesn't have.
+        if not any(self.build.glob("cbpi4_brewscribe-*.dist-info")):
+            self._dist_info(startup, "cbpi4_BrewScribe", build_version(self.build))
+        if self.helper:
+            package = startup / "cbpi4_brewscribe_browser_test"
+            package.mkdir(exist_ok=True)
+            (package / "__init__.py").write_text(HELPER, encoding="utf-8")
+            self._dist_info(startup, "cbpi4_brewscribe_browser_test", "0.0.0")
+        # The build under test before CraftBeerPi's own folders, so CraftBeerPi loads it rather than any BrewScribe
+        # installed beside CraftBeerPi.
+        paths = [str(startup), str(self.build)] + ([str(self.core)] if self.core else [])
         for name in ("cbpi", "aiohttp"):
             paths.append(str(Path(importlib.util.find_spec(name).origin).parents[1]))
-        if sys.platform == "win32":
-            startup = self.root / "startup"
-            startup.mkdir(exist_ok=True)
-            (startup / "sitecustomize.py").write_text(WMI_SKIP, encoding="utf-8")
-            paths.insert(0, str(startup))
         inherited = [path for path in env.get("PYTHONPATH", "").split(os.pathsep) if path]
         env["PYTHONPATH"] = os.pathsep.join(paths + inherited)
         return env
+
+    @staticmethod
+    def _dist_info(folder, name, version):
+        info = folder / f"{name.lower()}-{version}.dist-info"
+        info.mkdir(exist_ok=True)
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8")
 
     def _command(self, *arguments):
         return [sys.executable, "-c", LAUNCH, "-c", str(self.config), *arguments]
@@ -710,6 +770,96 @@ class BrewDay:
             self.expect(False, f"After a reload, Recent activity doesn't show the three readings on the server: {shown}.")
 
 
+class BrewDayAlarms:
+    """A warning OK'd in Brew Day must go from BrewScribe too (Scott, 13 Nov 2026), even from a tab that was asleep."""
+
+    WARNING = "BrewScribe test: Mash Temp has not reported."
+    LATER = "BrewScribe test: HLT Temp has not reported."
+    ERROR = "BrewScribe test: Boil Heater is still on."
+
+    def __init__(self, tab, host):
+        self.tab, self.host = tab, host
+        self.problems = []
+
+    def expect(self, ok, problem):
+        if not ok:
+            self.problems.append(problem)
+        return bool(ok)
+
+    def _post(self, path, body=None):
+        request = urllib.request.Request(self.host.base + path, data=json.dumps(body or {}).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            return error.code, None
+        except (OSError, ValueError) as error:
+            return None, str(error)
+
+    async def raise_alarm(self, kind, title, message):
+        status, body = await asyncio.to_thread(self._post, "/brewscribe-test/notify",
+                                               {"type": kind, "title": title, "message": message})
+        if status != 200:
+            raise RuntimeError(f"CraftBeerPi didn't raise the test {kind} ({status})")
+        return body["id"]
+
+    async def ok_in_brew_day(self, notification_id):
+        """What Brew Day's OK on a plain warning or error sends."""
+        return await asyncio.to_thread(self._post, f"/notification/{notification_id}/seen")
+
+    async def showing(self, message, seconds=10):
+        return await self.tab.wait("(message) => { const line = document.getElementById('cbpi-alarm');"
+                                   " return !line.hidden && line.textContent.includes(message); }", seconds, message)
+
+    async def gone(self, message, seconds=10):
+        return await self.tab.wait("(message) => { const line = document.getElementById('cbpi-alarm');"
+                                   " return line.hidden || !line.textContent.includes(message); }", seconds, message)
+
+    async def network(self, online):
+        await self.tab.send("Network.emulateNetworkConditions", offline=not online, latency=0,
+                            downloadThroughput=-1, uploadThroughput=-1)
+
+    async def walk(self):
+        tab = self.tab
+        if not await tab.open(f"{self.host.base}/brewscribe/"):
+            raise AssertionError("BrewScribe's page didn't load from CraftBeerPi")
+        watching = await tab.wait("() => ['clear', 'waiting'].includes(document.getElementById('brew-day-link').dataset.state)", 20)
+        if not self.expect(watching, "BrewScribe never connected to CraftBeerPi's alarms."):
+            return self.problems
+        first = await self.raise_alarm("warning", "Sensor", self.WARNING)
+        copy = await self.raise_alarm("warning", "Sensor", self.WARNING)
+        await self.raise_alarm("error", "Kettle", self.ERROR)
+        self.expect(await self.showing(self.WARNING) and await self.showing(self.ERROR),
+                    "BrewScribe didn't show the warning and the error CraftBeerPi raised.")
+        status, body = await self.ok_in_brew_day(first)
+        self.expect(status == 200 and body == {"retired": [first, copy]},
+                    f"Brew Day's OK didn't retire the warning and its copy: {status} {body}.")
+        self.expect(await self.gone(self.WARNING, 5),
+                    "The warning OK'd in Brew Day is still waiting in BrewScribe.")
+        self.expect(await self.showing(self.ERROR, 1), "The error, not OK'd anywhere, left BrewScribe too.")
+
+        # A tab asleep (or a phone off Wi-Fi) when Brew Day's OK comes: no message reaches it.
+        later = await self.raise_alarm("warning", "Sensor", self.LATER)
+        self.expect(await self.showing(self.LATER), "BrewScribe didn't show the second warning.")
+        await self.network(online=False)
+        await asyncio.to_thread(self._post, "/brewscribe-test/drop-pages")
+        asleep = await tab.wait("() => document.getElementById('cbpi-alarm').dataset.stale === 'true'", 20)
+        if self.expect(asleep, "BrewScribe didn't notice its link to Brew Day's alarms had dropped."):
+            status, _ = await self.ok_in_brew_day(later)
+            self.expect(status == 200, f"Brew Day's OK on the second warning failed ({status}).")
+            await self.network(online=True)
+            self.expect(await self.gone(self.LATER, 40),
+                        "After waking, BrewScribe still shows a warning OK'd in Brew Day while it was asleep.")
+            self.expect(await tab.wait("() => document.getElementById('cbpi-alarm').dataset.stale === 'false'", 5),
+                        "BrewScribe didn't reconnect to Brew Day's alarms after waking.")
+            self.expect(await self.showing(self.ERROR, 1), "The error, not OK'd anywhere, went away while asleep.")
+        else:
+            await self.network(online=True)
+        self.expect(not tab.errors, "The page hit script errors: " + " | ".join(tab.errors[:3]))
+        return self.problems
+
+
 @unittest.skipIf(aiohttp is None, "Needs aiohttp from the CraftBeerPi environment")
 class InstalledBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def test_on_a_laptop_a_brewer_saves_readings_in_the_real_craftbeerpi_without_logging_in(self):
@@ -718,18 +868,45 @@ class InstalledBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def test_on_a_phone_a_brewer_saves_readings_in_the_real_craftbeerpi_without_logging_in(self):
         await self.brew_day("phone")
 
+    async def test_a_warning_okd_in_brew_day_goes_from_brewscribe_too_even_from_a_tab_that_was_asleep(self):
+        await self.require()
+        core = craftbeerpi_core()
+        if not tells_pages_what_was_seen(core):
+            self.skipTest(f"The CraftBeerPi at {core} can't tell pages a warning was OK'd in Brew Day: that is Brett's"
+                          " core 165097e, on brewday-graphs until it is released. Set BREWSCRIBE_TEST_CRAFTBEERPI to"
+                          r" C:\src\personal\craftbeerpi4-graphs to test it.")
+        async with self.real_craftbeerpi("laptop", "alarms", core=core, helper=True) as (host, tab, version):
+            problems = await BrewDayAlarms(tab, host).walk()
+        if problems:
+            self.fail(f"Warnings OK'd in Brew Day, with BrewScribe {version} in the real CraftBeerPi at {core}:\n"
+                      + "\n".join(f"{number}. {problem}" for number, problem in enumerate(problems, 1)))
+
     async def brew_day(self, screen):
+        await self.require()
+        core = craftbeerpi_core()
+        async with self.real_craftbeerpi(screen, screen, core=core) as (host, tab, version):
+            problems = await BrewDay(tab, host, version).walk()
+        if problems:
+            size = SCREENS[screen]
+            self.fail(f"Brew day on a {screen} ({size['width']}x{size['height']}) with BrewScribe {version} in the real"
+                      f" CraftBeerPi at {core}, no login:\n"
+                      + "\n".join(f"{number}. {problem}" for number, problem in enumerate(problems, 1)))
+
+    async def require(self):
         missing = await asyncio.to_thread(missing_requirements)
         if missing:
             message = f"Needs {', '.join(missing)}. Run the tests with the CraftBeerPi environment on PYTHONPATH."
             if REQUIRED:
                 self.fail(message)
             self.skipTest(message)
+
+    @contextlib.asynccontextmanager
+    async def real_craftbeerpi(self, screen, name, core=None, helper=False):
+        """CraftBeerPi and a browser of the test's own, both gone afterwards; kept evidence goes under `name`."""
         root = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="brewscribe-browser-test-"))
         self.addCleanup(remove_folder, root)
         build = await asyncio.to_thread(build_under_test, root)
-        version = build_version(build)
-        host, browser = CraftBeerPiHost(root, build), HeadlessBrowser(root)
+        host, browser = CraftBeerPiHost(root, build, core, helper), HeadlessBrowser(root)
         self.addCleanup(host.stop)
         self.addCleanup(browser.stop)
         # Both start together; neither is left running if the other fails, since the cleanups wait for both.
@@ -739,21 +916,20 @@ class InstalledBrowserTests(unittest.IsolatedAsyncioTestCase):
                 raise outcome
         async with aiohttp.ClientSession() as session:
             devtools = await DevTools.connect(session, browser.endpoint)
+            tab = None
             try:
                 tab = await devtools.tab(SCREENS[screen])
-                problems = await BrewDay(tab, host, version).walk()
-                if ARTIFACTS:
+                yield host, tab, build_version(build)
+            finally:
+                if ARTIFACTS and tab:
                     folder = Path(ARTIFACTS)
                     folder.mkdir(parents=True, exist_ok=True)
-                    await tab.screenshot(folder / f"brewscribe-{screen}-after-reload.png")
-                    (folder / f"craftbeerpi-{screen}.log").write_text(host.log_tail(10 ** 7), encoding="utf-8")
-            finally:
+                    try:
+                        await tab.screenshot(folder / f"brewscribe-{name}.png")
+                    except (RuntimeError, ConnectionError, TimeoutError):
+                        pass
+                    (folder / f"craftbeerpi-{name}.log").write_text(host.log_tail(10 ** 7), encoding="utf-8")
                 await devtools.close()
-        if problems:
-            size = SCREENS[screen]
-            self.fail(f"Brew day on a {screen} ({size['width']}x{size['height']}) with BrewScribe {version} in the real"
-                      " CraftBeerPi, no login:\n"
-                      + "\n".join(f"{number}. {problem}" for number, problem in enumerate(problems, 1)))
 
 
 if __name__ == "__main__":

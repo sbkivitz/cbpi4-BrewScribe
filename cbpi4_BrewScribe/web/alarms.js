@@ -18,6 +18,8 @@ export const REMINDER_TARGETS = Object.freeze({
 export const LINK_FOCUS = Object.freeze(["ph", "gravity", "volume", "note"]);
 // Errors and warnings kept for the brewer to dismiss, as Brew Day keeps them.
 const KEPT_NOTICES = 10;
+// The copies of one warning a line remembers, as CraftBeerPi remembers the last 100 seen.
+const REMEMBERED_COPIES = 100;
 
 export function reminderTarget(title) {
   return Object.hasOwn(REMINDER_TARGETS, title) ? REMINDER_TARGETS[title] : null;
@@ -105,8 +107,8 @@ function currentStep(steps) {
 
 /* One message from CraftBeerPi's /ws, the same ones Brew Day's title bar is built from. A prompt (a notification
    with buttons) stays until CraftBeerPi retires it: answered in Brew Day, or no longer needed. Errors and warnings
-   stay until dismissed here. The recipe's steps (sent as a page connects, and as they change) say which step is
-   current. Anything else returns the same state, so callers can skip redrawing. */
+   stay until dismissed here, or OK'd in Brew Day. The recipe's steps (sent as a page connects, and as they change) say
+   which step is current. Anything else returns the same state, so callers can skip redrawing. */
 export function alarmUpdate(state, message) {
   if (!message || typeof message !== "object") return state;
   const {topic} = message;
@@ -117,12 +119,16 @@ export function alarmUpdate(state, message) {
     const step = currentStep(steps);
     return step === state.step ? state : {...state, step};
   }
+  if (topic === "notification_seen") {
+    return retireNotices(state, new Set((Array.isArray(message.data) ? message.data : []).map(String)));
+  }
   if (topic === "notification_waiting" || topic === "notification_retired") {
     const keep = topic === "notification_waiting"
       ? new Set((Array.isArray(message.data) ? message.data : []).map(String))
       : null;
     const prompts = state.prompts.filter(prompt => keep ? keep.has(prompt.id) : prompt.id !== String(message.id ?? ""));
-    return prompts.length === state.prompts.length ? state : {...state, prompts};
+    const next = prompts.length === state.prompts.length ? state : {...state, prompts};
+    return keep ? next : retireNotices(next, new Set([text(message.id)].filter(Boolean)));
   }
   // CraftBeerPi's own spelling of the topic.
   if (topic !== "notifiaction") return state;
@@ -133,9 +139,36 @@ export function alarmUpdate(state, message) {
     return {...state, prompts: [...state.prompts, {id, title, message: body, type: tone}]};
   }
   if (tone !== "error" && tone !== "warning") return state;
-  if (state.notices.some(notice => notice.tone === tone && notice.title === title && notice.message === body)) return state;
-  const notice = {key: `${tone}:${id || `${title}\n${body}`}`, tone, title, message: body};
+  // A repeat in the same words is shown once, as Brew Day shows it, but its id is kept: an OK there retires each copy.
+  const same = state.notices.findIndex(notice => notice.tone === tone && notice.title === title && notice.message === body);
+  if (same >= 0) {
+    const notice = state.notices[same];
+    if (!id || notice.ids.includes(id)) return state;
+    const notices = [...state.notices];
+    notices[same] = {...notice, ids: [...notice.ids, id].slice(-REMEMBERED_COPIES)};
+    return {...state, notices};
+  }
+  const notice = {key: `${tone}:${id || `${title}\n${body}`}`, tone, title, message: body, ids: id ? [id] : []};
   return {...state, notices: [...state.notices, notice].slice(-KEPT_NOTICES)};
+}
+/* A warning or error OK'd in Brew Day goes here too (Scott, 13 Nov 2026). CraftBeerPi retires each copy in the same
+   words by id, with notification_retired, and lists those seen since it started to a page that connects, with
+   notification_seen: a tab asleep when the OK came still drops them (Brett's core 165097e). One OK answers every copy,
+   but CraftBeerPi forgets the oldest of a long-repeating warning, so the newest copy decides: a line goes once that is
+   retired, and a copy that arrives after the OK keeps it showing. */
+function retireNotices(state, retired) {
+  if (!retired.size) return state;
+  let changed = false;
+  const notices = [];
+  for (const notice of state.notices) {
+    const ids = notice.ids.filter(id => !retired.has(id));
+    if (ids.length === notice.ids.length) notices.push(notice);
+    else {
+      changed = true;
+      if (!retired.has(notice.ids.at(-1))) notices.push({...notice, ids});
+    }
+  }
+  return changed ? {...state, notices} : state;
 }
 export function dismissNotice(state, key) {
   const notices = state.notices.filter(notice => notice.key !== key);

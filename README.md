@@ -1115,8 +1115,10 @@ a prompt and never operates equipment.
   cursor in the reading. Once that reading is saved, Record becomes "✓ pH 5.42
   recorded 2:28 PM". The prompt stays until it's answered in Brew Day;
   **Answer in Brew Day** switches tabs. **OK** hides an error or warning in
-  this tab only. With no brew in progress, Record goes to the Start panel and
-  says why.
+  this tab only. An OK in Brew Day takes an error or warning out of
+  BrewScribe too: see
+  [Warnings OK'd in Brew Day](#warnings-okd-in-brew-day-logger18). With no
+  brew in progress, Record goes to the Start panel and says why.
 - A hop alert's **Record** opens Boil (Before boil for first-wort hops) at that
   hop's one-click recipe button. It records nothing by itself.
 - Any stage you choose yourself (Record, a stage link, Previous, Next, the step
@@ -1286,6 +1288,35 @@ The current step is Brew Day's: the one running, else a stopped or failed one,
 else the next not started. BrewScribe reads it from the recipe CraftBeerPi
 sends on `/ws` as the tab connects, and from its step updates after that.
 `tests/alarms.test.mjs` checks the order with the cases Brett saw at the sparge.
+
+## Warnings OK'd in Brew Day (logger.18)
+
+On 13 November 2026 Scott found warnings he had already OK'd in Brew Day still
+waiting for him in BrewScribe. He chose to keep showing them in BrewScribe and
+to have an OK in Brew Day clear them there too. Brett built CraftBeerPi's half
+(core `165097e`, on the `brewday-graphs` branch until it is released):
+
+- Brew Day's **OK** on an error or warning that has no buttons tells
+  CraftBeerPi it has been seen. CraftBeerPi tells every open page, naming that
+  one and every other copy it still remembers with the same type, title and
+  words.
+- A page that connects later, such as a phone that was asleep or a tab whose
+  link dropped, is told which ones were OK'd since CraftBeerPi started (the
+  last 100).
+
+BrewScribe takes those off its alarm line, so a tab that was asleep catches up
+when it reconnects. One line stands for every copy in the same words, as in
+Brew Day, and one OK answers them all. CraftBeerPi forgets the oldest copies of
+a warning that repeats for a long time, so the newest copy decides: the line
+goes once that one is OK'd. A copy that arrives after the OK shows again.
+Anything nobody OK'd stays. BrewScribe's own **OK** still hides a warning in
+its tab only; whether it should clear Brew Day too is Amber's decision. A
+CraftBeerPi without Brett's change (port 8000's, for now) sends none of this,
+and BrewScribe behaves as before there.
+
+`tests/alarms.test.mjs` checks these rules. `tests/test_installed_browser.py`
+checks them in the real CraftBeerPi, with a tab taken offline; see "Saving in
+the real CraftBeerPi" under Local development.
 
 ## Linked SG, Brix and Plato entry
 
@@ -1647,12 +1678,28 @@ vessel to choose, Save greyed out with 20 US gal typed in, "(unit unavailable)"
 with the temperature slider switched off, and no readings saved. logger.17
 passes. It takes about 30 seconds and runs with the rest of the suite.
 
+A third test checks that a warning OK'd in Brew Day leaves BrewScribe (see
+[Warnings OK'd in Brew Day](#warnings-okd-in-brew-day-logger18)). A small
+test-only plugin raises two copies of a warning, and an error, the way a sensor
+or a kettle does. The test OKs the warning as Brew Day's OK does, and checks it
+leaves BrewScribe within 5 seconds while the error stays. Then it takes the tab
+offline, as a phone is when it sleeps, has CraftBeerPi drop its link, OKs a
+later warning and brings the tab back online: that warning must go once
+BrewScribe reconnects. logger.17 fails both checks. With only the reconnect
+handling removed, it fails the second alone, so the offline tab really misses
+the live message. It needs a CraftBeerPi with Brett's change; with any other it
+is skipped and says why.
+
 It needs the CraftBeerPi environment on `PYTHONPATH`, like the host tests, and
 Microsoft Edge or Chrome. Without them it is skipped and says why, unless
 `BREWSCRIBE_REQUIRE_BROWSER_TEST=1`. `BREWSCRIBE_BUILD_UNDER_TEST` names a wheel
-or folder to test instead of this checkout; `BREWSCRIBE_TEST_ARTIFACTS` keeps
-screenshots and CraftBeerPi's log. Release packaging runs it against each new
-wheel and stops if it fails.
+or folder to test instead of this checkout. `BREWSCRIBE_TEST_CRAFTBEERPI` names
+the CraftBeerPi checkout all three tests run instead of the one on the path, for
+example `C:\src\personal\craftbeerpi4-graphs`. `BREWSCRIBE_TEST_ARTIFACTS` keeps
+screenshots and CraftBeerPi's logs. Release packaging runs it against each new
+wheel on both cores the simulators run, master (8000) and Brett's
+`brewday-graphs` (8012), and stops if any test fails or the warning test
+doesn't run on `brewday-graphs`.
 
 Use temporary test databases, not a running controller's configuration.
 No existing plugin, simulator, controller, or equipment configuration is changed

@@ -67,6 +67,38 @@ test("errors come first; errors and warnings are not repeated, and stay until di
   assert.equal(dismissNotice(state, error.key), state);
 });
 
+test("a warning OK'd in Brew Day goes from BrewScribe too, copies and all, even for a tab that was asleep", () => {
+  const warning = (id, message = "Mash Temp has not reported.") =>
+    ({topic: "notifiaction", id, type: "warning", title: "Sensor", message, action: []});
+  const error = {topic: "notifiaction", id: "e1", type: "error", title: "ERROR", message: "Actor still on", action: []};
+  const lines = state => alarmQueue(state).map(item => item.message);
+  let state = feed(prompt("p1", "Hop Alert"), warning("w1"), warning("w2"), warning("w9", "HLT Temp has not reported."), error);
+  assert.deepEqual(lines(state), ["Actor still on", "Mash Temp has not reported.", "HLT Temp has not reported.", ""]);
+  // Brew Day's OK on w1: CraftBeerPi retires it and its copy, one message each, reason "seen".
+  state = alarmUpdate(state, {topic: "notification_retired", id: "w1", reason: "seen"});
+  assert.deepEqual(lines(state), ["Actor still on", "Mash Temp has not reported.", "HLT Temp has not reported.", ""],
+    "its copy w2 is still showing until CraftBeerPi retires it too");
+  state = alarmUpdate(state, {topic: "notification_retired", id: "w2", reason: "seen"});
+  assert.deepEqual(lines(state), ["Actor still on", "HLT Temp has not reported.", ""]);
+  assert.equal(alarmUpdate(state, {topic: "notification_retired", id: "unknown", reason: "seen"}), state);
+  // The same words again after the OK are a new warning, shown again; an OK of an older copy doesn't take it down.
+  state = alarmUpdate(state, warning("w3"));
+  assert.deepEqual(lines(state), ["Actor still on", "HLT Temp has not reported.", "Mash Temp has not reported.", ""]);
+  assert.equal(alarmUpdate(state, {topic: "notification_seen", data: ["w1", "w2"]}), state);
+  // A tab asleep when the OK came: on reconnecting, CraftBeerPi lists every one seen since it started.
+  state = alarmUpdate(state, {topic: "notification_seen", data: ["w1", "w2", "w9", "e1", "w3"]});
+  assert.deepEqual(lines(state), [""], "only the hop alert, a question, is left: its buttons answer it");
+  assert.equal(alarmUpdate(state, {topic: "notification_seen", data: []}), state);
+  assert.equal(alarmUpdate(state, {topic: "notification_seen"}), state);
+  // CraftBeerPi forgets copies more than 100 warnings ago, so an OK retires only the newer ones: the line still goes.
+  state = feed(warning("m1"), warning("m2"), warning("m3"));
+  assert.deepEqual(lines(state), ["Mash Temp has not reported."]);
+  state = alarmUpdate(state, {topic: "notification_retired", id: "m2", reason: "seen"});
+  assert.deepEqual(lines(state), ["Mash Temp has not reported."], "until m3, the newest copy, is retired too");
+  assert.deepEqual(lines(alarmUpdate(state, {topic: "notification_retired", id: "m3", reason: "seen"})), []);
+  assert.deepEqual(lines(alarmUpdate(state, {topic: "notification_seen", data: ["m2", "m3"]})), []);
+});
+
 // The recipe's steps as CraftBeerPi sends them on /ws, with each status in turn.
 const steps = (...statuses) => ["Mash Out", "Batch Sparge", "Boil Step"].map((name, index) => ({name, status: statuses[index]}));
 const ask = (id, title, type, message = "") => ({...prompt(id, title, message), type});
