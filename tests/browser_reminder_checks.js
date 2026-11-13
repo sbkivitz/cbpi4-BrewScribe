@@ -76,10 +76,10 @@ export async function runReminderChecks() {
       check(!$("ph-reminder-status").textContent.includes("Saved locally") && $("ph").value === "5.35",
         "Reading reminder status claimed to save an alarm or changed the sample");
       check(!$("reminder-sign-in") && !$("retry-reminder").hidden,
-        "Reading minimal status asks for an unavailable sign-in page or offers no retry");
+        "Reading reminder status asks for a sign-in or offers no retry");
     } finally { window.fetch = originalFetch; }
     $("retry-reminder").click();
-    await wait(() => $("ph-reminder-status").textContent.includes("scheduled from your mash-in confirmation"), "Native sign-in recovery failed");
+    await wait(() => $("ph-reminder-status").textContent.includes("scheduled from your mash-in confirmation"), "Reminder status retry failed");
     check($("retry-reminder").hidden && $("ph").value === "5.35",
       "Successful retry kept a stale action or changed the unsaved sample");
     check($("composer").dataset.stage === "" && (await state()).recipe.steps[0].status === "A",

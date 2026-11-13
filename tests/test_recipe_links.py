@@ -592,12 +592,6 @@ class RecipeLinkInstalledHTTPTests(unittest.IsolatedAsyncioTestCase):
             session_middleware(EncryptedCookieStorage(os.urandom(32))), auth.auth_middleware(policy),
         ])
 
-        async def login(request):
-            await auth.remember(request, "private-test")
-            return web.Response(text="OK")
-
-        app.router.add_post("/login", login)
-
         def register(instance, url_prefix):
             subapp = web.Application()
             for name in dir(instance):
@@ -619,14 +613,10 @@ class RecipeLinkInstalledHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.target = f"/brewscribe/api/days/{self.day.day_id}"
         self.body = {"entry_id": str(uuid4()), "recipe": {"name": "Installed host recipe", "steps": []}}
 
-    async def test_auth_origin_and_csp_are_preserved_for_recipe_link_route(self):
-        response = await self.client.post(self.target + "/recipe-link", json=self.body)
-        self.assertEqual(response.status, 403)
-        response = await self.client.post("/login")
-        self.assertEqual(response.status, 200)
-        response = await self.client.post(self.target + "/recipe-link", json=self.body,
-                                          headers={"Origin": "https://unrelated.invalid"})
-        self.assertEqual(response.status, 403)
+    async def test_other_websites_are_refused_and_csp_is_preserved_for_recipe_link_route(self):
+        for headers in ({"Origin": "https://unrelated.invalid"}, {"Sec-Fetch-Site": "cross-site"}):
+            response = await self.client.post(self.target + "/recipe-link", json=self.body, headers=headers)
+            self.assertEqual(response.status, 403, headers)
         self.assertIsNone(self.extension.bridge.service.store.snapshot(self.day.day_id)["recipe_link"])
         response = await self.client.post(self.target + "/recipe-link", json=self.body)
         self.assertEqual(response.status, 200, await response.text())
@@ -643,8 +633,6 @@ class RecipeLinkInstalledHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
 
     async def test_installed_manual_entry_can_link_an_idle_profile_without_a_reminder(self):
-        response = await self.client.post("/login")
-        self.assertEqual(response.status, 200)
         response = await self.client.post(self.target + "/recipe-link", json=self.body)
         self.assertEqual(response.status, 200)
         link_id = (await response.json())["recipe_link"]["entry_id"]

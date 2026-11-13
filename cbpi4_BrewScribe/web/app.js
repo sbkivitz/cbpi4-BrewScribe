@@ -978,14 +978,18 @@ async function api(path, payload) {
       throw error;
     }
     if (response.status === 401 || response.status === 403) {
+      // No login exists for BrewScribe (13 Nov 2026), so a refusal names its own reason, sent by the server.
+      let reason = "";
+      try { reason = String((await response.json())?.error || "").trim(); } catch { /* the reason is optional */ }
+      const because = reason ? `: ${reason.replace(/\.$/, "")}` : "";
       const error = new Error(path === "api/reminder"
-        ? "Sign in to CraftBeerPi to verify its native mash pH reminder."
-        : "Sign in to CraftBeerPi, then return to BrewScribe. Saved changes will retry automatically.");
+        ? `BrewScribe's server refused to check CraftBeerPi's mash pH reminder${because}.`
+        : `BrewScribe's server refused this${because}. Entries stay saved on this device and will retry.`);
       error.status = response.status;
       throw error;
     }
     if (!response.headers.get("Content-Type")?.startsWith("application/json")) {
-      throw new Error("The server did not return JSON. Check your CraftBeerPi sign-in; local entries are retained.");
+      throw new Error("BrewScribe's server didn't answer as expected. Entries stay saved on this device; reload BrewScribe and try again.");
     }
     let value;
     try { value = await response.json(); }
@@ -2039,8 +2043,8 @@ async function render() {
   // Not connected shows in the sticky top as well, so a save made now isn't taken for one on the server (issue 5).
   const unsent = state.entries.filter(entry => entry.pending).length;
   $("offline-bar").hidden = !connectionUnavailable;
-  setText("offline-text", `${connection === offlineMessage ? "Offline" : /sign-in/.test(connection)
-    ? "CraftBeerPi sign-in needed" : "BrewScribe server update incomplete"}: saving on this device${unsent
+  setText("offline-text", `${connection === offlineMessage ? "Offline" : /refused/.test(connection)
+    ? "BrewScribe server refused" : "BrewScribe server update incomplete"}: saving on this device${unsent
     ? ` · ${counted(unsent, "entry", "entries")} waiting to send` : ""}.`);
   const openDay = state.days.find(item => item.status !== "finished");
   // A reminder whose reading this brew already has says so, rather than offering Record again (issue 3).
@@ -2397,7 +2401,7 @@ function renderFinishedReport(day, commands, entries, force = false) {
       ? "This finished day has saved changes waiting to send. Read its entries below; the full report will open after synchronization."
       : connection === offlineMessage
         ? "You are offline. Read the entries saved on this browser below; reconnect to open the full report and archived charts."
-        : "The connection or CraftBeerPi sign-in needs attention. Read this browser's saved entries below; the full report will open when the connection recovers.");
+        : "BrewScribe's server can't be reached. Read this browser's saved entries below; the full report will open when the connection recovers.");
     $("review-local").open = true;
     return;
   }
@@ -2407,7 +2411,7 @@ function renderFinishedReport(day, commands, entries, force = false) {
   frame.src = url.href;
   reportTimer = setTimeout(() => {
     if (reportView.key === key && !reportView.loaded && !reportView.blocked) {
-      reportFailure("The report did not load. Check the connection and CraftBeerPi sign-in, then choose Refresh report. Your saved entries are kept below.");
+      reportFailure("The report did not load. Check the connection, then choose Refresh report. Your saved entries are kept below.");
     }
   }, 15000);
 }
@@ -2419,7 +2423,7 @@ $("finished-report-frame").addEventListener("load", () => {
   try { doc = frame.contentDocument; }
   catch (error) {
     if (error.name !== "SecurityError") throw error;
-    reportFailure("The report could not be opened. Check your connection and CraftBeerPi sign-in, then choose Refresh report. Your saved entries are kept below.");
+    reportFailure("The report could not be opened. Check your connection, then choose Refresh report. Your saved entries are kept below.");
     return;
   }
   if (doc?.URL === "about:blank") return;
@@ -2430,7 +2434,7 @@ $("finished-report-frame").addEventListener("load", () => {
     return;
   }
   if (!report) {
-    reportFailure("The report could not be opened. Check your connection and CraftBeerPi sign-in, then choose Refresh report. Your saved entries are kept below.");
+    reportFailure("The report could not be opened. Check your connection, then choose Refresh report. Your saved entries are kept below.");
     return;
   }
   const reportZone = new URL(frame.src).searchParams.get("time_zone") || "UTC";
@@ -2506,8 +2510,7 @@ async function performSync() {
       nativeReminderError = "";
     } catch (error) {
       nativeReminderError = error.transport ? "Cannot reach CraftBeerPi to verify its native mash pH reminder."
-        : error.status === 401 || error.status === 403 ? "Sign in to CraftBeerPi to verify its native mash pH reminder."
-          : error.message;
+        : error.message;
     }
     try {
       const configured = await api("api/vessels");
@@ -2565,7 +2568,7 @@ async function performSync() {
   } catch (error) {
     connectionUnavailable = true;
     connection = error.status === 401 || error.status === 403
-      ? "BrewScribe server: CraftBeerPi sign-in required. Entries stay saved on this device."
+      ? "BrewScribe server: refused this page's requests. Entries stay saved on this device."
       : error.transport ? offlineMessage
         : "BrewScribe server: update incomplete. Entries stay saved on this device; see the error and retry.";
     if (error.transport) {
@@ -3163,7 +3166,7 @@ async function downloadSummary(dayId) {
     throw new Error("The summary cannot be downloaded while disconnected. Your log remains saved; reconnect and try Download summary ZIP again.");
   }
   if (!response.ok || response.headers.get("Content-Type") !== "application/zip") {
-    throw new Error("The summary could not be downloaded. Check the connection and CraftBeerPi sign-in, then retry.");
+    throw new Error("The summary could not be downloaded. Check the connection, then retry.");
   }
   const disposition = response.headers.get("Content-Disposition") || "";
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);

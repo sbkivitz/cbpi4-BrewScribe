@@ -41,10 +41,23 @@ The dev31 session-forwarding path worked technically, but Brett confirmed
 that CraftBeerPi has no human sign-in page and its API tickets last 60 seconds.
 Replace that dead-end action with a separate read-only minimal public state:
 enabled/state only, no identifiers, clocks, recipe names, measurements or
-equipment data. Preserve authentication on detailed reminder and record APIs.
+equipment data. dev32 kept the login on detailed reminder and record APIs;
+logger.17 removes it (next section).
 No new password/session configuration, timer, or acknowledgement action is
 introduced. Keep an explicit retry for connection failures without clearing
 drafts or claiming that the host's alarm stopped.
+
+## No CraftBeerPi login (logger.17)
+
+On the simulators every BrewScribe read and save was refused, because its API
+asked for a CraftBeerPi login that nothing provides: CraftBeerPi's own pages
+never log in, and its login lasts 60 seconds. Scott chose on 13 Nov 2026:
+"No login, like the rest of CraftBeerPi, but refuse other websites". The API
+needs no login; requests a browser marks as cross-site or same-site get 403,
+and changes still need JSON and CraftBeerPi's own `Origin`. Never tell the
+brewer to sign in; show the server's reason and keep entries on the device.
+Accepted risk: anyone on the home network can read or add to the log, as they
+can already control CraftBeerPi; DNS rebinding could get round the check.
 
 ## Native mash pH reminder state (dev30)
 

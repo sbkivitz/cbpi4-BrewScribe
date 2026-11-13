@@ -1,4 +1,4 @@
-"""Optional CraftBeerPi registration and authenticated HTTP transport."""
+"""Optional CraftBeerPi registration and the HTTP transport for BrewScribe's own page."""
 
 import asyncio
 import json
@@ -126,8 +126,17 @@ class BrewScribeExtension(CBPiExtension):
             raise web.HTTPNotFound()
         return self._response(200, value)
 
+    @staticmethod
+    def _from_another_website(request):
+        # No CraftBeerPi login: its own pages never sign in, and its login lasts 60 seconds. Like the rest of
+        # CraftBeerPi, the brew log is open to BrewScribe's page, an address typed in and tools on the network, and
+        # refused to other websites, which browsers name in Sec-Fetch-Site (Scott, 13 Nov 2026).
+        return request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none")
+
     async def _api(self, request, writing=False):
         try:
+            if self._from_another_website(request):
+                raise APIError(403, "Only BrewScribe's own page can read or change the brew log")
             body = None
             if writing:
                 origin = request.headers.get("Origin")
@@ -165,10 +174,10 @@ class BrewScribeExtension(CBPiExtension):
         except ValueError as error:
             return self._response(400, {"error": str(error)})
 
-    @request_mapping(path="/api/{tail:.*}", auth_required=True)
+    @request_mapping(path="/api/{tail:.*}", auth_required=False)
     async def get_api(self, request):
         return await self._api(request)
 
-    @request_mapping(path="/api/{tail:.*}", method="POST", auth_required=True)
+    @request_mapping(path="/api/{tail:.*}", method="POST", auth_required=False)
     async def post_api(self, request):
         return await self._api(request, writing=True)

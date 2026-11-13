@@ -41,17 +41,12 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         (root / "brewscribe.json").write_text(json.dumps({
             "sensors": [{"sensor_id": "BK", "unit": "f"}],
         }), encoding="utf-8")
+        # CraftBeerPi's own login layer stays in place, so these tests prove BrewScribe works without signing in.
         policy = auth.SessionTktAuthentication(os.urandom(32), 60, include_ip=True)
         app = web.Application(middlewares=[
             session_middleware(EncryptedCookieStorage(os.urandom(32))),
             auth.auth_middleware(policy),
         ])
-
-        async def login(request):
-            await auth.remember(request, "local-test-client")
-            return web.Response(text="OK")
-
-        app.router.add_post("/test-login", login)
 
         def register(instance, url_prefix):
             subapp = web.Application()
@@ -94,11 +89,7 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
-    async def login(self):
-        response = await self.client.post("/test-login")
-        self.assertEqual(response.status, 200)
-
-    async def test_dashboard_assets_are_public_but_records_and_downloads_require_host_authentication(self):
+    async def test_dashboard_and_records_need_no_login_and_other_websites_are_refused(self):
         response = await self.client.get("/brewscribe/")
         self.assertEqual(response.status, 200)
         page = await response.text()
@@ -109,27 +100,25 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         # Brew Day shows its BREWSCRIBE tab only where this isn't 404 (Brett, 11 Nov 2026).
         self.assertNotEqual((await self.client.head("/brewscribe/")).status, 404)
         self.assertEqual((await self.client.get("/brewscribe/alarms.js")).status, 200)
-        response = await self.client.get("/brewscribe/api/days")
+        # No CraftBeerPi login, as its own pages never sign in; other websites are refused instead (Scott, 13 Nov 2026).
+        for path in ("/brewscribe/api/days", "/brewscribe/api/vessels", "/brewscribe/api/recipe",
+                     "/brewscribe/api/settings", "/brewscribe/api/reminder"):
+            self.assertEqual((await self.client.get(path)).status, 200, path)
+            for site in ("same-origin", "none"):
+                self.assertEqual((await self.client.get(path, headers={"Sec-Fetch-Site": site})).status, 200, (path, site))
+            for site in ("cross-site", "same-site"):
+                response = await self.client.get(path, headers={"Sec-Fetch-Site": site})
+                self.assertEqual(response.status, 403, (path, site))
+                self.assertIn("own page", (await response.json())["error"])
+        for suffix in ("summary/download", "summary/view", "summary/temperatures.csv"):
+            response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/{suffix}", headers={"Sec-Fetch-Site": "cross-site"})
+            self.assertEqual(response.status, 403, suffix)
+        response = await self.client.post("/brewscribe/api/days", json={"day_id": str(uuid4())},
+                                          headers={"Sec-Fetch-Site": "cross-site"})
         self.assertEqual(response.status, 403)
-        response = await self.client.get("/brewscribe/api/vessels")
-        self.assertEqual(response.status, 403)
-        response = await self.client.get("/brewscribe/api/recipe")
-        self.assertEqual(response.status, 403)
-        response = await self.client.get("/brewscribe/api/settings")
-        self.assertEqual(response.status, 403)
-        response = await self.client.get("/brewscribe/api/reminder")
-        self.assertEqual(response.status, 403)
-        response = await self.client.post("/brewscribe/api/days", json={})
-        self.assertEqual(response.status, 403)
-        response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/download")
-        self.assertEqual(response.status, 403)
-        response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/view")
-        self.assertEqual(response.status, 403)
-        response = await self.client.get(f"/brewscribe/api/days/{uuid4()}/summary/temperatures.csv")
-        self.assertEqual(response.status, 403)
+        self.assertEqual(self.extension.bridge.service.store.list_days(), [])
 
-    async def test_authenticated_vessels_use_the_actual_kettle_controller(self):
-        await self.login()
+    async def test_vessels_use_the_actual_kettle_controller(self):
         response = await self.client.get("/brewscribe/api/vessels")
         self.assertEqual(response.status, 200)
         self.assertEqual(await response.json(), {"vessels": [{"id": "boil-id", "name": "Boil Kettle"}]})
@@ -159,7 +148,6 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def test_startup_enables_native_reminder_once_without_a_brew_log_or_browser_trigger(self):
         self.assertEqual(self.reminder_registrations, 1)
         self.assertEqual(self.extension.bridge.service.store.list_days(), [])
-        await self.login()
         for state in ("waiting_for_mash_in", "pending", "shown", "acknowledged"):
             self.native_reminder["state"] = state
             response = await self.client.get("/brewscribe/api/reminder")
@@ -180,15 +168,14 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.reminder_registrations, 1)
         self.assertEqual(self.extension.bridge.service.store.list_days(), [])
         for path in ("/brewscribe/api/reminder", "/brewscribe/api/days"):
-            self.assertEqual((await self.client.get(path)).status, 403)
+            self.assertEqual((await self.client.get(path, headers={"Sec-Fetch-Site": "cross-site"})).status, 403)
         self.assertEqual((await self.client.post("/brewscribe/status/reminder", json={})).status, 405)
         self.assertEqual((await self.client.get("/brewscribe/status/reminder?confirmed_at=1000")).status, 400)
-        await self.login()
         detailed = await self.client.get("/brewscribe/api/reminder")
         self.assertEqual(detailed.status, 200)
         self.assertEqual((await detailed.json())["run_id"], "private-run")
 
-    async def test_standalone_reads_minimal_state_without_sign_in_and_details_stay_protected(self):
+    async def test_standalone_reads_minimal_state_and_details_are_refused_to_other_websites(self):
         root = Path(self.temp.name)
         proxy = DevelopmentServer(
             0, BrewDayStore(root / "independent-proxy.sqlite3"),
@@ -220,17 +207,17 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.reminder_registrations, 1)
         self.assertEqual(proxy.service.store.list_days(), [])
         self.assertEqual(self.extension.bridge.service.store.list_days(), [])
-        def protected_without_cookie():
+        def from_another_website():
             host_url = self.client.make_url("/")
             connection = http.client.HTTPConnection(host_url.host, host_url.port, timeout=5)
             try:
-                connection.request("GET", "/brewscribe/api/reminder")
+                connection.request("GET", "/brewscribe/api/reminder", headers={"Sec-Fetch-Site": "cross-site"})
                 response = connection.getresponse()
                 response.read()
                 return response.status
             finally:
                 connection.close()
-        self.assertEqual(await asyncio.to_thread(protected_without_cookie), 403)
+        self.assertEqual(await asyncio.to_thread(from_another_website), 403)
 
     async def test_host_records_recipe_activity_with_no_browser_requests_and_exposes_shared_ph_checkpoints(self):
         from cbpi.api.dataclasses import Step, Props
@@ -248,7 +235,6 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ph", prompts[0]["actions"])
         self.assertEqual(prompts[0]["vessel_id"], "boil-id")
         self.assertEqual(step.status, StepState.ACTIVE)
-        await self.login()
         path = f"/brewscribe/api/days/{day.day_id}"
         response = await self.client.get(path)
         self.assertEqual((await response.json())["recipe_prompts"], prompts)
@@ -256,8 +242,7 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual((await response.json())["prompt"]["status"], "dismissed")
 
-    async def test_authenticated_start_close_and_real_zip_download_through_subapp(self):
-        await self.login()
+    async def test_start_close_and_real_zip_download_through_subapp(self):
         day_id = str(uuid4())
         response = await self.client.post("/brewscribe/api/days", json={
             "day_id": day_id, "started_at": "2026-10-27T23:00:00Z",
@@ -292,16 +277,15 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("attachment;", response.headers["Content-Disposition"])
         self.assertIn("BrewScribe%20temperatures.csv", response.headers["Content-Disposition"])
 
-    async def test_authenticated_browser_cannot_make_cross_origin_changes(self):
-        await self.login()
-        response = await self.client.post("/brewscribe/api/days", json={
-            "day_id": str(uuid4()), "started_at": "2026-10-27T23:00:00Z",
-        }, headers={"Origin": "https://unrelated.invalid"})
-        self.assertEqual(response.status, 403)
+    async def test_a_browser_cannot_make_changes_from_another_website(self):
+        for headers in ({"Origin": "https://unrelated.invalid"}, {"Sec-Fetch-Site": "cross-site"}):
+            response = await self.client.post("/brewscribe/api/days", json={
+                "day_id": str(uuid4()), "started_at": "2026-10-27T23:00:00Z",
+            }, headers=headers)
+            self.assertEqual(response.status, 403, headers)
         self.assertIsNone(self.extension.bridge.service.store.open_day())
 
     async def test_duplicate_json_keys_and_oversized_uploads_are_rejected(self):
-        await self.login()
         response = await self.client.post(
             "/brewscribe/api/days", data='{"day_id":"a","day_id":"b"}',
             headers={"Content-Type": "application/json"},

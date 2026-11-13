@@ -257,14 +257,41 @@ It exposes no run/step IDs, timestamps, remaining time, recipe or brew names,
 readings, or equipment details. It is `no-store`; queries are rejected and
 POST is not supported. Reading it cannot enable, acknowledge or change a timer.
 
-The existing detailed `/brewscribe/api/reminder` and every brew-record API
-keep their existing authentication requirements. They are not made public.
+In dev32 the detailed `/brewscribe/api/reminder` and every brew-record API
+kept CraftBeerPi's login requirement. logger.17 removes that requirement; see
+**No CraftBeerPi login (logger.17)** below.
 The standalone recorder gets only the new minimal state over its configured
 localhost read-only connection. No sign-in page, password, cookie forwarding
 or shared session jar is needed; the superseded dev31 sign-in link is removed.
 If the connection fails, **Retry reminder status** preserves unfinished
 readings. An inability to read status does not mean the host's alarm stopped.
 The host still starts the reminder only from actual mash-in confirmation.
+
+#### No CraftBeerPi login (logger.17)
+
+Up to logger.16, BrewScribe's brew-log API asked for a CraftBeerPi login.
+CraftBeerPi's own pages never log in, and its login lasts only 60 seconds, so
+on an installed controller every read and save was refused, and the page told
+the brewer to "Sign in to CraftBeerPi". Nothing could do that. On 13 Nov 2026
+Scott chose: "No login, like the rest of CraftBeerPi, but refuse other websites".
+
+- Every `/brewscribe/api/…` route works without a CraftBeerPi login, like
+  CraftBeerPi's own `/step2/` and `/kettle/` routes.
+- When a browser marks a request as coming from another website
+  (`Sec-Fetch-Site: cross-site` or `same-site`, which includes another port on
+  the same computer), BrewScribe answers 403: "Only BrewScribe's own page can
+  read or change the brew log". BrewScribe's own page (`same-origin`), an
+  address typed into the browser (`none`) and tools that send no such header,
+  such as curl, are answered.
+- Changes still have to be JSON, and when a browser sends an `Origin` it must
+  be CraftBeerPi's own address. CraftBeerPi sends no CORS headers, so other
+  websites can't read its answers either.
+- Accepted risk: anyone who can reach CraftBeerPi on the home network can read
+  or add to the brew log, just as they can already start a recipe or switch a
+  heater. A browser trick called DNS rebinding could get round the website
+  check, as it can for all of CraftBeerPi. Keep CraftBeerPi off the internet.
+- The page no longer mentions signing in. If the server refuses a request,
+  BrewScribe shows the server's reason and keeps entries on the device to retry.
 
 ### One recording stage, with recipe hop expectations
 
@@ -311,7 +338,7 @@ safe for filenames without changing the saved brew name; Unicode names are
 preserved through the HTTP download header and the browser's Save action.
 
 The report view uses the same archived HTML and original data as the ZIP,
-requires CraftBeerPi authentication when hosted there, permits no scripts
+is refused to other websites when hosted in CraftBeerPi, permits no scripts
 or external requests, and is not stored in the service-worker cache.
 If disconnected or still sending the finished day's queued changes, the
 page shows the entries saved on this browser and explains why the full
@@ -677,8 +704,9 @@ value. See [Critique fixes (logger.14)](#critique-fixes-logger14).
 - Offline average flow and water dilution calculations, with stated assumptions.
 - A cached offline page on localhost or HTTPS. Plain HTTP Pi clients can
   continue on an already-open page but cannot reopen it offline.
-- Optional CraftBeerPi registration at `/brewscribe/`, authenticated API and
-  download routes, and existing-log flushing before Start and Close boundaries.
+- Optional CraftBeerPi registration at `/brewscribe/`, API and download routes
+  that need no CraftBeerPi login but refuse other websites (logger.17), and
+  existing-log flushing before Start and Close boundaries.
 
 The low-level store keeps raw entry objects. The development API validates
 manual volume, gravity, pH, addition, and note entries, including units, timestamps,
@@ -866,10 +894,11 @@ but connecting an account is a separate integration. Record actual acid
 identity/concentration, quantity/unit, and measured pH before and after;
 calculator suggestions are not actual additions.
 
-The CraftBeerPi adapter uses the host's session authentication; sign in through
-CraftBeerPi before syncing its dashboard. Its static page contains no records;
-the record and download endpoints require authentication. The loopback harness
-is a separate development server, not a way to expose that API to the network.
+The CraftBeerPi adapter needs no CraftBeerPi login, like CraftBeerPi's own
+pages (logger.17). Its static page contains no records; the record and download
+endpoints refuse requests a browser marks as coming from another website. The
+loopback harness is a separate development server, not a way to expose that API
+to the network.
 
 The Vessel dropdown uses CraftBeerPi's kettle IDs and names, never a hard-coded
 HLT/BK list or a free-text replacement. Sync refreshes the list. Renaming a kettle
@@ -884,8 +913,8 @@ For the standalone localhost demo, add `--craftbeerpi-url http://127.0.0.1:8000`
 to read the existing simulator's configured vessels. This connection issues only
 GET requests, never changes configuration, and does not install BrewScribe in
 the simulator. Without this option, the demo reports that no host is connected
-rather than inventing vessel choices. The installed adapter reads the kettle
-controller directly through its authenticated API. The localhost client uses
+rather than inventing vessel choices. The installed adapter reads CraftBeerPi's
+kettle controller directly, inside CraftBeerPi. The localhost client uses
 the canonical `/kettle/` and `/step2/` routes and refuses redirects.
 
 ## Recipe checkpoints and manual brewing
@@ -1578,8 +1607,9 @@ For real responsive viewports, also run
 `window.brewscribeLayoutResult`. The isolated fixture checks 320, 390, 768,
 and 1280 pixel viewports; production anti-framing headers are unchanged.
 
-`tests/test_cbpi_http.py` also exercises actual host authentication, subapp
-routes, and a ZIP response. Run it with the existing CraftBeerPi environment;
+`tests/test_cbpi_http.py` also runs BrewScribe behind CraftBeerPi's real login
+layer, checking that it works without a login and refuses other websites, plus
+subapp routes and a ZIP response. Run it with the existing CraftBeerPi environment;
 the standard-library run explicitly skips it if the host libraries are absent.
 
 Use temporary test databases, not a running controller's configuration.
