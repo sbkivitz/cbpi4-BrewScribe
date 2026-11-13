@@ -51,7 +51,7 @@ drafts or claiming that the host's alarm stopped.
 
 On the simulators every BrewScribe read and save was refused, because its API
 asked for a CraftBeerPi login that nothing provides: CraftBeerPi's own pages
-never log in, and its login lasts 60 seconds. Scott chose on 13 Nov 2026:
+never log in, and its login lasts 60 seconds. The brewer chose on 13 Nov 2026:
 "No login, like the rest of CraftBeerPi, but refuse other websites". The API
 needs no login; requests a browser marks as cross-site or same-site get 403,
 and changes still need JSON and CraftBeerPi's own `Origin`. Never tell the

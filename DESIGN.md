@@ -166,10 +166,10 @@ connect the journal to the Brew Day dashboard. The chronology remains visible;
 one recording step is open at a time. Its readings, recipe quantities and notes
 remain the working content, not equipment controls or decorative statistics.
 
-Scott requested the shared theme on 10 November 2026. Its reference is Brew
-Day's current design record, `C:\src\personal\craftbeerpi4-ui-graphs\design\brewday\DESIGN.md`,
-with `brew-day.css` beside it (branch `brewday-graphs`). Earlier versions of
-this file pointed at `craftbeerpi4-ui-impeccable`, an older copy.
+The theme is Brew Day's. Its reference is Brew Day's current design record,
+`C:\src\personal\craftbeerpi4-ui-graphs\design\brewday\DESIGN.md`, with
+`brew-day.css` beside it (branch `brewday-graphs`). `craftbeerpi4-ui-impeccable`
+holds an older copy; don't use it.
 
 This document records the implemented isolated preview. The human selected
 the chronological structure; visual details remain provisional for human review.
@@ -181,7 +181,7 @@ It does not authorize installation or claim an approved visual composition.
 - Distinct unsaved, local-save and server-receipt states.
 - Detailed setup and explanations subordinate to recording controls.
 
-**Decisions on record (Scott, 12 November 2026, after the Impeccable critique):**
+**Settled decisions** (change these only with the brewer's agreement):
 - The saved-brews button is **Past brews**.
 - BrewScribe makes no sounds. It says so: "Sounds come from the Brew Day tab".
 - A stage you choose yourself (Previous, Next, the step list, HLT treatments,
@@ -190,8 +190,6 @@ It does not authorize installation or claim an approved visual composition.
 - Saved entries are never edited or deleted. Undo, Correct… and Withdraw add
   new entries that point at the old one; the report and summaries use the
   latest standing value.
-
-**Decisions on record (Scott, 13 November 2026, logger.19):**
 - Previous and Next sit together, either side of the stage's name, in the
   middle of the top bar, away from Brew Day.
 - Brew Day stays the same size as the buttons beside it and stands out by
@@ -369,7 +367,7 @@ own readings. Fine adjustments follow the direct-entry inputs.
 Empty boxes stay empty: no example numbers that could pass for readings. A
 usual range goes in the label instead ("pH · most mashes 5.3–5.5", Bru'n
 Water's figure), and "Last saved here: 5.42, 2:28 PM" sits above the boxes.
-Slider handles show from the start (Scott, 13 November 2026). Before there's a
+Slider handles show from the start. Before there's a
 reading the handle is a hollow ring resting at the slider's usual starting
 value (pH 5.4, 68 °F, 5 US gal and so on), and the box stays empty: an
 untouched slider is never a reading. Tapping the ring enters that starting
@@ -390,7 +388,7 @@ gravity or pH reading first" and puts the cursor in the stage's first reading.
 ### Vessel
 
 Each stage has one vessel, and every reading and addition saved there goes in
-it. It is named only where it matters (Scott, 13 November 2026): under **Total
+it. It is named only where it matters: under **Total
 volume** ("In Mash Tun") and in the addition form ("Into Mash Tun"), each with
 **Change**. Change opens the Vessel list in that place, with the cursor in it.
 pH and gravity have no vessel control of their own.
@@ -411,7 +409,7 @@ panel and explicit expanded state. Opening a step exposes the same working
 editor without duplicating form controls; each stage keeps one worksheet and
 one draft, however it was reached. Previous and Next live in the sticky app
 navigation, outside the long worksheet, as one group in the middle: ‹
-Previous, the stage's name, Next › (Scott, 13 November 2026), with Brew Day
+Previous, the stage's name, Next ›, with Brew Day
 apart at the right end. The name's slot keeps one width, so the buttons stay
 put from stage to stage; on a monitor the slot also says whether the page is
 following the recipe. The group disappears while browsing or
@@ -440,8 +438,8 @@ Name and caption take two lines, never three. It sits at the far right, apart
 from Previous and Next; on a phone it takes an equal third of the first row.
 
 The alarm line sits directly under the navigation and shows one item at a time,
-in Brew Day's title-bar order, the most urgent first (Amber's rule for the
-brew-day screen, 12 November 2026): errors (Brew Day's red); then, in amber, a
+in Brew Day's title-bar order, the most urgent first: errors (Brew Day's red);
+then, in amber, a
 timer that has run out; what the brew waits on, a question sent as a warning
 (a hop to add, Resume brew?, the hold before the boil) or the current step's
 own question (the sparge's, a NotificationStep's); warnings without buttons;

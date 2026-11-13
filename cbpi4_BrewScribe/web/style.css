@@ -49,11 +49,10 @@ h1 { margin: 0; font-family: var(--display-font); font-size: 1.75rem; line-heigh
 .app-navigation > button { flex: 0 1 10rem; }
 .app-navigation button[aria-current="page"],
 .app-navigation button[aria-current="page"]:hover:not(:disabled) { color: var(--on-action); background: var(--action); border-color: var(--accent); }
-/* Brew Day in CraftBeerPi's own tab (Scott chose a separate BrewScribe tab, 11 Nov 2026). The same size as the other
-   buttons, but filled in the colours of Brew Day's own title bar, so its state shows at a glance (Scott, 13 Nov 2026:
-   "Color can convey a lot of information very easily to a human"): green with a tick when nothing waits, amber with a
-   bell or triangle while something does, red when an error comes first, grey and dashed when BrewScribe can't see.
-   Its caption says the same in words. */
+/* The Brew Day link, which opens CraftBeerPi's own tab. The same size as the other buttons, but filled in the colours of
+   Brew Day's own title bar, so its state shows at a glance: green with a tick when nothing waits, amber with a bell or
+   triangle while something does, red when an error comes first, grey and dashed when BrewScribe can't see. Its caption
+   says the same in words. */
 .brew-day-link { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; flex: 0 1 10rem; min-width: 0; min-height: 46px; margin-left: auto; padding: .2rem .9rem; border: 2px solid var(--control-line); border-radius: 4px; background: var(--surface-muted); color: var(--ink); font-family: var(--display-font); font-weight: 600; line-height: 1.15; text-decoration: none; white-space: nowrap; }
 .brew-day-caption { display: inline-flex; align-items: center; gap: .3rem; line-height: 1; }
 .brew-day-lamp { display: inline-flex; }
@@ -123,7 +122,7 @@ p { margin: .75rem 0; }
 #status { font-weight: 600; font-size: .9rem; }
 .connection button { flex-shrink: 0; }
 .notice, #error { color: var(--amber); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 5px; padding: .65rem .8rem; font-size: .9rem; }
-/* Guidance and plain information, in no colour: amber is kept for what needs attention (the critique). */
+/* Guidance and plain information, in no colour: amber is kept for what needs attention. */
 .guidance { color: var(--ink); background: var(--surface-muted); border: 1px solid var(--line); border-radius: 5px; padding: .6rem .8rem; font-size: .9rem; }
 #error { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--error); background: var(--error-soft); border-color: var(--error-line); }
 .capture-status { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem 1rem; padding: .65rem .8rem; margin-bottom: .8rem; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); font-size: .875rem; }
@@ -166,7 +165,7 @@ p { margin: .75rem 0; }
 .brew-sequence { margin-top: .5rem; }
 .sequence-help { margin-block: .25rem .5rem; }
 .brew-step-list { list-style: none; margin: 0; padding: 0; }
-/* Earlier and later stages fold to one line each (the critique's issue 1): a tick when something is saved there,
+/* Earlier and later stages fold to one line each: a tick when something is saved there,
    BrewScribe's own number, the name, then every saved value. The open stage is the page's anchor. */
 .brew-step { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1rem; border-top: 1px solid var(--line); padding: 0 1rem; background: var(--surface); }
 .brew-step:last-child { border-bottom: 1px solid var(--line); }
@@ -184,7 +183,7 @@ p { margin: .75rem 0; }
 .other-drafts { margin: .35rem 0 .55rem; padding: .2rem .65rem; color: var(--amber); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 4px; }
 .other-drafts p { margin: 0; }
 .other-drafts button.quiet { min-height: 44px; padding-inline: .35rem; }
-/* Following CraftBeerPi's recipe, said in words (the critique's issue 4), with one button that goes back to it. */
+/* Following CraftBeerPi's recipe, said in words, with one button that goes back to it. */
 .follow-control { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .75rem; margin: 0 0 .5rem; }
 .follow-state { margin: 0; color: var(--muted); }
 .follow-state[data-state="following"]::before { content: "\25CF"; margin-right: .4rem; color: var(--accent); }
@@ -217,7 +216,7 @@ p { margin: .75rem 0; }
    readers). */
 .stage-arrow { display: none; flex: none; width: 1.6rem; height: 1.6rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 @media (min-width: 541px) {
-  /* Previous, the stage and Next as one group in the middle, away from Brew Day (Scott, 13 Nov 2026): "‹ Previous" and
+  /* Previous, the stage and Next as one group in the middle, away from Brew Day: "‹ Previous" and
      "Next ›" either side of the stage's name ("stage" stays for screen readers). The name's slot keeps one width, so
      Previous and Next stay put from stage to stage. */
   #stage-actions { grid-template-columns: auto minmax(0, 16rem) auto; justify-content: center; }
@@ -334,8 +333,7 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-m
 }
 .secondary-areas form { padding-block: .5rem 1rem; }
 .secondary-areas button[type="submit"] { margin-top: .75rem; }
-/* The stage's vessel, named only where it changes something: beside Total volume and on additions, with Change
-   (Scott, 13 Nov 2026). */
+/* The stage's vessel, named only where it changes something: beside Total volume and on additions, with Change. */
 .vessel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .35rem; margin: -.35rem 0 .35rem; color: var(--muted); }
 .vessel-row strong { color: var(--ink); font-weight: 600; }
 .vessel-row .vessel-change { min-height: 44px; padding-inline: .35rem; }
@@ -350,9 +348,9 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-m
 .sample-fields .optional { display: inline; }
 .reading-adjustment { display: flex; align-items: center; gap: .55rem; margin-top: .5rem; }
 .reading-adjustment .nudge { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; font-size: 1.35rem; }
-/* The handle always shows (Scott, 13 Nov 2026: hiding it until there was a value wasn't his preference). With no
-   number yet it is a hollow ring at the usual starting point, and the empty box still says nothing is entered; a tap
-   on it, the track, the keys or the − and + buttons enters a value, and the handle fills in. */
+/* The handle always shows. With no number yet it is a hollow ring at the usual starting point, and the empty box still
+   says nothing is entered; a tap on it, the track, the keys or the − and + buttons enters a value, and the handle fills
+   in. */
 .reading-adjustment input[type="range"] { flex: 1 1 0; width: 0; min-width: 0; min-height: 44px; padding: 0; border: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; margin: 0; touch-action: pan-y; }
 .reading-adjustment input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--control-line); }
 .reading-adjustment input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--control-line); }
@@ -403,7 +401,7 @@ dialog::backdrop { background: rgb(3 6 9 / .75); }
 .save-row .save-destination { flex: 1 1 100%; margin: 0; font-size: .85rem; overflow-wrap: anywhere; }
 .save-row .save-status { flex: 1 1 18rem; margin: 0; }
 /* While another form is being filled in, Save readings stops sticking to the top so the two save bars don't stack;
-   it stays in place rather than leaving a blank band (the critique). */
+   it stays in place rather than leaving a blank band. */
 body[data-editing-form="addition-form"] #reading-actions,
 body[data-editing-form="hops-form"] #reading-actions,
 body[data-editing-form="note-form"] #reading-actions { position: static; }
@@ -497,7 +495,7 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
 }
 @media (max-width: 1000px) {
   /* The first row (Current brew, Past brews, and Brew Day at the far right) scrolls away; the stage row under it
-     stays, with the stage's name between Previous and Next (the critique's adapt notes). */
+     stays, with the stage's name between Previous and Next. */
   .app-top { top: calc(-1 * var(--top-scroll-away, 0px)); }
   .app-navigation { flex-wrap: wrap; row-gap: .5rem; }
   #stage-actions { order: 3; flex: 1 1 100%; margin: 0; padding: 0; }
@@ -570,8 +568,7 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
-/* Wet fingers on a phone or touch tablet: targets about 9 mm tall (56 px), where 46 px is about 7 mm (the critique;
-   interaction-design D21, D22). */
+/* Wet fingers on a phone or touch tablet: targets about 9 mm tall (56 px), where 46 px is about 7 mm. */
 @media (max-width: 540px), (max-width: 1000px) and (pointer: coarse) {
   button, select, textarea, summary, .secondary-link, .brew-day-link, .cbpi-alarm-go, .cbpi-alarm-done, .checkbox-label,
   input:not([type="checkbox"], [type="radio"], [type="range"]), .reading-group .gravity-scale-fields input,

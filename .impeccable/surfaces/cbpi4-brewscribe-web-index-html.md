@@ -31,7 +31,7 @@ views of that observation, with uncorrected reference assumptions in a disclosur
 record only explicit clicks; no reminder implies an ingredient was added.
 
 The chronological structure was selected in the Kitchen prep sheet exploration,
-seed f38db544. On 10 November Scott requested the actual Brew Day dashboard theme:
+seed f38db544. On 10 November the brewer requested the actual Brew Day dashboard theme:
 slate canvas and panels, black input faces, blue selection/actions, clear amber
 warnings and condensed heading/button font choices. Its references are the
 dashboard worktree's DESIGN.md and proposal/brew-day.css. Keep the logger's

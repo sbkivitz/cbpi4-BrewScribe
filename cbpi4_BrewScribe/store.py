@@ -34,7 +34,7 @@ MANUAL_KINDS = frozenset({"volume", "gravity", "ph", "addition", "note"})
 def superseded_entries(entries) -> dict:
     """Entries taken back by a later entry: {entry_id: ("replaced" or "withdrawn", the later entry's ID)}.
 
-    The log is never edited (Scott, 12 Nov 2026). A correction is a new entry naming the one it replaces; Undo and
+    The log is never edited. A correction is a new entry naming the one it replaces; Undo and
     Withdraw add a "withdrawal" entry naming what they take back. All of them stay in the log and the report, but
     readings, calculations and recipe checkpoints use neither a replaced nor a withdrawn entry. Takes stored entries
     or their dictionaries.

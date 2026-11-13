@@ -1,4 +1,4 @@
-/* BrewScribe in its own browser tab beside Brew Day (Scott, 11 Nov 2026): links between the two tabs, stage links
+/* BrewScribe in its own browser tab beside Brew Day: links between the two tabs, stage links
    such as #stage=mash_end, and what Brew Day is waiting for, shown along BrewScribe's top so it isn't missed.
    BrewScribe only listens to CraftBeerPi here. It never answers a prompt and never sends anything on /ws. */
 
@@ -58,8 +58,8 @@ export function craftBeerPiRoot(content, base) {
 }
 /* Brew Day at its own "#/" address, on the page CraftBeerPi's "/" sends the browser on to (its index_url setting), as
    the server put it in <meta name="brewscribe-brew-day">. Linking to that page rather than to "/" lets the browser
-   switch to an open Brew Day tab without reloading it, which would drop anything half-typed there (Brett, 11 Nov
-   2026). Without the setting, CraftBeerPi's "/" still gets there, by way of a reload. */
+   switch to an open Brew Day tab without reloading it, which would drop anything half-typed there. Without the
+   setting, CraftBeerPi's "/" still gets there, by way of a reload. */
 export function brewDayURL(root, page, base) {
   const value = String(page ?? "").trim();
   let url = null;
@@ -151,11 +151,11 @@ export function alarmUpdate(state, message) {
   const notice = {key: `${tone}:${id || `${title}\n${body}`}`, tone, title, message: body, ids: id ? [id] : []};
   return {...state, notices: [...state.notices, notice].slice(-KEPT_NOTICES)};
 }
-/* A warning or error OK'd in Brew Day goes here too (Scott, 13 Nov 2026). CraftBeerPi retires each copy in the same
-   words by id, with notification_retired, and lists those seen since it started to a page that connects, with
-   notification_seen: a tab asleep when the OK came still drops them (Brett's core 165097e). One OK answers every copy,
-   but CraftBeerPi forgets the oldest of a long-repeating warning, so the newest copy decides: a line goes once that is
-   retired, and a copy that arrives after the OK keeps it showing. */
+/* A warning or error OK'd in Brew Day goes here too. CraftBeerPi retires each copy in the same words by id, with
+   notification_retired, and lists those seen since it started to a page that connects, with notification_seen, so a
+   tab asleep when the OK came still drops them (CraftBeerPi core 165097e). One OK answers every copy, but CraftBeerPi
+   forgets the oldest of a long-repeating warning, so the newest copy decides: a line goes once that is retired, and a
+   copy that arrives after the OK keeps it showing. */
 function retireNotices(state, retired) {
   if (!retired.size) return state;
   let changed = false;
@@ -177,8 +177,8 @@ export function dismissNotice(state, key) {
 
 // CraftBeerPi's words for a Brew Day timer that has run out (TimersController._finish), as Brew Day's screen reads them.
 const TIMER_RAN_OUT = /^The \d+(?::\d\d){1,2} timer has run out\.$/;
-/* In Brew Day's title-bar order, the most urgent first (Amber's rule for the brew-day screen, 12 Nov 2026), so both
-   tabs show the same thing first and a hop alert never waits behind a reminder. Oldest first within each:
+/* In Brew Day's title-bar order, the most urgent first, so both tabs show the same thing first and a hop alert never
+   waits behind a reminder. Oldest first within each:
    CraftBeerPi's errors; a timer that has run out; what the brew waits on, a question sent as a warning or an error
    (a hop to add, Resume brew?, the hold before the boil) or the current step's own (the sparge's, a NotificationStep's);
    warnings without buttons; then everything else, which holds nothing up: BrewScribe's reminders, Check mash pH,

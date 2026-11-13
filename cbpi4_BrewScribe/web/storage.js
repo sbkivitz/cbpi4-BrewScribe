@@ -356,8 +356,8 @@ export async function addEntries(db, dayId, entries) {
 }
 
 /* Entries taken back by a later entry, as the server counts them (store.superseded_entries): a correction names the
-   entry it replaces, and Undo or Withdraw adds a "withdrawal" naming what it takes back. The log keeps them all
-   (Scott, 12 Nov 2026). Map of entry ID → {how: "replaced" | "withdrawn", by: the later entry}. */
+   entry it replaces, and Undo or Withdraw adds a "withdrawal" naming what it takes back. The log keeps them all.
+   Map of entry ID → {how: "replaced" | "withdrawn", by: the later entry}. */
 export function supersededEntries(entries) {
   const gone = new Map();
   const ordered = [...entries].sort((a, b) => !!a.pending - !!b.pending || (a.sequence ?? 0) - (b.sequence ?? 0));

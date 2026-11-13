@@ -408,7 +408,7 @@ export async function runLoggerCase(which) {
     await wait(() => !$("confirm-recipe").hidden && !$("confirm-recipe").disabled,
       "Changed private recipe cannot be explicitly confirmed");
     $("confirm-recipe").click();
-    // A recipe step without its own stage opens the stage it belongs to, under its own name (the critique's issue 1).
+    // A recipe step without its own stage opens the stage it belongs to, under its own name.
     await wait(async () => $("stage-title").textContent === "8 · After boil" &&
       $("stage-position").textContent === "CraftBeerPi step: Cooling-water readiness" && await synced(),
       "Named generic recipe step was not shown");
@@ -526,8 +526,8 @@ export async function runLoggerCase(which) {
     input("note", "Unfinished observation from Early mash.");
     $("open-water-preparation").click();
     await wait(() => $("composer").dataset.stage === "strike_water", "HLT view did not retain the mash return point");
-    // HLT treatments is a stage you chose: kept until CraftBeerPi's next step, then the recipe is followed again
-    // (Scott, 12 Nov 2026). The mash note stays a draft there, named with a way back to it.
+    // HLT treatments is a stage you chose: kept until CraftBeerPi's next step, then the recipe is followed again.
+    // The mash note stays a draft there, named with a way back to it.
     recipe.steps[1].status = "D"; recipe.steps[2].status = "A";
     await host(); await wait(synced, "Recipe progress while logging HLT did not settle");
     await wait(() => $("composer").dataset.stage === "boil" && $("water-return").hidden,

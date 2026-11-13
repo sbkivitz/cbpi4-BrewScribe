@@ -38,7 +38,7 @@ class ManualMeasurementTests(unittest.TestCase):
         return {**self.entry("withdrawal"), "data": {"withdraws": list(targets)}}
 
     def test_correct_and_undo_add_entries_and_leave_the_originals_in_the_log(self):
-        # Scott, 12 Nov 2026: Correct... and Undo never edit the log; they add entries naming what they take back.
+        # Correct... and Undo never edit the log; they add entries naming what they take back.
         first, second = (self.entry("volume", value=value, unit="us_gal", measurement_stage="mash_start") for value in (7.5, 7.0))
         ph = self.entry("ph", value=5.42, measurement_stage="mash_start")
         self.service.handle("POST", self.target, {"entries": [first, second, ph]})

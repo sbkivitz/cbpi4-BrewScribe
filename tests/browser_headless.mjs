@@ -285,7 +285,7 @@ try {
       await viewport(width, 700);
       await evaluate('window.scrollTo(0,document.documentElement.scrollHeight);true');
       // On a monitor Past brews stays pinned. At 1000 px and narrower its row scrolls away to leave room for the
-      // stage row and alarms (the critique's adapt notes): the stage row stays, and Past brews is at the top.
+      // stage row and alarms: the stage row stays, and Past brews is at the top.
       if (width <= 1000) {
         check(await evaluate('(()=>{const r=document.getElementById("stage-actions").getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;})()'),
           `The pinned stage row disappears while scrolling at ${width}`);
@@ -712,7 +712,7 @@ try {
       await call("Input.dispatchKeyEvent", {type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code});
     };
     // An actual keyboard choice overrides the role; transfer still names the measured vessel. The list opens with Change
-    // beside Total volume (Scott, 13 Nov 2026), from the keyboard as from a click.
+    // beside Total volume, from the keyboard as from a click.
     await chooseByArrows("transfer");
     await waitFor('document.getElementById("composer").dataset.context==="manual:transfer" && document.getElementById("vessel").value==="role-bk"', "Offline transfer lost its source default");
     check(await evaluate('document.getElementById("vessel-field").hidden && !document.getElementById("transfer-vessel-help").hidden'),

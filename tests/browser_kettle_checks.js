@@ -125,7 +125,7 @@ export async function runKettleCase(name) {
         await choose(stage);
         check($("vessel").value === id && $("vessel-status").textContent.includes("only configured"),
           `Recipe-free ${stage} did not suggest its unique conventional vessel`);
-        // Named beside Total volume and on additions, the list closed until Change (Scott, 13 Nov 2026).
+        // Named beside Total volume and on additions, the list closed until Change.
         const name = conventional.find(vessel => vessel.id === id).name;
         check(!$("vessel").disabled && $("vessel-field").hidden && !$("volume-vessel").hidden &&
           $("volume-vessel").textContent.includes(`In ${name}`) && $("addition-target").textContent.includes(`Into ${name}`),

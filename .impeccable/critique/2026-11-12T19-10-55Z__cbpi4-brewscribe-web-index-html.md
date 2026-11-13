@@ -12,7 +12,7 @@ Method: dual-agent (A: adf644df · B: 5c4ea03f)
 
 **BrewScribe knows brewing. From a step away, though, it doesn't yet answer three quick questions: where am I, did my reading save, and is anything waiting? Score 24/40 (Acceptable).**
 
-Target: `cbpi4_BrewScribe/web/index.html` (logger.13, branch `impeccable-redesign`, commit `6fe0b19`). Checked at 1920×940, 1440×900, 1366×768, 1024×768, 900×700 and 390×844 on private copies, not on Scott's 8100 demo. "Shot 12" means `12-*.png` in the review's screenshot folder, `critique-a\` in the design agent's session files.
+Target: `cbpi4_BrewScribe/web/index.html` (logger.13, branch `impeccable-redesign`, commit `6fe0b19`). Checked at 1920×940, 1440×900, 1366×768, 1024×768, 900×700 and 390×844 on private copies, not on the 8100 demo. "Shot 12" means `12-*.png` in the review's screenshot folder, `critique-a\` in the design agent's session files.
 
 ## Design health score
 
@@ -52,7 +52,7 @@ Mental load: 5 of the 8 checks fail (single focus, small groups, clear hierarchy
 
 ## Overall impression
 
-The foundations are good: it records the right things, in brewing words, and never pretends something happened. But it's built like a form read up close, and Scott uses it from a step away with wet hands while watching a kettle. The biggest win is to make the open stage the anchor of the screen: scroll to it, show its saved values at the top, and fold earlier stages to one line each.
+The foundations are good: it records the right things, in brewing words, and never pretends something happened. But it's built like a form read up close, and the brewer uses it from a step away with wet hands while watching a kettle. The biggest win is to make the open stage the anchor of the screen: scroll to it, show its saved values at the top, and fold earlier stages to one line each.
 
 ## What's working
 
@@ -62,11 +62,11 @@ The foundations are good: it records the right things, in brewing words, and nev
 
 ## Priority issues
 
-P1 = major: fix before Scott brews with it. P2 = minor: annoying, but there's a way round it.
+P1 = major: fix before the next brew with it. P2 = minor: annoying, but there's a way round it.
 
 ### 🔴 1. [P1] The stage you're recording is often off the screen, and it doesn't show its own saved values
 - **What:** earlier stages stack above the open one and nothing scrolls to it. At 1366×768, after the recipe moved to Boil, the Boil heading was at y=823 in a 768-px-tall window (shot 51). At 1920×940 it's at about y=817 by the boil, so only its title shows (shot 42). On a phone at the start of the mash, the open stage's title is on the 2nd screen, Save readings and pH on the 3rd, gravity on the 4th and the note box on the 5th. Only RECORD scrolls; a reload, `#now` (`app.js:3177`) or the recipe moving on don't. Inside the stage you get counts ("Recorded here: pH (1)."), and earlier stages list at most 3 entries (`app.js:525`), so "Early mash · 4 recorded entries" silently leaves out pH 5.42 (shot 51). The heading also switches names: while following the recipe it shows CraftBeerPi's step ("Saccharification"), with "CURRENT RECIPE STEP · Early mash" under it (`app.js:438–440`), which labels BrewScribe's stage as the recipe step.
-- **Why it matters:** Scott glances over from the kettle and sees what he already did, not where he is, then has to scroll with wet hands.
+- **Why it matters:** the brewer glances over from the kettle and sees what he already did, not where he is, then has to scroll with wet hands.
 - **Fix:** fold earlier stages to one line each, e.g. "✓ 2 Early mash · pH 5.42 · 7.5 gal · 12.8 °Bx · lactic 2 mL" (no 3-entry cap, or "+1 more"). Scroll the open stage's heading to just under the top bar on load, on `#now` and whenever following moves. Title it with BrewScribe's name and number ("2 · Early mash"), with "CraftBeerPi step: Saccharification" under it. Start the stage with "Saved here: pH 5.42 at 72 °F · 11:42 · on server".
 - **Command:** `/impeccable layout`
 
@@ -78,7 +78,7 @@ P1 = major: fix before Scott brews with it. P2 = minor: annoying, but there's a 
 
 ### 🔴 3. [P1] The alarm line can hide the urgent alarm, and doesn't show when it has gone stale
 - **What:** it shows one item at a time (`alarms.js:104–110`), and "3 more waiting" is plain text you can't open (`index.html:42`), so a hop alert sat hidden behind two pH reminders (shots 41, 42). BrewScribe never answers prompts, so after pH 5.31 was saved to End of mash the line still offered "Record End of mash", even at Whirlpool Hop (shots 47, 58). When the link to Brew Day drops, the old prompt stays in full colour; only the small caption under "Brew Day ↗" changes to "not connected", while the status line says "Connected." (which means BrewScribe's own server; `app.js:3194–3231`, shot 58). There's no icon.
-- **Why it matters:** a realistic chain: Scott records pH in BrewScribe and forgets to answer the reminder in Brew Day. During the boil, BrewScribe's line shows that old pH reminder and hides the hop alert. A line that looks live when it isn't is worse than no line.
+- **Why it matters:** a realistic chain: the brewer records pH in BrewScribe and forgets to answer the reminder in Brew Day. During the boil, BrewScribe's line shows that old pH reminder and hides the hop alert. A line that looks live when it isn't is worse than no line.
 - **Fix:** make "3 more waiting" a button that opens the list ("Hop alert · Please add Hop 1 · 12:31"). When the link drops, replace the line with "Can't see Brew Day's alarms since 12:31. Check the Brew Day tab." and grey out what was there. Rename the status line "BrewScribe server: connected". Once a reminder's reading is saved, swap Record for "✓ pH 5.31 recorded 11:52" and leave "Answer in Brew Day ↗". Add Brew Day's bell and warning-triangle icons and its 2 px border.
 - **Command:** `/impeccable harden`
 
@@ -96,7 +96,7 @@ P1 = major: fix before Scott brews with it. P2 = minor: annoying, but there's a 
 
 ## Persona red flags
 
-- **Scott mid-brew** (laptop beside the kettle, wet hands, about 1.2 m away, also watching Brew Day's tab): status text too small to read from there; the open stage off the screen at 1366×768 after a reload; "5.35" looks recorded; a trackpad slip onto Clear loses typed readings; a mistyped pH can't be fixed; a hop alert can hide behind a pH reminder he forgot to answer in Brew Day.
+- **The brewer mid-brew** (laptop beside the kettle, wet hands, about 1.2 m away, also watching Brew Day's tab): status text too small to read from there; the open stage off the screen at 1366×768 after a reload; "5.35" looks recorded; a trackpad slip onto Clear loses typed readings; a mistyped pH can't be fixed; a hop alert can hide behind a pH reminder he forgot to answer in Brew Day.
 - **Jordan, first-time user:** can't tell "Brew days" from "Brew Day ↗", which are equal neighbours at 900 px (shot 74); reads "Use the Follow button" but finds "Follow Boil"; meets "contexts", "server receipts", "temperature-log bytes" and "ATC range".
 - **Sam, keyboard and screen-reader user:** 27 Tab presses to reach pH (shot 65). After a one-click Record the button disables and focus drops to the page body (`app.js:312`), so the next Tab starts at the top. Saving an empty form marks Volume as wrong (`app.js:2514`). Can't open "3 more waiting". Good: focus is always visible, and each new alarm is read out once.
 - **Casey, phone user:** the top bar plus an alarm takes 279 of 844 px, a third of the screen; the note box is on the 5th screen. Between 541 and 1000 px wide, the acid form comes before the pH box (shots 75, 76). 46 px buttons are about 7 mm on a phone; wet fingers want 9–10 mm.
@@ -127,14 +127,14 @@ P1 = major: fix before Scott brews with it. P2 = minor: annoying, but there's a 
 - Rename "Brew days" to **"Past brews"**: it pairs with "Current brew" and shares no word with Brew Day.
 - Keep **"Brew Day"** for the link, at the far right, with the box-and-arrow icon Brew Day's own BREWSCRIBE tab uses. At 1000 px and narrower, don't make it an equal cell beside "Past brews".
 - Change the new-brew name example from "Brew day" (`index.html:88`) to something like "Example IPA · 14 Nov".
-- If Scott wants to keep "Brew days", call the link "Go to Brew Day ↗".
+- If the brewer wants to keep "Brew days", call the link "Go to Brew Day ↗".
 
 **Sound: keep BrewScribe silent, and say so.**
-- Brew Day already beeps for everything BrewScribe can show, in the pattern Scott settled on 12 Nov: three beeps every 3 s for a run-out timer, two beeps for other alerts. A second tab beeping the same alarm slightly out of step doubles the noise and adds nothing.
+- Brew Day already beeps for everything BrewScribe can show, in the pattern settled on 12 Nov: three beeps every 3 s for a run-out timer, two beeps for other alerts. A second tab beeping the same alarm slightly out of step doubles the noise and adds nothing.
 - Sound belongs where the alarm can be answered, and BrewScribe can't answer. Quietening a beep must never look like answering.
 - Add one line where it shows "no alarms": "Sounds come from the Brew Day tab". Make a lost link obvious (issue 3). Optional: copy Brew Day's single slow pulse for a run-out timer, still silent.
 
-## Scott's decisions
+## The brewer's decisions
 
 Every one looks right. The pushback is only on how they're carried out:
 - **Chronological journal:** keep it, but don't let earlier stages push the open one off the screen (issue 1).
@@ -147,5 +147,5 @@ Every one looks right. The pushback is only on how they're carried out:
 - What if this page were designed to be read from 1.2 m first, and typed into second?
 - The hop alert says "Please add Hop 1", and BrewScribe knows that's Magnum, 1.00 oz. Should the alarm line offer "Record Magnum" right there?
 - On a laptop, do the sliders and −/+ buttons (12 in the mash stage alone) earn their space?
-- On the 1920 monitor, would Scott rather snap BrewScribe beside Brew Day than switch tabs? Then the 900–1000 px layout, where the acid form currently comes before pH, becomes a main size.
+- On the 1920 monitor, would the brewer rather snap BrewScribe beside Brew Day than switch tabs? Then the 900–1000 px layout, where the acid form currently comes before pH, becomes a main size.
 - Should following the recipe be a visible switch rather than a sentence you have to read?

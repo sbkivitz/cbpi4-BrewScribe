@@ -42,14 +42,14 @@ let lastDayView, errorSource, savingSetup = false;
 let recipePrompts = [];
 let mashVessel, additionTargetSignature;
 // The vessel list stays closed while the stage settles the vessel; Change opens it beside Total volume or on additions
-// (Scott, 13 Nov 2026), until the stage changes.
+// until the stage changes.
 let vesselListOpen = false, vesselListHome = "volume", vesselListContext = "";
 let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
 /* Counts stage choices (and pauses or unlinks of recipe following), each counted as its storage write starts. A redraw
    notes it as its storage read starts, and the browser applies the two in that order, so a redraw that read before a
-   choice knows its copy is old and leaves the stage alone. Without this, the 15-second refresh could land between a
-   choice and its write, put the page back on CraftBeerPi's step and hold it there (13 Nov 2026). */
+   choice knows its copy is old and leaves the stage alone. Otherwise a refresh landing between a choice and its write
+   would put the page back on CraftBeerPi's step and hold it there. */
 let contextGeneration = 0;
 let expectedHops = [], expectedFinings = [], expectedHopContext = "";
 let reportView = {key: "", dayId: "", loaded: false, blocked: false, offline: false};
@@ -77,7 +77,7 @@ const draftPreferences = ["instrument", "scale", "volume-unit", "gravity-tempera
 const kindNames = {ph: "pH", volume: "volume", gravity: "gravity", addition: "addition", note: "note"};
 const activityNames = {lifecycle: "Brew log", step: "Recipe", equipment: "Equipment",
   volume: "Volume", gravity: "Gravity", ph: "pH", addition: "Addition", note: "Note", withdrawal: "Withdrawn"};
-// How long Undo is offered after a save or a Clear (the critique's issue 5).
+// How long Undo is offered after a save or a Clear.
 const UNDO_MS = 10000;
 const lifecycleLabels = {
   started: "Brew log started", finished: "Brew log closed", resumed: "Brew log resumed",
@@ -215,7 +215,7 @@ function updatePhaseLayout() {
   }
   const desktop = matchMedia("(min-width: 1001px)").matches;
   // On a phone or narrower window the mash's acid form follows the readings and the note, as it does on a monitor:
-  // pH first, then the acid actually added (the critique's adapt notes). The notices stay under the stage title.
+  // pH first, then the acid actually added. The notices stay under the stage title.
   const waterAfterReadings = !desktop && phase === "mash";
   const support = (phase === "mash"
     ? ["phase-water-shortcuts", "stage-guidance", "ph-reminder-status", "retry-reminder"]
@@ -235,8 +235,7 @@ function updatePhaseLayout() {
     if (waterAfterReadings) $("phase-additions-slot").append($("phase-water-shortcuts"));
     if ([...support, $("phase-water-shortcuts")].some(node => node.contains(focused))) focused.focus({preventScroll: true});
   }
-  // The vessel is named beside Total volume and on additions (Scott, 13 Nov 2026), so on a phone the reading shortcuts
-  // follow what's said about the stage, where the vessel list was, and come before its notices.
+  // On a phone the reading shortcuts come right after what's said about the stage, before its notices.
   if (!desktop) {
     const jumps = $("stage-navigation").querySelector(".reading-jumps");
     if ($("other-drafts").nextElementSibling !== jumps) $("other-drafts").after(jumps);
@@ -481,7 +480,7 @@ function updateDraftNotice() {
   setText("draft-state", message);
   setText("draft-brief", current ? "Not saved yet. These fields stay in this tab until you save them." : "");
   $("draft-brief").hidden = !current;
-  // Unsaved fields elsewhere are named by place, with a way back to them (the critique's issue 4).
+  // Unsaved fields elsewhere are named by place, with a way back to them.
   const elsewhere = canRecord ? other.map(([, draft]) => draft) : [];
   paint("other-drafts", elsewhere.map(draft => [draft.stage, draft.general, draft.label, draftSummary(draft)]), container => {
     for (const draft of elsewhere) {
@@ -562,7 +561,7 @@ function updateStageNavigation(entries, recipe) {
     : recordingPrompt ? entry.data.recipe_prompt_id === recordingPrompt.prompt_id : !entry.data.measurement_stage && !entry.data.recipe_prompt_id);
   const measurements = recorded.filter(entry => Object.hasOwn(kindNames, entry.kind));
   const pending = measurements.filter(entry => entry.pending).length;
-  // The stage starts with what's already saved in it (the critique's issue 1), values rather than counts.
+  // The stage starts with what's already saved in it, values rather than counts.
   paint("stage-records", [measurements.map(entry => [entry.entry_id, entry.pending]), pending], line => {
     if (!measurements.length) return;
     const label = document.createElement("strong");
@@ -577,7 +576,7 @@ function updateStageNavigation(entries, recipe) {
     setText(`${kind}-last`, latest ? `Last saved here: ${entryValue(latest, true).replace(/^pH /, "")}, ${clockTime(latest.occurred_at)}${latest.pending ? " (waiting to send)" : ""}` : "");
     $(`${kind}-last`).hidden = !latest;
   }
-  // Where a mash pH usually lands, in the label rather than as a grey number in the box (the critique's issue 2).
+  // Where a mash pH usually lands, in the label rather than as a grey number in the box.
   const target = recipe?.reference_values?.mash_ph_target;
   setText("ph-usual-range", !["mash", "mash_start", "mash_end"].includes(id) ? ""
     : typeof target === "number" && Number.isFinite(target) ? `recipe target ${target}` : "most mashes 5.3–5.5");
@@ -655,7 +654,7 @@ function renderBrewSequence(state, entries) {
             (!recordingPrompt || entry.data.recipe_prompt_id !== recordingPrompt.prompt_id)
             : false));
     const waiting = matching.filter(entry => entry.pending).length;
-    // Folded to one line of values (the critique's issue 1): "✓ 2 Early mash   pH 5.42 · 7.5 US gal · 1 note".
+    // Folded to one line of values: "✓ 2 Early mash   pH 5.42 · 7.5 US gal · 1 note".
     row.element.dataset.recorded = String(!!matching.length);
     row.mark.textContent = matching.length ? "\u2713" : "";
     row.values.textContent = matching.length
@@ -744,7 +743,7 @@ function focusComposer() {
   showOpenStage();
   $("composer").focus({preventScroll: true});
 }
-/* Choosing a worksheet. Scott, 12 Nov 2026: a stage you choose yourself (Previous, Next, the list, HLT treatments,
+/* Choosing a worksheet. A stage you choose yourself (Previous, Next, the list, HLT treatments,
    RECORD or a Brew Day link) is kept until CraftBeerPi moves to its next step, and then the recipe is followed
    again; choosing the stage the recipe is on just follows it. A pause made with Pause automatic following stays.
    exactReminder: the reminder link (or none) was chosen on purpose, so following must not swap it. */
@@ -980,7 +979,7 @@ async function api(path, payload) {
       throw error;
     }
     if (response.status === 401 || response.status === 403) {
-      // No login exists for BrewScribe (13 Nov 2026), so a refusal names its own reason, sent by the server.
+      // BrewScribe has no login, so a refusal names its own reason, sent by the server.
       let reason = "";
       try { reason = String((await response.json())?.error || "").trim(); } catch { /* the reason is optional */ }
       const because = reason ? `: ${reason.replace(/\.$/, "")}` : "";
@@ -1344,7 +1343,7 @@ function setupReadingControls() {
     });
     let touchDraft;
     // A tap on the hollow handle of an empty reading enters its starting value. The browser sends no input event when
-    // the handle doesn't move, which left the middle of the slider dead (found by the real-CraftBeerPi test, 13 Nov 2026).
+    // the handle doesn't move, so pointerup enters it.
     let pressedEmpty = false;
     const fromRange = () => id === "gravity" && $("scale").value === "sg" ? Number(range.value).toFixed(3) : range.value;
     range.addEventListener("pointerdown", event => {
@@ -1522,7 +1521,7 @@ function updateFields() {
   updateGravityPreview();
 }
 
-// The stage's vessel, named only where it changes something: beside Total volume and on additions (Scott, 13 Nov 2026).
+// The stage's vessel, named only where it changes something: beside Total volume and on additions.
 // pH and gravity just use it. The list opens with Change, or by itself when BrewScribe can't tell which vessel it is.
 function renderVesselPlaces() {
   const chosen = vessels.find(vessel => vessel.id === $("vessel").value);
@@ -1777,7 +1776,7 @@ async function followConfirmedRecipe(state, day, generation) {
   const saved = state.selectedContexts[selected];
   const target = currentRecipeContext(recipeForFollowing, state.prompts[selected] || []);
   if (saved?.recipe_link_id === activeRecipeLink.entry_id && saved.follow_recipe === false) {
-    // A stage chosen by hand is kept until CraftBeerPi is on another step (Scott, 11 and 12 Nov 2026); a pause stays.
+    // A stage chosen by hand is kept until CraftBeerPi is on another step; a pause stays.
     const waiting = typeof saved.follow_after_step === "string";
     if (!waiting || recipeStepNow(target) === saved.follow_after_step) {
       followResumesAtNextStep = waiting;
@@ -1819,8 +1818,8 @@ async function followConfirmedRecipe(state, day, generation) {
   }
 }
 
-/* Whether BrewScribe is following CraftBeerPi's recipe, said where it can be seen from the top bar (the critique's
-   issue 4): following, kept on a chosen stage until the recipe moves on, paused, or held by unsaved fields. */
+/* Whether BrewScribe is following CraftBeerPi's recipe, said where it can be seen from the top bar: following, kept on
+   a chosen stage until the recipe moves on, paused, or held by unsaved fields. */
 function followStatus(open) {
   if (!open || !activeRecipeLink?.recipe) return {state: "none", text: ""};
   if (recipeIdentity(activeRecipeLink.recipe) !== recipeIdentity(recipeForFollowing)) {
@@ -1847,7 +1846,7 @@ function renderRecipeConnection(state, day) {
   $("stop-following").disabled = saving || !(followingRecipe || followResumesAtNextStep);
   $("unlink-recipe").hidden = $("stop-following").hidden;
   $("unlink-recipe").disabled = saving;
-  // One name for one action everywhere (the critique's issue 4): the stage it goes to is in its title and the line beside it.
+  // One name for one action everywhere: the stage it goes to is in its title and the line beside it.
   const liveTarget = currentRecipeContext(loaded || {});
   const open = !!day && day.status !== "finished";
   $("follow-current-step").hidden = !same || !open || (followingRecipe && !recipeFollowNotice);
@@ -2103,14 +2102,14 @@ async function render() {
     : `${connection} ${waitingStatus(state.commands, state.entries)}`);
   $("sync").disabled = false;
   $("sync").hidden = !connectionUnavailable;
-  // Not connected shows in the sticky top as well, so a save made now isn't taken for one on the server (issue 5).
+  // Not connected shows in the sticky top as well, so a save made now isn't taken for one on the server.
   const unsent = state.entries.filter(entry => entry.pending).length;
   $("offline-bar").hidden = !connectionUnavailable;
   setText("offline-text", `${connection === offlineMessage ? "Offline" : /refused/.test(connection)
     ? "BrewScribe server refused" : "BrewScribe server update incomplete"}: saving on this device${unsent
     ? ` · ${counted(unsent, "entry", "entries")} waiting to send` : ""}.`);
   const openDay = state.days.find(item => item.status !== "finished");
-  // A reminder whose reading this brew already has says so, rather than offering Record again (issue 3).
+  // A reminder whose reading this brew already has says so, rather than offering Record again.
   const openEntries = state.entries.filter(entry => entry.day_id === openDay?.day_id), openGone = supersededEntries(openEntries);
   openBrewEntries = openEntries.filter(entry => entry.kind !== "withdrawal" && !openGone.has(entry.entry_id));
   renderAlarms();
@@ -2208,7 +2207,7 @@ async function render() {
     return order(b) - order(a);
   });
   // Corrections and withdrawals add entries; nothing is edited. The stage views use what still stands; Recent activity
-  // keeps everything, marked (Scott, 12 Nov 2026).
+  // keeps everything, marked.
   const gone = supersededEntries(entries);
   const standing = entries.filter(entry => entry.kind !== "withdrawal" && !gone.has(entry.entry_id));
   const correctable = !!day && day.status !== "finished";
@@ -2223,8 +2222,8 @@ async function render() {
     const saved = receipt.ids.map(id => state.entries.find(entry => entry.entry_id === id));
     const synced = saved.every(entry => entry && !entry.pending && Number.isSafeInteger(entry.sequence));
     const stands = receipt.ids.filter(id => !gone.has(id));
-    // Did it save, and where? Answered beside Save, large, by shape and words as well as colour (the critique's
-    // issue 5); receipts name the vessel and stage (Study 6). Receipt numbers stay in Recent activity's details.
+    // Did it save, and where? Answered beside Save, large, by shape and words as well as colour; receipts name the
+    // vessel and stage. Receipt numbers stay in Recent activity's details.
     setText(status, "");
     brief.dataset.state = receipt.undone ? "undone" : synced ? "synced" : "local";
     const what = [`${receipt.names}${receipt.vessel ? ` in ${receipt.vessel}` : ""}`, receipt.stage].filter(Boolean).join(" · ");
@@ -2937,7 +2936,7 @@ for (const [form, kind] of [["hops-form", "hops"], ["addition-form", "addition"]
     }, $(form));
   });
 }
-/* ---------- Undo, Correct... and Withdraw (the critique's issue 5; Scott, 12 Nov 2026) ----------
+/* ---------- Undo, Correct... and Withdraw ----------
    Nothing in the log is edited or deleted. Undo and Withdraw add a "withdrawal" entry naming what they take back; a
    correction is a new entry naming the one it replaces. All of them stay in the log and the report. */
 function readingSnapshot(ids) {
@@ -3712,7 +3711,7 @@ for (const [bar, destination, status] of [
   context.className = "save-context";
   context.setAttribute("aria-hidden", "true");
   $(bar).append(context);
-  // Beside the receipt: Undo for 10 seconds after a save, then Correct... (the critique's issue 5).
+  // Beside the receipt: Undo for 10 seconds after a save, then Correct...
   for (const [action, label] of [["undo", "Undo"], ["correct", "Correct\u2026"]]) {
     const button = document.createElement("button");
     button.type = "button";
@@ -3779,7 +3778,7 @@ for (const [primary, sample, label] of [
   }
   pair.after(adjustments);
 }
-/* ---------- BrewScribe in its own tab beside Brew Day (Scott, 11 Nov 2026) ---------- */
+/* ---------- BrewScribe in its own tab beside Brew Day ---------- */
 const alarmTitle = item => item.title || (item.tone === "prompt" ? "Waiting for you" : item.tone);
 async function followStageLink() {
   const link = stageLink(location.hash, manualCheckpoints.map(stage => stage.id));
@@ -3886,7 +3885,7 @@ function renderAlarms() {
   setText("brew-day-alarms", {checking: "checking…", unknown: "not connected", waiting: `${queue.length} waiting`, clear: "no alarms"}[state]);
   link.title = state === "unknown" ? `BrewScribe can't see Brew Day's alarms${lostSince()}. Check the Brew Day tab.`
     : state === "clear" ? "Nothing waiting in Brew Day. Sounds come from the Brew Day tab." : "";
-  // BrewScribe stays silent and says where the sounds come from (Scott, 12 Nov 2026).
+  // BrewScribe stays silent and says where the sounds come from.
   $("brew-day-status").hidden = !craftBeerPi;
   setText("brew-day-status", state === "unknown" ? `Brew Day: BrewScribe can't see its alarms${lostSince()}. Check the Brew Day tab.`
     : `Brew Day: ${{checking: "checking for alarms", clear: "nothing waiting", waiting: `${queue.length} waiting, shown at the top`}[state]}. Sounds come from the Brew Day tab.`);
@@ -3897,7 +3896,7 @@ function renderAlarms() {
   $("cbpi-alarm").hidden = !first;
   if (!others.length) alarmListOpen = false;
   if (!first) return;
-  // When the link drops, what was showing stays, greyed, under a line that says so (the critique's issue 3).
+  // When the link drops, what was showing stays, greyed, under a line that says so.
   const stale = !alarms.connected;
   $("cbpi-alarm").dataset.tone = first.tone;
   $("cbpi-alarm").dataset.stale = String(stale);
@@ -3919,7 +3918,7 @@ function renderAlarms() {
   $("cbpi-alarm-ok").hidden = first.tone === "prompt";
   // A prompt is answered in Brew Day. For an error or warning, the Brew Day link in the top bar is the only one.
   $("cbpi-alarm-go").hidden = first.tone !== "prompt";
-  // The rest, by name, and openable: a hop alert must not hide behind two pH reminders (issue 3).
+  // The rest, by name, and openable: a hop alert must not hide behind two pH reminders.
   $("cbpi-alarm-more").hidden = !others.length;
   $("cbpi-alarm-more").setAttribute("aria-expanded", String(alarmListOpen));
   setText("cbpi-alarm-more-label", others.length ? `${others.length} more waiting: ${others.map(alarmTitle).join(" · ")}` : "");
@@ -4006,7 +4005,7 @@ run(async () => {
   await render();
   const linked = !!stageLink(location.hash, manualCheckpoints.map(stage => stage.id));
   await followStageLink().catch(linkFailed);
-  // The open stage under the top bar on arrival (the critique's issue 1), and again once the first update has
+  // The open stage under the top bar on arrival, and again once the first update has
   // settled the recipe and the page's height, unless the brewer has scrolled since.
   if (!linked) showOpenStage();
   const landed = scrollY;

@@ -62,7 +62,7 @@ export async function runRecipeCase(name) {
     await wait(async () => currentStage() === "strike_water" && await synced(), "Confirmed idle recipe did not start at strike water");
     let saved = await state();
     dayId = saved.selected; confirmedId = saved.recipeLinks[dayId]?.entry_id;
-    // A blank name defaults to the recipe's name and the short date ("Example IPA · Nov 12"; the critique's notes).
+    // A blank name defaults to the recipe's name and the short date ("Example IPA · Nov 12").
     check(!!confirmedId && !saved.recipeLinks[dayId].pending && saved.days[0].name.startsWith(`${recipe.basic.name} · `) &&
       $("vessel").value === "recipe-hlt" && !(await manual()).length, "Recipe confirmation/default name/vessel was missing or invented a measurement");
     $("volume-range").closest(".reading-adjustment").querySelectorAll("button")[1].click();
@@ -106,7 +106,7 @@ export async function runRecipeCase(name) {
     $("follow-current-step").click();
     await wait(() => currentStage() === "boil" && $("follow-state").dataset.state === "following",
       "Follow recipe did not go back to CraftBeerPi's current step");
-    // Scott, 12 Nov 2026: a stage chosen by hand stays open until CraftBeerPi moves to its next step; then BrewScribe
+    // A stage chosen by hand stays open until CraftBeerPi moves to its next step; then BrewScribe
     // follows the recipe again, with no button to press.
     await chooseWorksheet("first_runnings");
     await wait(async () => (await state()).selectedContexts[dayId]?.follow_recipe === false, "The second hand-chosen stage was not remembered");
@@ -182,12 +182,12 @@ export async function runRecipeCase(name) {
     await wait(() => currentStage() === "last_runnings", "Last runnings cannot be selected next");
     imported.steps[2].status = "D"; imported.steps[3].status = "A";
     await host(imported);
-    // Scott, 12 Nov 2026: a stage chosen by hand stays open only until CraftBeerPi's next step.
+    // A stage chosen by hand stays open only until CraftBeerPi's next step.
     await wait(() => currentStage() === "boil", "CraftBeerPi's next step did not end the hand-chosen last-runnings stage");
     check(JSON.stringify((await manual()).find(entry => entry.entry_id === first.entry_id).data) === JSON.stringify(first.data),
       "Recipe progress relabelled an already saved first-runnings sample");
   } else if (name === "reminder-stage-until-next-step") {
-    // RECORD on a reminder and Brew Day's #stage= links both open a stage this way (Scott's choice, 11 Nov 2026).
+    // RECORD on a reminder and Brew Day's #stage= links both open a stage this way.
     $("close").click();
     await wait(async () => !$("start-panel").hidden && await synced(), "Sparge log did not finish normally");
     const linked = {basic: {name: "Reminder stage links"}, steps: [
@@ -224,9 +224,8 @@ export async function runRecipeCase(name) {
     await wait(() => currentStage() === "first_runnings", "Following did not resume at CraftBeerPi's next step after the save");
     saved = await context();
     check(saved.follow_recipe === true && !Object.hasOwn(saved, "follow_after_step"), "Resumed following kept the link's pause");
-    // A redraw that read storage just before a stage was chosen used to undo the choice: the 15-second refresh landed
-    // there, put the page back on CraftBeerPi's step and held it (13 Nov 2026). Going offline redraws at once, so Next
-    // lands in that gap every time.
+    // A redraw that read storage just before a stage is chosen must not undo the choice by putting the page back on
+    // CraftBeerPi's step. Going offline redraws at once, so Next lands in that gap every time.
     window.dispatchEvent(new Event("offline"));
     $("next-stage").click();
     await wait(async () => currentStage() === "last_runnings" && (await context()).follow_after_step === "sparge",

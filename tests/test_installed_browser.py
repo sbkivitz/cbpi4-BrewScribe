@@ -1,21 +1,20 @@
-"""What Scott does on brew day, in the real CraftBeerPi and a real browser: no login, typing, and clicking Save.
+"""A brew day in the real CraftBeerPi and a real browser: no login, typing, and clicking Save.
 
-On 13 Nov 2026 nothing would save on Scott's simulators, yet every test passed. The browser tests ran BrewScribe on its
-own stand-in server, which has no CraftBeerPi login layer, and the host tests signed in through a route made for them,
-which no browser has. So BrewScribe asked for a CraftBeerPi login that nothing provides, and no test noticed.
+The other browser tests run BrewScribe on its own stand-in server, which has no CraftBeerPi login layer, and the host
+tests sign in through a route made for them, which no browser has. Neither sees what a brewer's browser sees.
 
 This test starts CraftBeerPi itself from a fresh `cbpi setup` folder, with three vessels and Fahrenheit, on a free port
 that only this computer can reach. CraftBeerPi loads the BrewScribe under test the way it loads every plugin. Headless
 Edge then opens BrewScribe without logging in, once at laptop size with a mouse and once at phone size with taps, and
-does what Scott did: Current brew, start a brew, choose a vessel, type 20 US gal and pH 5.11, click Save, record a
+does what a brewer does: Current brew, start a brew, choose a vessel, type 20 US gal and pH 5.11, click Save, record a
 gravity with the sample temperature dragged on its slider, click Save, and reload. A reading counts as saved only when
 BrewScribe's server returns it. Every check that fails is listed, in a brewer's words, so one run shows everything that
-would go wrong for him.
+would go wrong.
 
 A third test raises two copies of a warning and an error in that CraftBeerPi, OKs the warning as Brew Day's OK does, and
-checks that the warning leaves BrewScribe while the error stays (Scott, 13 Nov 2026). It then takes the tab offline, as
-a sleeping phone is, OKs a later warning, and checks that warning has gone once the tab is back online. It needs a
-CraftBeerPi that tells pages what was OK'd (Brett's core 165097e); with one that doesn't, it is skipped and says why.
+checks that the warning leaves BrewScribe while the error stays. It then takes the tab offline, as a sleeping phone is,
+OKs a later warning, and checks that warning has gone once the tab is back online. It needs a CraftBeerPi that tells
+pages what was OK'd (core 165097e); with one that doesn't, it is skipped and says why.
 
 It needs the CraftBeerPi environment on the path, as the other host tests do, and Microsoft Edge or Chrome. Without them
 it is skipped and says why, unless BREWSCRIBE_REQUIRE_BROWSER_TEST=1 makes that a failure; release builds set it.
@@ -53,7 +52,7 @@ REQUIRED = os.environ.get("BREWSCRIBE_REQUIRE_BROWSER_TEST") == "1"
 ARTIFACTS = os.environ.get("BREWSCRIBE_TEST_ARTIFACTS")
 VESSELS = (("hlt", "HLT"), ("mash-tun", "Mash Tun"), ("boil-kettle", "Boil Kettle"))
 BREW = "Browser test brew"
-# Scott's laptop, and a phone tapped with a finger: the phone must do everything the desktop can (Scott, Nov 2026).
+# A laptop, and a phone tapped with a finger: the phone must do everything the desktop can.
 SCREENS = {
     "laptop": {"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": False},
     "phone": {"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": True},
@@ -115,7 +114,7 @@ def craftbeerpi_core():
 
 
 def tells_pages_what_was_seen(core):
-    """Whether this CraftBeerPi tells pages about a warning OK'd in Brew Day (Brett's core 165097e, 13 Nov 2026)."""
+    """Whether this CraftBeerPi tells pages about a warning OK'd in Brew Day (core 165097e)."""
     try:
         return "notification_seen" in (core / "cbpi" / "controller" / "notification_controller.py").read_text(encoding="utf-8")
     except OSError:
@@ -302,7 +301,7 @@ class CraftBeerPiHost:
 
 
 class HeadlessBrowser:
-    """Edge (or Chrome) with a profile of its own, at Scott's laptop size, driven through its DevTools port."""
+    """Edge (or Chrome) with a profile of its own, at laptop size, driven through its DevTools port."""
 
     def __init__(self, root):
         self.profile = root / "browser-profile"
@@ -451,7 +450,7 @@ class Tab:
     """One browser tab, used the way a brewer uses it: real clicks or taps at the point on the screen, and real typing."""
 
     # A finger takes time to move from one control to the next. The browser reads a tap that follows another touch
-    # within about 300 ms as part of the same gesture and sends no click (seen on 13 Nov 2026), so taps keep this pace.
+    # within about 300 ms as part of the same gesture and sends no click, so taps keep this pace.
     FINGER_PAUSE = 0.4
 
     def __init__(self, devtools, session, touch=False):
@@ -587,7 +586,7 @@ class Tab:
 
 
 class BrewDay:
-    """Scott's brew day on 13 Nov, step by step. Every check that fails is kept, in his words, and the walk goes on."""
+    """A brew day, step by step. Every check that fails is kept, in a brewer's words, and the walk goes on."""
 
     def __init__(self, tab, host, version):
         self.tab, self.host, self.version = tab, host, version
@@ -675,7 +674,7 @@ class BrewDay:
         return True
 
     async def choose_vessel(self):
-        """Total volume says which vessel it's in, with Change to choose another (Scott, 13 Nov 2026). A fresh
+        """Total volume says which vessel it's in, with Change to choose another. A fresh
         CraftBeerPi has no vessel roles, so a new brew starts with none chosen and the list opens there by itself."""
         tab = self.tab
         names = [name for _, name in VESSELS]
@@ -706,7 +705,7 @@ class BrewDay:
             self.expect(await tab.choose("#vessel", "Mash Tun"), "Mash Tun couldn't be chosen as the vessel.")
         else:
             # With the arrow keys, each press chooses the next vessel at once, so the list has to stay put until the
-            # brewer reaches the one he wants. Before logger.19's fix the first press closed it.
+            # brewer reaches the right one.
             await tab.run("() => document.getElementById('vessel').focus()")
             for _ in range(len(VESSELS) + 1):
                 if await tab.run(chosen) == "Mash Tun":
@@ -785,9 +784,8 @@ class BrewDay:
             shown = await tab.text("#gravity-temperature-unit-label")
             self.expect(False, f"The gravity sample temperature says {shown!r}, not CraftBeerPi's unit (Fahrenheit).")
         temperature = None
-        # Scott wants slider handles shown before there's a value (13 Nov 2026). A tap on the handle where it rests
-        # enters that starting value: before logger.19 the handle was hidden there and the tap did nothing. Then it is
-        # dragged, as sliders are used.
+        # Slider handles show before there's a value. A tap on the handle where it rests enters that starting value;
+        # then it is dragged, as sliders are used.
         rest = await tab.run("() => { const range = document.getElementById('gravity-temperature-range');"
                              " const box = range.getBoundingClientRect(), handle = 22;"
                              " const share = (range.value - range.min) / (range.max - range.min);"
@@ -828,7 +826,7 @@ class BrewDay:
 
 
 class BrewDayAlarms:
-    """A warning OK'd in Brew Day must go from BrewScribe too (Scott, 13 Nov 2026), even from a tab that was asleep."""
+    """A warning OK'd in Brew Day must go from BrewScribe too, even from a tab that was asleep."""
 
     WARNING = "BrewScribe test: Mash Temp has not reported."
     LATER = "BrewScribe test: HLT Temp has not reported."
@@ -887,7 +885,7 @@ class BrewDayAlarms:
         button = ("() => { const link = document.getElementById('brew-day-link');"
                   " return [link.dataset.state, link.dataset.tone, document.getElementById('brew-day-lamp').dataset.icon,"
                   " document.getElementById('brew-day-alarms').textContent]; }")
-        # Brew Day's button in the colours of its own title bar (Scott, 13 Nov 2026): a green tick, then red for an error.
+        # Brew Day's button in the colours of its own title bar: a green tick, then red for an error.
         shown = await tab.run(button)
         self.expect(shown == ["clear", "", "tick", "no alarms"], f"With nothing waiting, the Brew Day button shows {shown}.")
         first = await self.raise_alarm("warning", "Sensor", self.WARNING)
@@ -938,7 +936,7 @@ class InstalledBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.require()
         core = craftbeerpi_core()
         if not tells_pages_what_was_seen(core):
-            self.skipTest(f"The CraftBeerPi at {core} can't tell pages a warning was OK'd in Brew Day: that is Brett's"
+            self.skipTest(f"The CraftBeerPi at {core} can't tell pages a warning was OK'd in Brew Day: that needs"
                           " core 165097e, on brewday-graphs until it is released. Set BREWSCRIBE_TEST_CRAFTBEERPI to"
                           r" C:\src\personal\craftbeerpi4-graphs to test it.")
         async with self.real_craftbeerpi("laptop", "alarms", core=core, helper=True) as (host, tab, version):

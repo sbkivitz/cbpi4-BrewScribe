@@ -272,8 +272,8 @@ The host still starts the reminder only from actual mash-in confirmation.
 Up to logger.16, BrewScribe's brew-log API asked for a CraftBeerPi login.
 CraftBeerPi's own pages never log in, and its login lasts only 60 seconds, so
 on an installed controller every read and save was refused, and the page told
-the brewer to "Sign in to CraftBeerPi". Nothing could do that. On 13 Nov 2026
-Scott chose: "No login, like the rest of CraftBeerPi, but refuse other websites".
+the brewer to "Sign in to CraftBeerPi". Nothing could do that. From logger.17
+BrewScribe needs no login, like the rest of CraftBeerPi, but refuses other websites.
 
 - Every `/brewscribe/api/…` route works without a CraftBeerPi login, like
   CraftBeerPi's own `/step2/` and `/kettle/` routes.
@@ -1095,9 +1095,8 @@ buttons at the edges, either side of the name.
 
 ## Brew Day in its own tab (logger.11)
 
-Inside CraftBeerPi, BrewScribe works in its own browser tab beside Brew Day.
-Scott chose this on 11 November 2026; showing BrewScribe inside Brew Day is
-kept for later. BrewScribe only listens to CraftBeerPi here. It never answers
+Inside CraftBeerPi, BrewScribe works in its own browser tab beside Brew Day;
+showing BrewScribe inside Brew Day is kept for later. BrewScribe only listens to CraftBeerPi here. It never answers
 a prompt and never operates equipment.
 
 - **Brew Day**, with Brew Day's box-and-arrow "opens a tab" mark, at the end
@@ -1129,9 +1128,8 @@ a prompt and never operates equipment.
   hop's one-click recipe button. It records nothing by itself.
 - Any stage you choose yourself (Record, a stage link, Previous, Next, the step
   list or HLT treatments) stays open until CraftBeerPi moves to its next step,
-  then BrewScribe follows the recipe again. Scott chose this for Record on 11
-  November 2026 and for every stage change on 12 November. An unsaved reading
-  stays put until it's saved, as at any step change. **Follow recipe** goes
+  then BrewScribe follows the recipe again. An unsaved reading stays put until
+  it's saved, as at any step change. **Follow recipe** goes
   back straight away; **Pause automatic following** keeps the stage. If
   BrewScribe already shows that stage, Record only moves the cursor, and a
   pause you made yourself stays a pause.
@@ -1147,7 +1145,7 @@ a prompt and never operates equipment.
   alert waits for *Added*; a timer, titled with its name, for *+5 MIN* or
   *OK*), so they show in this line until they're answered on any screen.
   BrewScribe makes no sound for them, and says so under its server status:
-  "Sounds come from the Brew Day tab" (Scott chose this on 12 November 2026). A
+  "Sounds come from the Brew Day tab". A
   phone may pause the sounds of a Brew Day tab that isn't in front; the
   brewhouse monitor still rings.
 
@@ -1190,9 +1188,9 @@ dashboard at `/brewscribe/`; `tests/test_cbpi_http.py` checks it.
 ## Critique fixes (logger.14)
 
 An Impeccable design critique on 12 November 2026 scored the logger 24/40
-(`.impeccable/critique/`). Scott asked for all five issues and the minor notes,
-and chose **Past brews** for the saved-brews button and a silent BrewScribe
-that says "Sounds come from the Brew Day tab". What changed:
+(`.impeccable/critique/`). logger.14 fixes all five issues and the minor notes,
+with **Past brews** for the saved-brews button and a silent BrewScribe that
+says "Sounds come from the Brew Day tab". What changed:
 
 - **The open stage comes first.** Earlier stages fold to one line each, showing
   the values saved there with no cap. On load, on `#now` and when following
@@ -1216,8 +1214,8 @@ that says "Sounds come from the Brew Day tab". What changed:
   it back and puts the typed values back in their boxes if those are still
   empty; then **Correct…** replaces it. Recent activity offers Correct… on each
   standing entry of an open brew, and its dialog can also **Withdraw** one.
-  All of these add entries; nothing saved is edited or deleted (Scott, 12
-  November 2026). A replacement is final: withdrawing a correction doesn't
+  All of these add entries; nothing saved is edited or deleted. A
+  replacement is final: withdrawing a correction doesn't
   bring the original back. **Clear** moved to the far end of the save row; for
   10 seconds after a clear, **Undo clear** takes its place.
 - **The alarm line** got Brew Day's icons and colours, an openable "N more
@@ -1249,7 +1247,7 @@ that says "Sounds come from the Brew Day tab". What changed:
   was read.
 
 The report-related notes (the Finish confirmation box and the white report
-page) wait for the report work Scott deferred.
+page) wait for the report work, which is deferred.
 
 ## Reminders through STOP and START (logger.15)
 
@@ -1299,10 +1297,10 @@ sends on `/ws` as the tab connects, and from its step updates after that.
 
 ## Warnings OK'd in Brew Day (logger.18)
 
-On 13 November 2026 Scott found warnings he had already OK'd in Brew Day still
-waiting for him in BrewScribe. He chose to keep showing them in BrewScribe and
-to have an OK in Brew Day clear them there too. Brett built CraftBeerPi's half
-(core `165097e`, on the `brewday-graphs` branch until it is released):
+Warnings already OK'd in Brew Day used to stay waiting in BrewScribe. They
+still show in BrewScribe, and now an OK in Brew Day clears them there too.
+CraftBeerPi's half is core `165097e`, on the `brewday-graphs` branch until it
+is released:
 
 - Brew Day's **OK** on an error or warning that has no buttons tells
   CraftBeerPi it has been seen. CraftBeerPi tells every open page, naming that
@@ -1328,7 +1326,7 @@ the real CraftBeerPi" under Local development.
 
 ## Top bar, vessel and sliders (logger.19)
 
-Scott's design notes on 13 November 2026, and what changed:
+The design changes in logger.19:
 
 - **Previous and Next sit together.** "‹ Previous", the stage's name and
   "Next ›" are one group in the middle of the top bar; Next used to sit against
@@ -1342,10 +1340,10 @@ Scott's design notes on 13 November 2026, and what changed:
   an error comes first; grey with a dashed edge and "not connected" when
   BrewScribe can't see Brew Day. The words and icons say the same without the
   colour. On a phone it takes an equal third of the first row.
-- **The vessel shows only where it matters.** Scott's choice: "beside Total
-  volume and on additions, with a Change link. pH and gravity just use the
-  stage's vessel". Total volume says "In Mash Tun", the addition form "Into
-  Mash Tun", and **Change** opens the Vessel list right there. When BrewScribe
+- **The vessel shows only where it matters:** beside Total volume and on
+  additions, with a Change link; pH and gravity use the stage's vessel. Total
+  volume says "In Mash Tun", the addition form "Into Mash Tun", and
+  **Change** opens the Vessel list right there. When BrewScribe
   can't tell the stage's vessel (a fresh CraftBeerPi with no equipment roles,
   for example), the list is already open under Total volume. Once you pick from
   it, it stays open for that stage, so the arrow keys can step through it. At
@@ -1710,14 +1708,11 @@ the standard-library run explicitly skips it if the host libraries are absent.
 
 #### Saving in the real CraftBeerPi (`tests/test_installed_browser.py`)
 
-On 13 Nov 2026 nothing would save on Scott's simulators, though every test
-passed. The browser checks above run BrewScribe on its own stand-in server,
-which has no CraftBeerPi login layer, and the host tests signed in through a
-route made for them. So when BrewScribe asked for a login that nothing
-provides, no test noticed. Scott asked for tests that find what he ran into:
-"Clicking Save is critical to the plugin."
-
-This test does what he did, in the real CraftBeerPi and a real browser:
+The browser checks above run BrewScribe on its own stand-in server, which has
+no CraftBeerPi login layer, and the host tests sign in through a route made
+for them, so neither sees what a brewer's browser sees in an installed
+CraftBeerPi. Saving is BrewScribe's main job, so this test does what a brewer
+does, in the real CraftBeerPi and a real browser:
 
 1. `cbpi setup` makes a fresh config folder with HLT, Mash Tun and Boil Kettle,
    in Fahrenheit. `cbpi start` runs it on a free port that only this computer
@@ -1742,7 +1737,7 @@ This test does what he did, in the real CraftBeerPi and a real browser:
    request, a "Leave site?" warning, or a script error. Every failed check is
    listed in plain words, so one run shows everything a brewer would hit.
 
-Against logger.16 it lists exactly what Scott reported: the sign-in message, no
+Against logger.16 it lists every problem that build had: the sign-in message, no
 vessel to choose, Save greyed out with 20 US gal typed in, "(unit unavailable)"
 with the temperature slider switched off, and no readings saved. logger.17
 passed it as it was then. Today's version also fails logger.18 on the slider

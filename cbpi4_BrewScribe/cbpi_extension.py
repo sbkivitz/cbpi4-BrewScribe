@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 def brew_day_page(cbpi):
     """Brew Day's page, relative to BrewScribe's at /brewscribe/: where CraftBeerPi's "/" sends the browser on to, its
     index_url setting in config.yaml. Linking to that page itself rather than to "/" lets the browser switch to an open
-    Brew Day tab without reloading it, which would drop anything half-typed there (Brett, 11 Nov 2026). Empty when
+    Brew Day tab without reloading it, which would drop anything half-typed there. Empty when
     the setting is missing, and the page then links to "/"."""
     url = None
     for settings in (getattr(getattr(cbpi, "config", None), "static", None), getattr(cbpi, "static_config", None)):
@@ -130,7 +130,7 @@ class BrewScribeExtension(CBPiExtension):
     def _from_another_website(request):
         # No CraftBeerPi login: its own pages never sign in, and its login lasts 60 seconds. Like the rest of
         # CraftBeerPi, the brew log is open to BrewScribe's page, an address typed in and tools on the network, and
-        # refused to other websites, which browsers name in Sec-Fetch-Site (Scott, 13 Nov 2026).
+        # refused to other websites, which browsers name in Sec-Fetch-Site.
         return request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none")
 
     async def _api(self, request, writing=False):

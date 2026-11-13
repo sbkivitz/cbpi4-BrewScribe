@@ -366,7 +366,7 @@ try {
   check($("reading-errors").hidden && !$("reading-errors").textContent, "Clear retained the aggregate error summary");
   input("instrument", "refractometer");
   input("gravity", "12"); input("scale", "sg");
-  // Empty boxes stay empty (the critique's issue 2): no example number that could pass for a reading.
+  // Empty boxes stay empty: no example number that could pass for a reading.
   check(!$("gravity").placeholder && $("gravity-number-unit").textContent.includes("SG") &&
     !$("gravity-number-unit").textContent.includes("Bx"),
     "Gravity's label contradicts its selected scale, or an example number sits in the empty box");

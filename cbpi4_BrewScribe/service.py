@@ -115,7 +115,7 @@ def validate_manual_entry(value: dict) -> Entry:
     if "source_clock" in value:
         validate_clock_context(value["source_clock"])
     kind, data = value["kind"], value["data"]
-    # A correction is a new entry naming the one it replaces; the log itself is never edited (Scott, 12 Nov 2026).
+    # A correction is a new entry naming the one it replaces; the log itself is never edited.
     correction = {"replaces"}
     if kind == "volume":
         _object(
