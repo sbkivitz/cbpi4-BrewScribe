@@ -1612,6 +1612,48 @@ layer, checking that it works without a login and refuses other websites, plus
 subapp routes and a ZIP response. Run it with the existing CraftBeerPi environment;
 the standard-library run explicitly skips it if the host libraries are absent.
 
+#### Saving in the real CraftBeerPi (`tests/test_installed_browser.py`)
+
+On 13 Nov 2026 nothing would save on Scott's simulators, though every test
+passed. The browser checks above run BrewScribe on its own stand-in server,
+which has no CraftBeerPi login layer, and the host tests signed in through a
+route made for them. So when BrewScribe asked for a login that nothing
+provides, no test noticed. Scott asked for tests that find what he ran into:
+"Clicking Save is critical to the plugin."
+
+This test does what he did, in the real CraftBeerPi and a real browser:
+
+1. `cbpi setup` makes a fresh config folder with HLT, Mash Tun and Boil Kettle,
+   in Fahrenheit. `cbpi start` runs it on a free port that only this computer
+   can reach (never 8000, 8002, 8012 or 8100). CraftBeerPi loads the BrewScribe
+   under test the way it loads every plugin, and the page's version badge must
+   show that build.
+2. Headless Edge opens `/brewscribe/` without logging in, once at 1366x768
+   with a mouse and once at 390x844 with a finger.
+3. It clicks **Current brew**, starts a brew, chooses Mash Tun, types 20 US gal
+   and pH 5.11 and clicks **Save readings**. Then it records a 1.050 SG
+   hydrometer reading, drags the sample-temperature slider, and saves again.
+   Clicks land where the control is on the screen, after it stops moving, and
+   fail if anything covers it.
+4. A reading counts as saved only when the receipt says "on the server" and
+   BrewScribe's server returns it with the right value, unit and vessel. After
+   a reload, Recent activity must show all three on the server.
+5. It also fails on any mention of signing in, any refused `/brewscribe/api`
+   request, a "Leave site?" warning, or a script error. Every failed check is
+   listed in plain words, so one run shows everything a brewer would hit.
+
+Against logger.16 it lists exactly what Scott reported: the sign-in message, no
+vessel to choose, Save greyed out with 20 US gal typed in, "(unit unavailable)"
+with the temperature slider switched off, and no readings saved. logger.17
+passes. It takes about 30 seconds and runs with the rest of the suite.
+
+It needs the CraftBeerPi environment on `PYTHONPATH`, like the host tests, and
+Microsoft Edge or Chrome. Without them it is skipped and says why, unless
+`BREWSCRIBE_REQUIRE_BROWSER_TEST=1`. `BREWSCRIBE_BUILD_UNDER_TEST` names a wheel
+or folder to test instead of this checkout; `BREWSCRIBE_TEST_ARTIFACTS` keeps
+screenshots and CraftBeerPi's log. Release packaging runs it against each new
+wheel and stops if it fails.
+
 Use temporary test databases, not a running controller's configuration.
 No existing plugin, simulator, controller, or equipment configuration is changed
 by these tests.

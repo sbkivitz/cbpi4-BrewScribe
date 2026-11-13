@@ -1,0 +1,760 @@
+"""What Scott does on brew day, in the real CraftBeerPi and a real browser: no login, typing, and clicking Save.
+
+On 13 Nov 2026 nothing would save on Scott's simulators, yet every test passed. The browser tests ran BrewScribe on its
+own stand-in server, which has no CraftBeerPi login layer, and the host tests signed in through a route made for them,
+which no browser has. So BrewScribe asked for a CraftBeerPi login that nothing provides, and no test noticed.
+
+This test starts CraftBeerPi itself from a fresh `cbpi setup` folder, with three vessels and Fahrenheit, on a free port
+that only this computer can reach. CraftBeerPi loads the BrewScribe under test the way it loads every plugin. Headless
+Edge then opens BrewScribe without logging in, once at laptop size with a mouse and once at phone size with taps, and
+does what Scott did: Current brew, start a brew, choose a vessel, type 20 US gal and pH 5.11, click Save, record a
+gravity with the sample temperature dragged on its slider, click Save, and reload. A reading counts as saved only when
+BrewScribe's server returns it. Every check that fails is listed, in a brewer's words, so one run shows everything that
+would go wrong for him.
+
+It needs the CraftBeerPi environment on the path, as the other host tests do, and Microsoft Edge or Chrome. Without them
+it is skipped and says why, unless BREWSCRIBE_REQUIRE_BROWSER_TEST=1 makes that a failure; release builds set it.
+BREWSCRIBE_BUILD_UNDER_TEST names a wheel or folder to test instead of this checkout. BREWSCRIBE_TEST_ARTIFACTS names a
+folder to keep a screenshot and CraftBeerPi's log in. BREWSCRIBE_TEST_BROWSER names the browser to use.
+"""
+
+import asyncio
+import base64
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+try:
+    import aiohttp
+except ModuleNotFoundError:
+    aiohttp = None
+
+REPO = Path(__file__).resolve().parents[1]
+REQUIRED = os.environ.get("BREWSCRIBE_REQUIRE_BROWSER_TEST") == "1"
+ARTIFACTS = os.environ.get("BREWSCRIBE_TEST_ARTIFACTS")
+VESSELS = (("hlt", "HLT"), ("mash-tun", "Mash Tun"), ("boil-kettle", "Boil Kettle"))
+BREW = "Browser test brew"
+# Scott's laptop, and a phone tapped with a finger: the phone must do everything the desktop can (Scott, Nov 2026).
+SCREENS = {
+    "laptop": {"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": False},
+    "phone": {"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": True},
+}
+# The simulators, the testbench's scratch server and the demo use these; the test's own server never does.
+KNOWN_PORTS = {8000, 8002, 8012, 8100}
+
+# Test-only. On some Windows machines the WMI service hangs, and Python's platform module waits on it forever, which
+# stops CraftBeerPi starting. Skipping WMI makes platform use the Win32 API instead. Never part of a BrewScribe build.
+WMI_SKIP = '''import platform
+
+
+def _no_wmi(*args, **kwargs):
+    raise OSError("WMI skipped for BrewScribe's browser test")
+
+
+platform._wmi_query = _no_wmi
+'''
+
+# CraftBeerPi's own command line, with its web server kept to this computer.
+LAUNCH = """import sys
+from aiohttp import web
+run_app = web.run_app
+web.run_app = lambda app, **options: run_app(app, **dict(options, host="127.0.0.1"))
+from cbpi.cli import main
+sys.exit(main())
+"""
+
+
+def find_browser():
+    named = os.environ.get("BREWSCRIBE_TEST_BROWSER")
+    candidates = [named] if named else [
+        os.path.join(os.environ.get("ProgramFiles(x86)", ""), r"Microsoft\Edge\Application\msedge.exe"),
+        os.path.join(os.environ.get("ProgramFiles", ""), r"Microsoft\Edge\Application\msedge.exe"),
+        os.path.join(os.environ.get("ProgramFiles", ""), r"Google\Chrome\Application\chrome.exe"),
+        shutil.which("msedge"), shutil.which("google-chrome"), shutil.which("chromium"),
+    ]
+    return next((path for path in candidates if path and os.path.isfile(path)), None)
+
+
+def missing_requirements():
+    missing = [f"the {name} package" for name in ("cbpi", "aiohttp") if importlib.util.find_spec(name) is None]
+    if find_browser() is None:
+        missing.append("Microsoft Edge or Chrome (or BREWSCRIBE_TEST_BROWSER)")
+    return missing
+
+
+def free_port():
+    while True:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        if port not in KNOWN_PORTS:
+            return port
+
+
+def remove_folder(path):
+    for _ in range(20):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        time.sleep(0.5)
+
+
+def build_under_test(scratch):
+    named = os.environ.get("BREWSCRIBE_BUILD_UNDER_TEST")
+    if not named:
+        return REPO
+    path = Path(named)
+    if path.suffix == ".whl":
+        target = scratch / "build"
+        with zipfile.ZipFile(path) as wheel:
+            wheel.extractall(target)
+        return target
+    return path
+
+
+def build_version(build):
+    source = (build / "cbpi4_BrewScribe" / "__init__.py").read_text(encoding="utf-8")
+    return re.search(r'__version__\s*=\s*"([^"]+)"', source).group(1)
+
+
+def get_json(base, path):
+    try:
+        with urllib.request.urlopen(base + path, timeout=5) as response:
+            return json.load(response)
+    except (OSError, ValueError):
+        return None
+
+
+async def until(check, seconds):
+    """Ask `check` again every half second until it answers, or the time is up."""
+    deadline = time.monotonic() + seconds
+    while True:
+        value = await asyncio.to_thread(check)
+        if value or time.monotonic() >= deadline:
+            return value
+        await asyncio.sleep(0.5)
+
+
+class CraftBeerPiHost:
+    """CraftBeerPi itself, run by `cbpi setup` and `cbpi start`, in a folder and on a port of the test's own."""
+
+    def __init__(self, root, build):
+        self.root, self.build = root, build
+        self.config = root / "config"
+        self.port = free_port()
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.log_path = root / "craftbeerpi.log"
+        self.process = None
+        self._log = None
+
+    def _environment(self):
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+        # The build under test first, so CraftBeerPi loads it rather than any BrewScribe installed beside CraftBeerPi.
+        paths = [str(self.build)]
+        for name in ("cbpi", "aiohttp"):
+            paths.append(str(Path(importlib.util.find_spec(name).origin).parents[1]))
+        if sys.platform == "win32":
+            startup = self.root / "startup"
+            startup.mkdir(exist_ok=True)
+            (startup / "sitecustomize.py").write_text(WMI_SKIP, encoding="utf-8")
+            paths.insert(0, str(startup))
+        inherited = [path for path in env.get("PYTHONPATH", "").split(os.pathsep) if path]
+        env["PYTHONPATH"] = os.pathsep.join(paths + inherited)
+        return env
+
+    def _command(self, *arguments):
+        return [sys.executable, "-c", LAUNCH, "-c", str(self.config), *arguments]
+
+    def _prepare(self):
+        yaml = self.config / "config.yaml"
+        text, count = re.subn(r"(?m)^port:\s*\d+", f"port: {self.port}", yaml.read_text(encoding="utf-8"))
+        if count != 1:
+            raise RuntimeError("`cbpi setup` wrote a config.yaml without one port line")
+        yaml.write_text(text, encoding="utf-8")
+        settings = json.loads((self.config / "config.json").read_text(encoding="utf-8"))
+        settings["TEMP_UNIT"]["value"] = "F"
+        (self.config / "config.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
+        # CraftBeerPi's built-in types, so the test doesn't depend on which other plugins are installed.
+        sensors = [{"id": f"{key}-temp", "name": f"{name} Temp", "type": "CustomSensor", "props": {}, "state": False}
+                   for key, name in VESSELS]
+        actors = [{"id": f"{key}-heat", "name": f"{name} Heater", "type": "DummyActor", "props": {}, "state": False,
+                   "power": 100, "output": 100, "maxoutput": 100, "timer": 0} for key, name in VESSELS]
+        kettles = [{"id": key, "name": name, "type": "Hysteresis", "sensor": f"{key}-temp", "heater": f"{key}-heat",
+                    "agitator": "", "target_temp": 0, "props": {}, "props_by_type": {}, "state": False}
+                   for key, name in VESSELS]
+        for file, data in (("sensor.json", sensors), ("actor.json", actors), ("kettle.json", kettles)):
+            (self.config / file).write_text(json.dumps({"data": data}, indent=2), encoding="utf-8")
+
+    def start(self):
+        env = self._environment()
+        setup = subprocess.run(self._command("setup"), cwd=self.root, env=env, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=180)
+        if setup.returncode or not (self.config / "config.yaml").is_file():
+            raise RuntimeError(f"`cbpi setup` failed:\n{setup.stdout[-1500:]}\n{setup.stderr[-1500:]}")
+        self._prepare()
+        self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")
+        self.process = subprocess.Popen(self._command("start"), cwd=self.root, env=env,
+                                        stdout=self._log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline and self.process.poll() is None:
+            try:
+                with urllib.request.urlopen(self.base + "/brewscribe/", timeout=5):
+                    return
+            except urllib.error.HTTPError as error:
+                # CraftBeerPi answers only once every plugin has loaded, so BrewScribe's page missing now means it didn't.
+                raise RuntimeError(f"CraftBeerPi started without BrewScribe ({error.code} for /brewscribe/):\n"
+                                   f"{self.log_tail()}") from error
+            except OSError:
+                time.sleep(0.5)
+        raise RuntimeError(f"CraftBeerPi didn't start on {self.base}:\n{self.log_tail()}")
+
+    def log_tail(self, size=3000):
+        if self._log:
+            self._log.flush()
+        try:
+            return self.log_path.read_text(encoding="utf-8", errors="replace")[-size:]
+        except OSError:
+            return "(no log)"
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=10)
+        if self._log:
+            self._log.close()
+            self._log = None
+
+
+class HeadlessBrowser:
+    """Edge (or Chrome) with a profile of its own, at Scott's laptop size, driven through its DevTools port."""
+
+    def __init__(self, root):
+        self.profile = root / "browser-profile"
+        self.process = None
+        self.endpoint = None
+
+    def start(self):
+        self.profile.mkdir()
+        self.process = subprocess.Popen([
+            find_browser(), "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+            "--disable-background-mode", "--disable-extensions", "--disable-sync", "--remote-debugging-port=0",
+            f"--user-data-dir={self.profile}", "--window-size=1366,768", "about:blank",
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        port_file = self.profile / "DevToolsActivePort"
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and self.process.poll() is None:
+            try:
+                port, path = port_file.read_text(encoding="utf-8").split()[:2]
+                self.endpoint = f"ws://127.0.0.1:{port}{path}"
+                return
+            except (OSError, ValueError):
+                time.sleep(0.2)
+        raise RuntimeError("The headless browser didn't open its DevTools port")
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=10)
+
+
+class DevTools:
+    """Just enough of the Chrome DevTools Protocol: commands, and events passed to listeners."""
+
+    def __init__(self, socket):
+        self.socket = socket
+        self.next_id = 0
+        self.waiting = {}
+        self.listeners = []
+        self.reader = asyncio.create_task(self._read())
+
+    @classmethod
+    async def connect(cls, session, endpoint):
+        return cls(await session.ws_connect(endpoint, max_msg_size=0))
+
+    async def _read(self):
+        try:
+            async for message in self.socket:
+                if message.type != aiohttp.WSMsgType.TEXT:
+                    continue
+                data = json.loads(message.data)
+                if "id" in data:
+                    future = self.waiting.pop(data["id"], None)
+                    if future and not future.done():
+                        if "error" in data:
+                            future.set_exception(RuntimeError(data["error"].get("message", "DevTools error")))
+                        else:
+                            future.set_result(data.get("result", {}))
+                else:
+                    for listener in list(self.listeners):
+                        listener(data.get("sessionId"), data.get("method"), data.get("params", {}))
+        finally:
+            for future in self.waiting.values():
+                if not future.done():
+                    future.set_exception(ConnectionError("The browser closed its DevTools connection"))
+
+    async def call(self, method, session=None, **params):
+        self.next_id += 1
+        message = {"id": self.next_id, "method": method, "params": params}
+        if session:
+            message["sessionId"] = session
+        future = asyncio.get_running_loop().create_future()
+        self.waiting[self.next_id] = future
+        await self.socket.send_json(message)
+        return await asyncio.wait_for(future, 30)
+
+    async def tab(self, screen):
+        targets = (await self.call("Target.getTargets"))["targetInfos"]
+        page = next(target for target in targets if target["type"] == "page")
+        session = (await self.call("Target.attachToTarget", targetId=page["targetId"], flatten=True))["sessionId"]
+        tab = Tab(self, session, touch=screen["mobile"])
+        for domain in ("Page", "Runtime", "Network"):
+            await tab.send(f"{domain}.enable")
+        await tab.send("Emulation.setDeviceMetricsOverride", **screen)
+        if screen["mobile"]:
+            await tab.send("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        return tab
+
+    async def close(self):
+        try:
+            await asyncio.wait_for(self.call("Browser.close"), 5)
+        except (asyncio.TimeoutError, ConnectionError, RuntimeError):
+            pass
+        await self.socket.close()
+        self.reader.cancel()
+
+
+# Page-side helpers, each a function called with JSON arguments.
+# Like a brewer, a click waits for the control to stop moving: three frames in the same place, for up to 2 seconds.
+POINT = r"""async (selector, across) => {
+  const element = document.querySelector(selector);
+  if (!element) return {problem: "it isn't on the page"};
+  if (!element.checkVisibility()) return {problem: "it is hidden"};
+  if (element.matches(":disabled")) return {problem: "it is greyed out"};
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const same = (a, b) => a.top === b.top && a.left === b.left && a.width === b.width && a.height === b.height;
+  let box, still = 0;
+  for (let frames = 0; still < 3; frames++) {
+    if (frames >= 120) return {problem: "the page kept moving it"};
+    const visible = box && box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth;
+    if (!visible) element.scrollIntoView({block: "center", inline: "center", behavior: "instant"});
+    await frame();
+    const next = element.getBoundingClientRect();
+    still = box && same(box, next) ? still + 1 : 0;
+    box = next;
+  }
+  const x = box.left + box.width * across, y = box.top + box.height / 2;
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || (hit !== element && !element.contains(hit))) {
+    return {problem: `something else is on top of it (${hit ? hit.tagName.toLowerCase() + (hit.id ? "#" + hit.id : "") : "nothing"})`};
+  }
+  return {x, y};
+}"""
+CHOOSE = r"""(selector, label) => {
+  const select = document.querySelector(selector);
+  if (!select || select.matches(":disabled")) return false;
+  const option = [...select.options].find(item => item.textContent.trim() === label);
+  if (!option) return false;
+  select.focus();
+  select.value = option.value;
+  select.dispatchEvent(new Event("input", {bubbles: true}));
+  select.dispatchEvent(new Event("change", {bubbles: true}));
+  return select.value === option.value;
+}"""
+TEXT = r"""(selector) => {
+  const element = document.querySelector(selector);
+  return element ? (element.checkVisibility() ? element.innerText : element.textContent).trim() : null;
+}"""
+SIGN_IN = r"""() => (document.body.innerText.split("\n").find(line => /\bsign(?:ing)?[\s-]?in\b/i.test(line)) || "").trim()"""
+
+
+class Tab:
+    """One browser tab, used the way a brewer uses it: real clicks or taps at the point on the screen, and real typing."""
+
+    # A finger takes time to move from one control to the next. The browser reads a tap that follows another touch
+    # within about 300 ms as part of the same gesture and sends no click (seen on 13 Nov 2026), so taps keep this pace.
+    FINGER_PAUSE = 0.4
+
+    def __init__(self, devtools, session, touch=False):
+        self.devtools, self.session, self.touch = devtools, session, touch
+        self.failed_requests, self.errors, self.dialogs = set(), [], []
+        self._answers = set()
+        self._last_touch = 0.0
+        devtools.listeners.append(self._event)
+
+    def _event(self, session, method, params):
+        if session != self.session:
+            return
+        if method == "Network.responseReceived":
+            response = params["response"]
+            if "/brewscribe/api/" in response["url"] and response["status"] >= 400:
+                path = response["url"].split("/brewscribe/", 1)[1].split("?", 1)[0]
+                self.failed_requests.add(f"{response['status']} for {path}")
+        elif method == "Runtime.exceptionThrown":
+            details = params["exceptionDetails"]
+            self.errors.append(details.get("exception", {}).get("description") or details.get("text", "script error"))
+        elif method == "Page.javascriptDialogOpening":
+            # A brewer would answer it; the test notes it and carries on, as one who chose to leave or go on would.
+            self.dialogs.append("'Leave site? Changes you made may not be saved.'"
+                                if params.get("type") == "beforeunload" else repr(params.get("message", "")))
+            answer = asyncio.ensure_future(self.send("Page.handleJavaScriptDialog", accept=True))
+            self._answers.add(answer)
+            answer.add_done_callback(self._answers.discard)
+
+    async def send(self, method, **params):
+        return await self.devtools.call(method, session=self.session, **params)
+
+    async def run(self, function, *arguments):
+        expression = f"({function})(...{json.dumps(list(arguments))})"
+        result = await self.send("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in result:
+            details = result["exceptionDetails"]
+            raise RuntimeError(details.get("exception", {}).get("description") or details.get("text"))
+        return result["result"].get("value")
+
+    async def wait(self, function, seconds, *arguments):
+        """The page's answer once it is truthy, or its last answer when the time is up."""
+        deadline = time.monotonic() + seconds
+        value = None
+        while True:
+            try:
+                value = await self.run(function, *arguments)
+            except RuntimeError:
+                value = None  # the page is between documents
+            if value or time.monotonic() >= deadline:
+                return value
+            await asyncio.sleep(0.2)
+
+    async def text(self, selector):
+        return await self.run(TEXT, selector)
+
+    async def open(self, url):
+        await self.send("Page.navigate", url=url)
+        return await self.wait("() => document.readyState === 'complete' && !!document.getElementById('show-current-brew')", 30)
+
+    async def reload(self):
+        await self.run("() => { window.brewscribeBeforeReload = true; }")
+        await self.send("Page.reload")
+        return await self.wait("() => !window.brewscribeBeforeReload && document.readyState === 'complete' && "
+                               "!!document.getElementById('show-current-brew')", 30)
+
+    async def _finger_ready(self):
+        wait = self._last_touch + self.FINGER_PAUSE - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+
+    async def click(self, selector, across=0.5):
+        """Click, or on a phone tap, where the control is on the screen. Returns what stopped it, or None."""
+        point = await self.run(POINT, selector, across)
+        if "problem" in point:
+            return point["problem"]
+        if self.touch:
+            await self._finger_ready()
+            await self.send("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": point["x"], "y": point["y"]}])
+            await self.send("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+            self._last_touch = time.monotonic()
+            return None
+        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+            await self.send("Input.dispatchMouseEvent", type=kind, x=point["x"], y=point["y"],
+                            button="none" if kind == "mouseMoved" else "left", clickCount=0 if kind == "mouseMoved" else 1)
+        return None
+
+    async def drag(self, selector, start=0.5, end=0.75):
+        """Drag along a control, such as a slider, with the mouse or a finger. Returns what stopped it, or None."""
+        first = await self.run(POINT, selector, start)
+        if "problem" in first:
+            return first["problem"]
+        last = await self.run(POINT, selector, end)
+        if "problem" in last:
+            return last["problem"]
+        y = first["y"]
+        steps = [first["x"] + (last["x"] - first["x"]) * step / 5 for step in range(1, 6)]
+        if self.touch:
+            await self._finger_ready()
+            await self.send("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": first["x"], "y": y}])
+            for x in steps:
+                await self.send("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{"x": x, "y": y}])
+            await self.send("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+            self._last_touch = time.monotonic()
+            return None
+        await self.send("Input.dispatchMouseEvent", type="mouseMoved", x=first["x"], y=y, button="none")
+        await self.send("Input.dispatchMouseEvent", type="mousePressed", x=first["x"], y=y, button="left", buttons=1, clickCount=1)
+        for x in steps:
+            await self.send("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y, button="left", buttons=1)
+        await self.send("Input.dispatchMouseEvent", type="mouseReleased", x=steps[-1], y=y, button="left", clickCount=1)
+        return None
+
+    async def type(self, selector, text):
+        problem = await self.click(selector)
+        if problem:
+            return problem
+        if not await self.wait("(selector) => document.activeElement === document.querySelector(selector)", 2, selector):
+            return "clicking it didn't put the cursor in it"
+        await self.send("Input.insertText", text=text)
+        typed = await self.run("(selector) => document.querySelector(selector).value", selector)
+        return None if typed == text else f"what was typed didn't stay in it (it holds {typed!r})"
+
+    async def choose(self, selector, label):
+        return await self.run(CHOOSE, selector, label)
+
+    async def screenshot(self, path):
+        image = await self.send("Page.captureScreenshot", format="png", captureBeyondViewport=False)
+        Path(path).write_bytes(base64.b64decode(image["data"]))
+
+
+class BrewDay:
+    """Scott's brew day on 13 Nov, step by step. Every check that fails is kept, in his words, and the walk goes on."""
+
+    def __init__(self, tab, host, version):
+        self.tab, self.host, self.version = tab, host, version
+        self.problems = []
+        self.sign_in = ""
+        self.day = None
+
+    def expect(self, ok, problem):
+        if not ok:
+            self.problems.append(problem)
+        return bool(ok)
+
+    async def step(self, name, action):
+        """One part of the brew day. If it breaks, that is noted and the brew day goes on to the next part."""
+        try:
+            return await action()
+        except (TimeoutError, RuntimeError, ConnectionError) as error:
+            self.problems.append(f"{name} broke off: {type(error).__name__} {error}".strip() + ".")
+            return False
+
+    async def look_for_sign_in(self):
+        if not self.sign_in:
+            try:
+                self.sign_in = await self.tab.run(SIGN_IN)
+            except RuntimeError:
+                pass
+
+    async def walk(self):
+        tab = self.tab
+        await self.open_brewscribe()
+        if await self.step("Starting a brew", self.start_brew):
+            await self.step("Choosing the vessel", self.choose_vessel)
+            await self.step("Saving 20 US gal and pH 5.11", self.save_volume_and_ph)
+            await self.step("Saving a gravity", self.save_gravity)
+            await self.step("Reloading the page", self.reload)
+        await self.look_for_sign_in()
+        self.expect(not self.sign_in, f"The page tells the brewer to sign in: {self.sign_in!r}.")
+        self.expect(not tab.failed_requests,
+                    "BrewScribe's server refused or failed: " + ", ".join(sorted(tab.failed_requests)) + ".")
+        self.expect(not tab.dialogs, "The page stopped the brewer with a dialog: " + " | ".join(tab.dialogs) + ".")
+        self.expect(not tab.errors, "The page hit script errors: " + " | ".join(tab.errors[:3]))
+        return self.problems
+
+    async def open_brewscribe(self):
+        tab = self.tab
+        if not await tab.open(f"{self.host.base}/brewscribe/"):
+            raise AssertionError("BrewScribe's page didn't load from CraftBeerPi")
+        badge = await tab.text("#app-version") or ""
+        self.expect(self.version in badge,
+                    f"The page says {badge!r}, not the BrewScribe under test ({self.version}): CraftBeerPi loaded another copy.")
+        connected = await tab.wait("() => document.getElementById('status').textContent.startsWith("
+                                   "'BrewScribe server: connected') && document.getElementById('offline-bar').hidden", 25)
+        if not connected:
+            status, bar = await tab.text("#status"), await tab.text("#offline-text")
+            self.expect(False, f"BrewScribe never connected to its server. The status line says {status!r}"
+                               f" and the top bar says {bar!r}.")
+        await self.look_for_sign_in()
+
+    async def start_brew(self):
+        tab = self.tab
+        problem = await tab.click("#show-current-brew")
+        if not self.expect(problem is None, f"Current brew couldn't be clicked: {problem}."):
+            return False
+        # With no brew open, Current brew puts the cursor in the brew name once the page is ready: a brewer types then.
+        offered = await tab.wait("() => { const name = document.getElementById('brew-name');"
+                                 " return name.checkVisibility() && document.activeElement === name; }", 10)
+        if not self.expect(offered, "Current brew didn't offer a way to start a brew."):
+            return False
+        problem = await tab.type("#brew-name", BREW)
+        if problem:
+            problem = f"typing the brew name failed: {problem}"
+        else:
+            problem = await tab.click("#start")
+        if not self.expect(problem is None, f"Starting a brew failed: {problem}."):
+            return False
+        opened = await tab.wait("(name) => document.getElementById('log-title').textContent.includes(name) &&"
+                                " !document.getElementById('recording-fields').disabled", 15, BREW)
+        if not self.expect(opened, "Start didn't open the new brew for recording."):
+            return False
+        days = lambda: next((day["day_id"] for day in (get_json(self.host.base, "/brewscribe/api/days") or {})
+                             .get("days", []) if day.get("name") == BREW), None)
+        self.day = await until(days, 20)
+        self.expect(self.day, "The new brew never reached BrewScribe's server: it isn't in /brewscribe/api/days.")
+        await self.look_for_sign_in()
+        return True
+
+    async def choose_vessel(self):
+        tab = self.tab
+        names = [name for _, name in VESSELS]
+        listed = await tab.wait("(names) => { const vessel = document.getElementById('vessel');"
+                                " const shown = [...vessel.options].map(option => option.textContent.trim());"
+                                " return !vessel.matches(':disabled') && names.every(name => shown.includes(name)); }",
+                                20, names)
+        if not listed:
+            shown = await tab.run("() => [...document.getElementById('vessel').options].map(option => option.textContent.trim())")
+            status = await tab.text("#vessel-status")
+            self.expect(False, f"There's no vessel to choose: the Vessel list shows {shown} and says {status!r}."
+                               f" CraftBeerPi has {', '.join(names)}.")
+            return
+        self.expect(await tab.choose("#vessel", "Mash Tun"), "Mash Tun couldn't be chosen as the vessel.")
+
+    async def save(self, what):
+        """Click Save readings as a brewer does; True once BrewScribe says the readings are on the server."""
+        tab = self.tab
+        before = await tab.text("#save-status-brief")
+        if not await tab.wait("() => !document.getElementById('save').matches(':disabled')", 5):
+            status = await tab.text("#vessel-status")
+            return self.expect(False, f"Save readings stayed greyed out with {what} typed in, so it couldn't be saved"
+                                      f" (under Vessel: {status!r}).")
+        problem = await tab.click("#save")
+        if not self.expect(problem is None, f"Save readings couldn't be clicked with {what} typed in: {problem}."):
+            return False
+        synced = await tab.wait("(before) => { const brief = document.getElementById('save-status-brief');"
+                                " return brief.dataset.state === 'synced' && brief.textContent !== before; }", 20, before)
+        if not synced:
+            brief, errors = await tab.text("#save-status-brief"), await tab.text("#reading-errors")
+            self.expect(False, f"After Save readings, {what} never reached the server. Beside Save: {brief!r}."
+                               + (f" Errors: {errors!r}." if errors else ""))
+        return bool(synced)
+
+    async def on_server(self, kind, **expected):
+        if not self.day:
+            return None
+
+        def find():
+            snapshot = get_json(self.host.base, f"/brewscribe/api/days/{self.day}") or {}
+            return next((entry for entry in snapshot.get("entries", []) if entry.get("kind") == kind and
+                         all(entry.get("data", {}).get(key) == value for key, value in expected.items())), None)
+        return await until(find, 10)
+
+    async def save_volume_and_ph(self):
+        tab = self.tab
+        for selector, text in (("#volume", "20"), ("#ph", "5.11")):
+            problem = await tab.type(selector, text)
+            self.expect(problem is None, f"Typing {text} into {selector[1:]} failed: {problem}.")
+        unit = await tab.run("() => document.getElementById('volume-unit').value")
+        self.expect(unit == "us_gal", f"The volume unit starts as {unit!r}, not US gallons.")
+        if await self.save("20 US gal and pH 5.11"):
+            volume = await self.on_server("volume", value=20, unit="us_gal", vessel="Mash Tun")
+            ph = await self.on_server("ph", value=5.11, vessel="Mash Tun")
+            self.expect(volume, "The server has no 20 US gal volume in Mash Tun after Save.")
+            self.expect(ph, "The server has no pH 5.11 in Mash Tun after Save.")
+        await self.look_for_sign_in()
+
+    async def save_gravity(self):
+        tab = self.tab
+        self.expect(await tab.choose("#instrument", "Hydrometer"), "Hydrometer couldn't be chosen.")
+        self.expect(await tab.choose("#scale", "Specific gravity"), "Specific gravity couldn't be chosen.")
+        problem = await tab.type("#gravity", "1.050")
+        self.expect(problem is None, f"Typing 1.050 into the gravity failed: {problem}.")
+        label = await tab.wait("() => { const text = document.getElementById('gravity-temperature-unit-label').textContent;"
+                               " return text.includes('\u00b0F') && text; }", 10)
+        if not label:
+            shown = await tab.text("#gravity-temperature-unit-label")
+            self.expect(False, f"The gravity sample temperature says {shown!r}, not CraftBeerPi's unit (Fahrenheit).")
+        temperature = None
+        # Dragged, as sliders are used. Until a value exists its handle is invisible, so a click where the handle sits
+        # does nothing (found on 13 Nov 2026 at laptop size); Scott wants the handles shown before a value.
+        problem = await tab.drag("#gravity-temperature-range", 0.5, 0.75)
+        if self.expect(problem is None, f"The gravity sample-temperature slider couldn't be used: {problem}."):
+            typed = await tab.wait("() => document.getElementById('gravity-temperature').value", 3)
+            try:
+                temperature = float(typed)
+            except (TypeError, ValueError):
+                pass
+            self.expect(temperature is not None and 50 <= temperature <= 90,
+                        f"Dragging the gravity sample-temperature slider didn't set a temperature (the box holds {typed!r}).")
+        if await self.save("a 1.050 SG hydrometer reading"):
+            expected = {"instrument": "hydrometer", "scale": "sg", "value": 1.05, "vessel": "Mash Tun"}
+            if temperature is not None:
+                expected.update(temperature=temperature, temperature_unit="f")
+            self.expect(await self.on_server("gravity", **expected),
+                        f"The server has no matching gravity after Save (expected {expected}).")
+        await self.look_for_sign_in()
+
+    async def reload(self):
+        tab = self.tab
+        if not self.expect(await tab.reload(), "BrewScribe didn't load again after a reload."):
+            return
+        await tab.click("#show-current-brew")
+        kept = await tab.wait("() => { const states = [...document.querySelectorAll('#entries .entry-sync')];"
+                              " return states.length >= 3 && states.every(state => state.textContent.includes('On the server')); }", 20)
+        if not kept:
+            shown = await tab.run("() => [...document.querySelectorAll('#entries > li')].map(item => item.innerText.replace(/\\s+/g, ' ').trim())")
+            self.expect(False, f"After a reload, Recent activity doesn't show the three readings on the server: {shown}.")
+
+
+@unittest.skipIf(aiohttp is None, "Needs aiohttp from the CraftBeerPi environment")
+class InstalledBrowserTests(unittest.IsolatedAsyncioTestCase):
+    async def test_on_a_laptop_a_brewer_saves_readings_in_the_real_craftbeerpi_without_logging_in(self):
+        await self.brew_day("laptop")
+
+    async def test_on_a_phone_a_brewer_saves_readings_in_the_real_craftbeerpi_without_logging_in(self):
+        await self.brew_day("phone")
+
+    async def brew_day(self, screen):
+        missing = await asyncio.to_thread(missing_requirements)
+        if missing:
+            message = f"Needs {', '.join(missing)}. Run the tests with the CraftBeerPi environment on PYTHONPATH."
+            if REQUIRED:
+                self.fail(message)
+            self.skipTest(message)
+        root = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="brewscribe-browser-test-"))
+        self.addCleanup(remove_folder, root)
+        build = await asyncio.to_thread(build_under_test, root)
+        version = build_version(build)
+        host, browser = CraftBeerPiHost(root, build), HeadlessBrowser(root)
+        self.addCleanup(host.stop)
+        self.addCleanup(browser.stop)
+        # Both start together; neither is left running if the other fails, since the cleanups wait for both.
+        for outcome in await asyncio.gather(asyncio.to_thread(host.start), asyncio.to_thread(browser.start),
+                                            return_exceptions=True):
+            if isinstance(outcome, BaseException):
+                raise outcome
+        async with aiohttp.ClientSession() as session:
+            devtools = await DevTools.connect(session, browser.endpoint)
+            try:
+                tab = await devtools.tab(SCREENS[screen])
+                problems = await BrewDay(tab, host, version).walk()
+                if ARTIFACTS:
+                    folder = Path(ARTIFACTS)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    await tab.screenshot(folder / f"brewscribe-{screen}-after-reload.png")
+                    (folder / f"craftbeerpi-{screen}.log").write_text(host.log_tail(10 ** 7), encoding="utf-8")
+            finally:
+                await devtools.close()
+        if problems:
+            size = SCREENS[screen]
+            self.fail(f"Brew day on a {screen} ({size['width']}x{size['height']}) with BrewScribe {version} in the real"
+                      " CraftBeerPi, no login:\n"
+                      + "\n".join(f"{number}. {problem}" for number, problem in enumerate(problems, 1)))
+
+
+if __name__ == "__main__":
+    unittest.main()
