@@ -2,7 +2,7 @@
 
 Local-first brew-day collection and calculations for CraftBeerPi 4.
 
-**Status: isolated logger preview (`0.1.0.dev35+logger.15`). Do not install into a brewing
+**Status: isolated logger preview (`0.1.0.dev36+logger.16`). Do not install into a brewing
 controller yet.** The manual browser workflow and optional CraftBeerPi
 registration, vessel selection, recipe observation/checkpoints, pH recording,
 and unfermented-wort Brix-to-SG estimates are implemented. Automatic brew-day
