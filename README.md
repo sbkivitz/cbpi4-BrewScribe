@@ -223,6 +223,9 @@ minutes before the actual running timer ends**. Timing begins from the
 real `timer_started` event, not while the mash is still heating. Added time
 reschedules the deadline. Stop/reset/import cancels stale waits; resumed
 timers use the saved remainder, not the recipe's full original duration.
+A reminder that is already up stays up through STOP, START and a failed step,
+and through NEXT while it still applies (since logger.15); see
+[Reminders through STOP and START](#reminders-through-stop-and-start-logger15).
 The existing true 15-minute native MashIn reminder remains separate and is
 not duplicated. Core's own hop-addition alarms are not duplicated either.
 
@@ -1207,6 +1210,28 @@ that says "Sounds come from the Brew Day tab". What changed:
 
 The report-related notes (the Finish confirmation box and the white report
 page) wait for the report work Scott deferred.
+
+## Reminders through STOP and START (logger.15)
+
+On the simulators (12 November 2026), Brett found that STOP took BrewScribe's
+reminders down in Brew Day and START asked them again. Each STOP and START
+added a "no longer needed" line, a new amber prompt and two beeps for each
+reminder. NEXT from the last rest did the same to "Check mash pH before
+mash-out" on its way into Mash Out.
+
+Since logger.15, a reminder that's already up stays up through STOP, START and
+a failed step, and through NEXT while it still applies. Nothing new is asked
+while the recipe is stopped or a step has failed. A reminder still comes down
+when you press its OK, reset the recipe, load another one, or the brew moves
+past the stage it belongs to: "Check mash pH before mash-out", for example,
+goes when the boil starts. Timed reminders still wait for a counting timer,
+as before.
+
+One consequence: after a STOP meant to abandon a brew, BrewScribe's reminders
+stay in Brew Day until you press OK on each or reset the recipe.
+
+`tests/test_native_checkpoints_core.py` checks STOP, START and NEXT on
+CraftBeerPi's own step controller.
 
 ## Linked SG, Brix and Plato entry
 

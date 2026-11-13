@@ -213,6 +213,25 @@ class RealHostCheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(asked[0]["id"], self.host.open)
         self.assertEqual(len(self.questions("BrewScribe: Record before-boil readings")), 1)
 
+    async def test_stop_start_and_next_keep_the_one_question_up(self):
+        await self.steps.start()
+        await settle()
+        await self.until(2100)
+        question = self.questions(PH_TITLE)[0]
+        await self.steps.stop()
+        await settle()
+        await self.until(2700)
+        self.assertIn(question["id"], self.host.open)
+        # 300 brewing seconds were left at the stop, so the question is due again at once.
+        await self.steps.start()
+        await settle()
+        await self.until(2800)
+        await self.steps.next()
+        await settle()
+        self.assertEqual(self.steps.find_by_id("out").status, StepState.ACTIVE)
+        self.assertEqual(self.questions(PH_TITLE), [question])
+        self.assertIn(question["id"], self.host.open)
+
     async def test_reset_takes_the_question_down_and_the_next_brew_asks_again(self):
         await self.steps.start()
         await settle()

@@ -385,6 +385,11 @@ status line under the server's says "Sounds come from the Brew Day tab". On a
 phone the icon shrinks and CraftBeerPi's message is cut to three lines (one on
 a short screen); Brew Day shows all of it.
 
+BrewScribe's own reminders in Brew Day (titles starting "BrewScribe: ") stay
+up through STOP, START and a failed step, and through NEXT while they still
+apply, so they are never withdrawn and asked again. Their OK, a reset, another
+recipe, or the brew moving past their stage takes them down (logger.15).
+
 ### Offline bar
 
 When BrewScribe's server can't be reached, an amber bar in the sticky top says

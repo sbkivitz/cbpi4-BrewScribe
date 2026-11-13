@@ -296,6 +296,36 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.open, {})
             self.clock.at = 1000
 
+    async def test_stop_failure_and_start_keep_a_prompt_up_without_asking_it_again(self):
+        self.steps.value = snapshot()
+        self.steps.emit("timer_started")
+        await self.settle()
+        await self.clock.advance(4300)
+        question = self.retained()[0]
+        for halt, status in (("stopped", "S"), ("step_failed", "E")):
+            self.steps.value = snapshot(counting=False)
+            self.steps.emit("timer_stopped")
+            self.steps.value["steps"][1]["status"] = status
+            self.steps.value["active_id"] = None
+            self.steps.emit(halt)
+            self.steps.emit("timer_changed")
+            self.assertEqual(list(self.open), [question["id"]])
+            # START resumes the rest a moment before its timer counts again.
+            self.steps.value = snapshot(counting=False)
+            self.steps.emit("step_started")
+            self.assertEqual(list(self.open), [question["id"]])
+            self.steps.value = snapshot(end=5000)
+            self.steps.emit("timer_started")
+            await self.settle()
+            await self.clock.advance(4800)
+            self.assertEqual(list(self.open), [question["id"]])
+        self.assertEqual(self.retained(), [question])
+        boil = snapshot("boil")
+        boil["steps"][2]["status"] = "D"
+        self.steps.value = boil
+        self.steps.emit("step_started")
+        self.assertEqual([item["title"] for item in self.open.values()], ["BrewScribe: Record before-boil readings"])
+
     async def test_initial_finished_recipe_is_not_replayed_as_new_work(self):
         await self.native.stop()
         self.path.unlink(missing_ok=True)

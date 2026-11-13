@@ -19,6 +19,16 @@ SCHEDULED_ERROR = "A scheduled BrewScribe checkpoint could not be shown. Check t
 
 def checkpoint_plan(snapshot):
     """Return immediate prompts and deadlines on the host's brewing clock."""
+    now, later, _ = _checkpoints(snapshot)
+    return now, later
+
+
+def _checkpoints(snapshot):
+    """checkpoint_plan, plus the keys of the current step's timed prompts.
+
+    Those keys don't wait for the timer: CraftBeerPi resumes a rest a moment
+    before its timer counts again, and a prompt already up must stay up then.
+    """
     if not isinstance(snapshot, dict):
         raise ValueError("Invalid native lifecycle snapshot")
     steps = snapshot.get("steps", [])
@@ -26,14 +36,14 @@ def checkpoint_plan(snapshot):
     if len(active) > 1:
         raise ValueError("Multiple active steps prevent safe checkpoint reminders")
     if not steps:
-        return [], []
+        return [], [], set()
     now = []
     later = []
     if all(step.get("status") == "D" for step in steps):
-        return [("finish", "Review the finished brew", "Review any final volume or transfer readings. If your BrewScribe log is still open, finish it when you are ready.")], []
+        return [("finish", "Review the finished brew", "Review any final volume or transfer readings. If your BrewScribe log is still open, finish it when you are ready.")], [], set()
     current = active[0] if active else next((step for step in steps if step["id"] == snapshot.get("held_id")), None)
     if current is None:
-        return [], []
+        return [], [], set()
     position = next(index for index, step in enumerate(steps) if step["id"] == current["id"])
     before = steps[:position]
     after_boil = any(step["type"] == "BoilStep" and step["status"] == "D" for step in before)
@@ -59,6 +69,14 @@ def checkpoint_plan(snapshot):
         boil = next(step for step in reversed(before) if step["type"] == "BoilStep" and step["status"] == "D")
         now.append(("after_boil:" + boil["id"], "Record after-boil readings",
                     "Record the actual after-boil volume, gravity and any pH sample you take. Keep each sample's own temperature."))
+    timed = []
+    next_phase = step_phase(steps[position + 1]) if position + 1 < len(steps) else None
+    before_known_exit = phase is None and next_phase in {"mash_out", "sparge"}
+    if not after_boil and ((rests and current["id"] == rests[-1]["id"]) or before_known_exit):
+        timed.append(mash_end)
+    if phase == "sparge":
+        timed.append(("last_runnings:" + current["id"], "Check last runnings",
+                      "Check the last incoming runnings before finishing collection, while you can still decide whether to continue. Sample the stream, not the mixed kettle."))
     timer = current.get("timer")
     if current.get("status") == "A" and isinstance(timer, dict) and timer.get("counting") is True:
         end = timer.get("ends_at")
@@ -68,15 +86,8 @@ def checkpoint_plan(snapshot):
             raise ValueError("The host supplied an out-of-range brewing-clock deadline") from error
         if not valid_end:
             raise ValueError("The host supplied an invalid brewing-clock deadline")
-        next_phase = step_phase(steps[position + 1]) if position + 1 < len(steps) else None
-        before_known_exit = phase is None and next_phase in {"mash_out", "sparge"}
-        if not after_boil and ((rests and current["id"] == rests[-1]["id"]) or before_known_exit):
-            later.append((end - END_MASH_LEAD_SECONDS, current["id"], end, mash_end))
-        if phase == "sparge":
-            later.append((end - END_MASH_LEAD_SECONDS, current["id"], end,
-                          ("last_runnings:" + current["id"], "Check last runnings",
-                           "Check the last incoming runnings before finishing collection, while you can still decide whether to continue. Sample the stream, not the mixed kettle.")))
-    return now, later
+        later.extend((end - END_MASH_LEAD_SECONDS, current["id"], end, reminder) for reminder in timed)
+    return now, later, {reminder[0] for reminder in timed}
 
 
 class NativeReminders:
@@ -260,17 +271,23 @@ class NativeReminders:
                 self.state["mash_run_id"] = mash_run_id
                 self._save()
             self.snapshot = snapshot
-            if unobserved_complete:
+            if unobserved_complete or event in {"reset", "loaded"}:
                 return
-            if event in {"stopped", "timer_stopped", "step_failed", "reset", "loaded"}:
-                for key in list(self.handles):
-                    self._retire(key)
+            # A prompt stays up until it's answered. Taking it down at STOP, or
+            # when a step fails, only meant asking it again at START: another
+            # "no longer needed" line, another prompt and another beep.
+            if event in {"stopped", "timer_stopped", "step_failed"}:
                 return
-            if event in {"timer_done", "step_done"} and not all(
-                    step["status"] == "D" for step in snapshot["steps"]):
+            steps = snapshot["steps"]
+            finished = all(step["status"] == "D" for step in steps)
+            if event in {"timer_done", "step_done"} and not finished:
                 return
-            immediate, scheduled = checkpoint_plan(snapshot)
-            relevant = {item[0] for item in immediate} | {item[3][0] for item in scheduled}
+            # Stopped, failed or between steps: keep what's up and ask nothing new.
+            if not finished and not any(step["status"] == "A" or step["id"] == snapshot.get("held_id")
+                                        for step in steps):
+                return
+            immediate, scheduled, timed = _checkpoints(snapshot)
+            relevant = {item[0] for item in immediate} | timed
             for key in list(self.handles):
                 if key not in relevant:
                     self._retire(key)
