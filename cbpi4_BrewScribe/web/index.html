@@ -36,7 +36,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
 <nav class="app-navigation" aria-label="BrewScribe">
   <button id="show-current-brew" class="secondary" type="button" disabled>Current brew</button>
   <button id="show-brew-days" class="secondary" type="button" disabled>Past brews</button>
-  <a id="brew-day-link" class="brew-day-link" href="#now" target="craftbeerpi" data-state="checking" hidden><span>Brew Day <svg class="opens-tab" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 1.8H2.4a.6.6 0 0 0-.6.6v7.2c0 .3.3.6.6.6h7.2c.3 0 .6-.3.6-.6V7M7.2 1.8h3v3M10.2 1.8 5.6 6.4"/></svg></span><span class="sr-only">, opens in its own tab, </span><small id="brew-day-alarms">checking…</small></a>
+  <a id="brew-day-link" class="brew-day-link" href="#now" target="craftbeerpi" data-state="checking" hidden><span>Brew Day <svg class="opens-tab" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 1.8H2.4a.6.6 0 0 0-.6.6v7.2c0 .3.3.6.6.6h7.2c.3 0 .6-.3.6-.6V7M7.2 1.8h3v3M10.2 1.8 5.6 6.4"/></svg></span><span class="sr-only">, opens in its own tab, </span><span class="brew-day-caption"><span id="brew-day-lamp" class="brew-day-lamp" aria-hidden="true"></span><small id="brew-day-alarms">checking…</small></span></a>
 </nav>
 <section id="offline-bar" class="offline-bar" aria-label="Not connected to BrewScribe's server" hidden>
   <p id="offline-text" role="status"></p>
@@ -58,6 +58,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
 <template id="alarm-icons">
   <svg class="icon-bell" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a6 6 0 0 0-6 6v4.5L4 16v1.5h16V16l-2-3.5V8a6 6 0 0 0-6-6zm-2.5 17a2.5 2.5 0 0 0 5 0z"/></svg>
   <svg class="icon-warn" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1.8 23 21.5H1z"/><path d="M12 8.5v6M12 17.5v.5" stroke="#6e1414" stroke-width="2.6" stroke-linecap="round"/></svg>
+  <svg class="icon-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.5l5 5 10-11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
 </template>
 </div>
 <p id="cbpi-alarm-announce" class="sr-only" role="alert"></p>
@@ -198,9 +199,9 @@ Isolated logger implementation for review; no analysis redesign or live install.
             <legend class="sr-only">Stage readings, additions and notes</legend>
             <nav id="stage-navigation" class="stage-navigation" aria-label="Brew-day stage navigation" aria-describedby="stage-navigation-help" tabindex="-1">
               <div id="stage-actions" class="stage-actions">
-                <button id="previous-stage" type="button" class="secondary" disabled><svg class="stage-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 2 3.6 6l4 4"/></svg><span class="stage-label">Previous stage</span></button>
+                <button id="previous-stage" type="button" class="secondary" disabled><svg class="stage-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 2 3.6 6l4 4"/></svg><span class="stage-label">Previous<span class="stage-word"> stage</span></span></button>
                 <div id="stage-now" class="stage-now"><span id="stage-navigation-current" class="stage-navigation-current" aria-hidden="true"></span></div>
-                <button id="next-stage" type="button" class="secondary"><span class="stage-label">Next stage</span><svg class="stage-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.4 2l4 4-4 4"/></svg></button>
+                <button id="next-stage" type="button" class="secondary"><span class="stage-label">Next<span class="stage-word"> stage</span></span><svg class="stage-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.4 2l4 4-4 4"/></svg></button>
               </div>
               <p id="stage-position" class="stage-position" hidden></p>
               <div id="follow-control" class="follow-control" hidden>
@@ -248,15 +249,6 @@ Isolated logger implementation for review; no analysis redesign or live install.
                 </details>
               </section>
             </div>
-            <div class="vessel-field">
-              <label id="vessel-label" for="vessel">Vessel</label>
-              <select id="vessel" disabled aria-describedby="vessel-status"><option value="">Loading configured vessels...</option></select>
-              <p id="vessel-status" class="muted">Connect to CraftBeerPi to load its configured vessels.</p>
-              <p id="transfer-vessel-help" class="muted" hidden>For final transfer, a suggested Boil Kettle is the source, not a received volume. Choose the vessel you actually measured above, whether source or configured receiver. BrewScribe doesn't guess where the wort went.</p>
-              <p id="addition-target-warning" class="notice" hidden></p>
-              <button id="use-mash-vessel" type="button" class="secondary" hidden>Use recipe mash vessel</button>
-              <label id="confirm-mash-target-label" class="checkbox-label" hidden><input id="confirm-mash-target" type="checkbox"><span id="confirm-mash-target-text">I have checked the actual target vessel for this addition.</span></label>
-            </div>
           <div id="phase-recording" class="phase-recording">
           <aside id="step-support" class="step-support" aria-label="Step additions and notes">
             <div id="phase-recipe-plans" aria-label="Explicit recipe additions"></div>
@@ -278,6 +270,13 @@ Isolated logger implementation for review; no analysis redesign or live install.
             <div class="reading-groups">
             <fieldset id="volume-group" class="reading-group">
               <legend>Total volume</legend>
+              <p id="volume-vessel" class="vessel-row"><span class="vessel-row-text">In <strong>the stage's vessel</strong></span> <button id="change-vessel" class="quiet vessel-change" type="button" aria-expanded="false" aria-controls="vessel-field">Change<span class="sr-only"> vessel</span></button></p>
+              <p id="transfer-vessel-help" class="muted" hidden>For final transfer, a suggested Boil Kettle is the source, not a received volume. If you measured another vessel, such as the one the wort went into, change it. BrewScribe doesn't guess where the wort went.</p>
+              <div id="vessel-field" class="vessel-field" hidden>
+                <label id="vessel-label" for="vessel">Vessel</label>
+                <select id="vessel" disabled aria-describedby="vessel-status"><option value="">Loading configured vessels...</option></select>
+                <p id="vessel-status" class="muted">Connect to CraftBeerPi to load its configured vessels.</p>
+              </div>
               <p id="volume-last" class="last-saved" hidden></p>
               <div class="field-grid">
               <label for="volume-unit">Volume unit<select id="volume-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
@@ -384,7 +383,10 @@ Isolated logger implementation for review; no analysis redesign or live install.
                   <p id="addition-destination" class="save-destination"></p>
                   <p id="addition-save-status" class="save-status" role="status" aria-live="polite"></p>
                 </div>
-                <p id="addition-target" class="addition-target">Target: choose the actual configured vessel above.</p>
+                <p id="addition-target" class="vessel-row addition-target"><span class="vessel-row-text">Into <strong>the stage's vessel</strong></span> <button id="change-addition-vessel" class="quiet vessel-change" type="button" aria-expanded="false" aria-controls="vessel-field">Change<span class="sr-only"> vessel</span></button></p>
+                <p id="addition-target-warning" class="notice" hidden></p>
+                <button id="use-mash-vessel" type="button" class="secondary" hidden>Use recipe mash vessel</button>
+                <label id="confirm-mash-target-label" class="checkbox-label" hidden><input id="confirm-mash-target" type="checkbox"><span id="confirm-mash-target-text">I have checked the actual target vessel for this addition.</span></label>
                 <p id="addition-context" class="muted">Shortcuts fill names and usual units only, never doses.</p>
                 <section id="recipe-addition-plan" aria-labelledby="recipe-addition-source" hidden>
                   <p id="recipe-addition-source" class="muted"></p>

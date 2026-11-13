@@ -41,6 +41,9 @@ let volumeReadings = [];
 let lastDayView, errorSource, savingSetup = false;
 let recipePrompts = [];
 let mashVessel, additionTargetSignature;
+// The vessel list stays closed while the stage settles the vessel; Change opens it beside Total volume or on additions
+// (Scott, 13 Nov 2026), until the stage changes.
+let vesselListOpen = false, vesselListHome = "volume", vesselListContext = "";
 let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
 let expectedHops = [], expectedFinings = [], expectedHopContext = "";
@@ -227,19 +230,11 @@ function updatePhaseLayout() {
     if (waterAfterReadings) $("phase-additions-slot").append($("phase-water-shortcuts"));
     if ([...support, $("phase-water-shortcuts")].some(node => node.contains(focused))) focused.focus({preventScroll: true});
   }
-  const vesselField = $("vessel").closest(".vessel-field");
-  const vesselHost = desktop ? $("composer").querySelector(".section-heading") : $("stage-navigation");
-  if (vesselField.parentElement !== vesselHost) {
-    const focused = document.activeElement;
-    if (desktop) vesselHost.append(vesselField);
-    else vesselHost.prepend(vesselField);
-    if (vesselField.contains(focused)) focused.focus({preventScroll: true});
-  }
+  // The vessel is named beside Total volume and on additions (Scott, 13 Nov 2026), so on a phone the reading shortcuts
+  // follow what's said about the stage, where the vessel list was, and come before its notices.
   if (!desktop) {
     const jumps = $("stage-navigation").querySelector(".reading-jumps");
-    if (jumps.previousElementSibling !== vesselField) {
-      $("stage-navigation").insertBefore(jumps, vesselField.nextSibling);
-    }
+    if ($("other-drafts").nextElementSibling !== jumps) $("other-drafts").after(jumps);
   }
   const host = phase ? $("phase-water-shortcuts") : $("addition-shortcuts");
   if ($("water-presets").parentElement !== host) host.append($("water-presets"));
@@ -888,6 +883,7 @@ function showError(error, source = "action", form) {
     clearFormFeedback(form);
     setText("context-status", "");
     const errors = error.errors || [error];
+    if (errors.some(item => item.field === "vessel")) openVesselList(form.id === "addition-form" ? "addition" : "volume");
     for (const [index, error] of errors.entries()) {
     const target = $(error.field) || form;
     const id = `${target.id || form.id}-error`;
@@ -1341,7 +1337,12 @@ function setupReadingControls() {
       $(id).focus({preventScroll: true});
     });
     let touchDraft;
+    // A tap on the hollow handle of an empty reading enters its starting value. The browser sends no input event when
+    // the handle doesn't move, which left the middle of the slider dead (found by the real-CraftBeerPi test, 13 Nov 2026).
+    let pressedEmpty = false;
+    const fromRange = () => id === "gravity" && $("scale").value === "sg" ? Number(range.value).toFixed(3) : range.value;
     range.addEventListener("pointerdown", event => {
+      pressedEmpty = !range.disabled && $(id).value === "" && !$(id).validity.badInput;
       if (!range.disabled) activeReadingPointers.add(id);
       if (event.pointerType === "touch" && !range.disabled) {
         touchDraft = {value: $(id).value, originUnit: control.originUnit, unitChanged: control.unitChanged,
@@ -1350,8 +1351,17 @@ function setupReadingControls() {
             values: gravityEquivalentIds.map(field => $(field).value)} : undefined};
       }
     });
-    range.addEventListener("pointerup", () => { activeReadingPointers.delete(id); touchDraft = undefined; });
+    range.addEventListener("pointerup", () => {
+      activeReadingPointers.delete(id);
+      touchDraft = undefined;
+      if (pressedEmpty && !range.disabled && $(id).value === "" && !$(id).validity.badInput) {
+        $(id).value = fromRange();
+        entered();
+      }
+      pressedEmpty = false;
+    });
     range.addEventListener("pointercancel", () => {
+      pressedEmpty = false;
       activeReadingPointers.delete(id);
       if (!touchDraft) return;
       $(id).value = touchDraft.value;
@@ -1370,8 +1380,7 @@ function setupReadingControls() {
     });
     range.addEventListener("input", () => {
       if (range.disabled) return;
-      $(id).value = id === "gravity" && $("scale").value === "sg"
-        ? Number(range.value).toFixed(3) : range.value;
+      $(id).value = fromRange();
       entered();
     });
     for (const [button, direction] of [[minus, -1], [plus, 1]]) {
@@ -1447,6 +1456,7 @@ function updateFields() {
   if (transfer) vesselDescriptions.add("transfer-vessel-help");
   else vesselDescriptions.delete("transfer-vessel-help");
   $("vessel").setAttribute("aria-describedby", [...vesselDescriptions].join(" "));
+  renderVesselPlaces();
   $("runnings-guidance").hidden = !isRunnings();
   const stage = manualCheckpoints.find(stage => stage.id === (recordingPrompt?.measurement_stage || manualStage?.id));
   const guidance = stage?.guidance && !isRunnings() ? stage.guidance : "";
@@ -1506,6 +1516,51 @@ function updateFields() {
   updateGravityPreview();
 }
 
+// The stage's vessel, named only where it changes something: beside Total volume and on additions (Scott, 13 Nov 2026).
+// pH and gravity just use it. The list opens with Change, or by itself when BrewScribe can't tell which vessel it is.
+function renderVesselPlaces() {
+  const chosen = vessels.find(vessel => vessel.id === $("vessel").value);
+  const context = `${selected}:${contextId()}`;
+  if (context !== vesselListContext) {
+    vesselListContext = context;
+    vesselListOpen = false;
+    vesselListHome = "volume";
+  }
+  const open = vesselListOpen || !chosen, field = $("vessel-field");
+  const row = $(vesselListHome === "addition" ? "addition-target" : "volume-vessel");
+  if (row.nextElementSibling !== field) {
+    const focused = field.contains(document.activeElement) ? document.activeElement : null;
+    row.after(field);
+    // Moving the list drops the cursor; put it back only if the list stays open.
+    if (open) focused?.focus({preventScroll: true});
+  }
+  field.hidden = !open;
+  for (const [id, prefix, home] of [["volume-vessel", "In", "volume"], ["addition-target", "Into", "addition"]]) {
+    const here = open && vesselListHome === home, button = $(id).querySelector(".vessel-change");
+    $(id).hidden = here;
+    button.setAttribute("aria-expanded", String(here));
+    button.firstChild.nodeValue = chosen ? "Change" : "Choose";
+    const text = $(id).querySelector(".vessel-row-text"), signature = `${prefix}\n${chosen?.name ?? ""}`;
+    if (text.dataset.signature === signature) continue;
+    text.dataset.signature = signature;
+    const name = document.createElement("strong");
+    name.textContent = chosen?.name;
+    if (chosen) text.replaceChildren(`${prefix} `, name);
+    else text.replaceChildren("No vessel chosen yet");
+  }
+}
+function openVesselList(home) {
+  vesselListContext = `${selected}:${contextId()}`;
+  vesselListOpen = true;
+  vesselListHome = home;
+  renderVesselPlaces();
+}
+/* A list that opened by itself, because no vessel was chosen, stays open once someone picks from it. Otherwise the
+   first arrow key would choose a vessel, close the list and leave the cursor nowhere. */
+function keepVesselListOpen() {
+  if (!$("vessel-field").hidden) openVesselList(vesselListHome);
+}
+
 function updateAdditionContext() {
   const chosen = vessels.find(vessel => vessel.id === $("vessel").value);
   const expected = vessels.find(vessel => vessel.id === mashVessel?.id);
@@ -1513,7 +1568,6 @@ function updateAdditionContext() {
   const signature = JSON.stringify([selected, contextId(), chosen?.id, expected?.id]);
   if (signature !== additionTargetSignature) $("confirm-mash-target").checked = false;
   additionTargetSignature = signature;
-  setText("addition-target", `Target: ${chosen ? chosen.name : "Choose the actual configured vessel above"}.`);
   $("addition-target").dataset.vesselId = chosen?.id || "";
   const name = $("addition-name").value.trim();
   $("acid-strength-help").hidden = !/\bacid\b/i.test(name);
@@ -1523,7 +1577,7 @@ function updateAdditionContext() {
     ? "Record acid, water or salts actually added to this mash. Shortcuts fill names and usual units, never doses."
     : "Record only what you actually added. Shortcuts fill names and usual units, never doses.");
   $("addition-name").placeholder = isMash() ? "Lactic acid (88%) or phosphoric acid" : "Gypsum, DME, lactic acid (88%)...";
-  const warning = !isMash() ? "" : !chosen ? "Choose the actual mash vessel above before recording an addition."
+  const warning = !isMash() ? "" : !chosen ? "Choose the actual mash vessel before recording an addition."
     : expected && chosen.id !== expected.id
       ? `This worksheet targets ${chosen.name}, but the recipe's mash step uses ${expected.name}. Your selection and drafts have not been changed. Use the mash vessel, or explicitly verify this different target before saving.`
       : !expected && mashVessel?.reason ? `${mashVessel.reason} Check that ${chosen.name} is the actual mash target before saving.` : "";
@@ -3348,6 +3402,7 @@ $("jump-note").addEventListener("click", event => { event.preventDefault(); open
 $("additions-area").addEventListener("toggle", updatePhaseLayout);
 $("hops-area").addEventListener("toggle", updatePhaseLayout);
 $("vessel").addEventListener("change", () => run(async () => {
+  keepVesselListOpen();
   const draft = drafts.get(worksheetKey());
   if (draft) draft.vesselId = $("vessel").value;
   await rememberVessel(db, selected, contextId(), $("vessel").value, recordingPrompt?.measurement_stage || manualStage?.id || "");
@@ -3390,6 +3445,12 @@ $("use-mash-vessel").addEventListener("click", () => {
   $("vessel").value = mashVessel.id;
   $("vessel").dispatchEvent(new Event("change", {bubbles: true}));
 });
+for (const [id, home] of [["change-vessel", "volume"], ["change-addition-vessel", "addition"]]) {
+  $(id).addEventListener("click", () => {
+    openVesselList(home);
+    $("vessel").focus();
+  });
+}
 $("instrument").addEventListener("change", () => {
   $("scale").value = $("instrument").value === "refractometer" ? "brix" : "sg";
   updateFields();
@@ -3617,10 +3678,11 @@ $("phase-additions-slot").append($("additions-area"));
 $("phase-recipe-plans").append($("recipe-hop-plan"), $("recipe-addition-plan"));
 $("step-support").insertBefore($("notes-area"), $("phase-additions-slot"));
 $("phase-recording").append($("entry-form"), $("step-support"));
-$("addition-actions").after(document.querySelector('label[for="addition-name"]'), $("addition-name"),
+$("addition-actions").after($("addition-target"), $("addition-target-warning"), $("use-mash-vessel"),
+  $("confirm-mash-target-label"), document.querySelector('label[for="addition-name"]'), $("addition-name"),
   document.querySelector('label[for="amount"]'), $("amount"), $("addition-quantity-preview"),
   $("addition-follow-actions"), $("custom-unit-label"), $("acid-strength-help"));
-$("more-ingredients").append($("addition-target"), $("addition-context"), $("ingredient-shortcut-status"));
+$("more-ingredients").append($("addition-context"), $("ingredient-shortcut-status"));
 for (const [bar, destination, status] of [
   ["reading-actions", "reading-destination", "save-status"],
   ["addition-actions", "addition-destination", "addition-save-status"],
@@ -3684,7 +3746,6 @@ if ("ResizeObserver" in window) new ResizeObserver(updateNavigationHeight).obser
 else window.addEventListener("resize", updateNavigationHeight);
 narrowTop.addEventListener("change", updateNavigationHeight);
 updateNavigationHeight();
-$("stage-navigation").append($("vessel").closest(".vessel-field"));
 $("report-actions").append($("download"));
 setupReadingControls();
 for (const [primary, sample, label] of [
@@ -3803,6 +3864,13 @@ function renderAlarms() {
   const queue = alarmQueue(alarms), [first, ...others] = queue, link = $("brew-day-link");
   const state = alarms.connected ? (queue.length ? "waiting" : "clear") : alarmChecked ? "unknown" : "checking";
   link.dataset.state = state;
+  // Coloured as Brew Day's own title bar is, by what comes first there: an error red, anything else amber.
+  link.dataset.tone = state === "waiting" ? first.tone : "";
+  const lamp = state === "clear" ? "tick" : state !== "waiting" ? "" : first.tone === "prompt" ? "bell" : "warn";
+  if ($("brew-day-lamp").dataset.icon !== lamp) {
+    $("brew-day-lamp").dataset.icon = lamp;
+    $("brew-day-lamp").replaceChildren(...lamp ? [$("alarm-icons").content.querySelector(`.icon-${lamp}`).cloneNode(true)] : []);
+  }
   setText("brew-day-alarms", {checking: "checking…", unknown: "not connected", waiting: `${queue.length} waiting`, clear: "no alarms"}[state]);
   link.title = state === "unknown" ? `BrewScribe can't see Brew Day's alarms${lostSince()}. Check the Brew Day tab.`
     : state === "clear" ? "Nothing waiting in Brew Day. Sounds come from the Brew Day tab." : "";

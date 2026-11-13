@@ -507,6 +507,11 @@ class Tab:
     async def text(self, selector):
         return await self.run(TEXT, selector)
 
+    async def press(self, key, code):
+        """Press and let go of a key, as on a keyboard."""
+        for kind in ("keyDown", "keyUp"):
+            await self.send("Input.dispatchKeyEvent", type=kind, key=key, code=key, windowsVirtualKeyCode=code)
+
     async def open(self, url):
         await self.send("Page.navigate", url=url)
         return await self.wait("() => document.readyState === 'complete' && !!document.getElementById('show-current-brew')", 30)
@@ -670,11 +675,25 @@ class BrewDay:
         return True
 
     async def choose_vessel(self):
+        """Total volume says which vessel it's in, with Change to choose another (Scott, 13 Nov 2026). A fresh
+        CraftBeerPi has no vessel roles, so a new brew starts with none chosen and the list opens there by itself."""
         tab = self.tab
         names = [name for _, name in VESSELS]
+        where = await tab.wait("(names) => { const row = document.getElementById('volume-vessel'),"
+                               " list = document.getElementById('vessel-field');"
+                               " if (!list.hidden && row.hidden && list.closest('#volume-group')) return 'open';"
+                               " return !row.hidden && names.some(name => row.textContent.includes(`In ${name}`)) && 'named'; }",
+                               20, names)
+        if where == "named":
+            problem = await tab.click("#change-vessel")
+            self.expect(problem is None, f"Change beside Total volume couldn't be clicked: {problem}.")
+        elif not where:
+            self.expect(False, "Total volume neither says which vessel it's in nor shows the list to choose one: it shows"
+                               f" {await tab.text('#volume-vessel')!r} ({await tab.text('#vessel-status')!r}).")
         listed = await tab.wait("(names) => { const vessel = document.getElementById('vessel');"
                                 " const shown = [...vessel.options].map(option => option.textContent.trim());"
-                                " return !vessel.matches(':disabled') && names.every(name => shown.includes(name)); }",
+                                " return !document.getElementById('vessel-field').hidden && !vessel.matches(':disabled') &&"
+                                " names.every(name => shown.includes(name)); }",
                                 20, names)
         if not listed:
             shown = await tab.run("() => [...document.getElementById('vessel').options].map(option => option.textContent.trim())")
@@ -682,7 +701,34 @@ class BrewDay:
             self.expect(False, f"There's no vessel to choose: the Vessel list shows {shown} and says {status!r}."
                                f" CraftBeerPi has {', '.join(names)}.")
             return
-        self.expect(await tab.choose("#vessel", "Mash Tun"), "Mash Tun couldn't be chosen as the vessel.")
+        chosen = "() => document.getElementById('vessel').selectedOptions[0]?.textContent.trim()"
+        if tab.touch:
+            self.expect(await tab.choose("#vessel", "Mash Tun"), "Mash Tun couldn't be chosen as the vessel.")
+        else:
+            # With the arrow keys, each press chooses the next vessel at once, so the list has to stay put until the
+            # brewer reaches the one he wants. Before logger.19's fix the first press closed it.
+            await tab.run("() => document.getElementById('vessel').focus()")
+            for _ in range(len(VESSELS) + 1):
+                if await tab.run(chosen) == "Mash Tun":
+                    break
+                await tab.press("ArrowDown", 40)
+                await asyncio.sleep(0.3)
+        # The page has caught up with the choice once the line beside Total volume names it (hidden while the list is open).
+        if await tab.run(chosen) == "Mash Tun":
+            caught_up = await tab.wait("() => document.getElementById('volume-vessel').textContent.includes('In Mash Tun')", 5)
+            self.expect(caught_up, "After choosing Mash Tun, BrewScribe never named it as the vessel for Total volume.")
+            await asyncio.sleep(0.5)
+        kept = await tab.run("(keys) => { const vessel = document.getElementById('vessel');"
+                             " return !document.getElementById('vessel-field').hidden &&"
+                             " vessel.selectedOptions[0]?.textContent.trim() === 'Mash Tun' &&"
+                             " (!keys || document.activeElement === vessel); }", not tab.touch)
+        if not kept:
+            way = "with the arrow keys" if not tab.touch else "from the list"
+            open_, vessel, cursor = await tab.run(
+                "() => [!document.getElementById('vessel-field').hidden, document.getElementById('vessel')"
+                ".selectedOptions[0]?.textContent.trim(), document.activeElement?.id || document.activeElement?.tagName]")
+            self.expect(False, f"Choosing Mash Tun {way} didn't leave it chosen in an open list: the list is"
+                               f" {'open' if open_ else 'closed'}, showing {vessel!r}, and the cursor is in {cursor!r}.")
 
     async def save(self, what):
         """Click Save readings as a brewer does; True once BrewScribe says the readings are on the server."""
@@ -739,11 +785,22 @@ class BrewDay:
             shown = await tab.text("#gravity-temperature-unit-label")
             self.expect(False, f"The gravity sample temperature says {shown!r}, not CraftBeerPi's unit (Fahrenheit).")
         temperature = None
-        # Dragged, as sliders are used. Until a value exists its handle is invisible, so a click where the handle sits
-        # does nothing (found on 13 Nov 2026 at laptop size); Scott wants the handles shown before a value.
-        problem = await tab.drag("#gravity-temperature-range", 0.5, 0.75)
+        # Scott wants slider handles shown before there's a value (13 Nov 2026). A tap on the handle where it rests
+        # enters that starting value: before logger.19 the handle was hidden there and the tap did nothing. Then it is
+        # dragged, as sliders are used.
+        rest = await tab.run("() => { const range = document.getElementById('gravity-temperature-range');"
+                             " const box = range.getBoundingClientRect(), handle = 22;"
+                             " const share = (range.value - range.min) / (range.max - range.min);"
+                             " return (handle / 2 + share * (box.width - handle)) / box.width; }")
+        problem = await tab.click("#gravity-temperature-range", rest)
+        if self.expect(problem is None, f"The gravity sample-temperature slider's handle couldn't be tapped: {problem}."):
+            tapped = await tab.wait("() => document.getElementById('gravity-temperature').value", 3)
+            self.expect(tapped == "68", "Tapping the gravity sample-temperature slider's handle where it rests didn't enter"
+                                        f" its starting 68 \u00b0F (the box holds {tapped!r}).")
+        problem = await tab.drag("#gravity-temperature-range", rest, 0.75)
         if self.expect(problem is None, f"The gravity sample-temperature slider couldn't be used: {problem}."):
-            typed = await tab.wait("() => document.getElementById('gravity-temperature').value", 3)
+            typed = await tab.wait("() => document.getElementById('gravity-temperature').value !== '68' &&"
+                                   " document.getElementById('gravity-temperature').value", 3)
             try:
                 temperature = float(typed)
             except (TypeError, ValueError):
@@ -827,11 +884,20 @@ class BrewDayAlarms:
         watching = await tab.wait("() => ['clear', 'waiting'].includes(document.getElementById('brew-day-link').dataset.state)", 20)
         if not self.expect(watching, "BrewScribe never connected to CraftBeerPi's alarms."):
             return self.problems
+        button = ("() => { const link = document.getElementById('brew-day-link');"
+                  " return [link.dataset.state, link.dataset.tone, document.getElementById('brew-day-lamp').dataset.icon,"
+                  " document.getElementById('brew-day-alarms').textContent]; }")
+        # Brew Day's button in the colours of its own title bar (Scott, 13 Nov 2026): a green tick, then red for an error.
+        shown = await tab.run(button)
+        self.expect(shown == ["clear", "", "tick", "no alarms"], f"With nothing waiting, the Brew Day button shows {shown}.")
         first = await self.raise_alarm("warning", "Sensor", self.WARNING)
         copy = await self.raise_alarm("warning", "Sensor", self.WARNING)
         await self.raise_alarm("error", "Kettle", self.ERROR)
         self.expect(await self.showing(self.WARNING) and await self.showing(self.ERROR),
                     "BrewScribe didn't show the warning and the error CraftBeerPi raised.")
+        shown = await tab.run(button)
+        self.expect(shown == ["waiting", "error", "warn", "2 waiting"],
+                    f"With an error and a warning waiting, the Brew Day button isn't red with a triangle: it shows {shown}.")
         status, body = await self.ok_in_brew_day(first)
         self.expect(status == 200 and body == {"retired": [first, copy]},
                     f"Brew Day's OK didn't retire the warning and its copy: {status} {body}.")

@@ -684,7 +684,7 @@ try {
     let matrix;
     for (const name of ["recipe-free", "recipe-and-overrides", "duplicates", "renames", "roles-and-stale"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/kettle.js");return suite.runKettleCase(${JSON.stringify(name)});})()`);
-      await evaluate('document.getElementById("vessel").scrollIntoView({block:"center"});true');
+      await evaluate('document.getElementById("volume-group").scrollIntoView({block:"center"});true');
       await shot(`kettle-${name}`);
     }
     check(matrix.passed && matrix.stageMatrix.length === 9 && matrix.roleMatrix.length === 9, "Incomplete real-browser role matrix");
@@ -711,10 +711,16 @@ try {
       await call("Input.dispatchKeyEvent", {type: "keyDown", key: name, code: name, windowsVirtualKeyCode: code});
       await call("Input.dispatchKeyEvent", {type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code});
     };
-    // An actual keyboard choice overrides the role; transfer still names the measured vessel.
+    // An actual keyboard choice overrides the role; transfer still names the measured vessel. The list opens with Change
+    // beside Total volume (Scott, 13 Nov 2026), from the keyboard as from a click.
     await chooseByArrows("transfer");
     await waitFor('document.getElementById("composer").dataset.context==="manual:transfer" && document.getElementById("vessel").value==="role-bk"', "Offline transfer lost its source default");
-    await evaluate('document.getElementById("vessel").focus();true');
+    check(await evaluate('document.getElementById("vessel-field").hidden && !document.getElementById("transfer-vessel-help").hidden'),
+      "Transfer opened the vessel list unasked or hid that its suggested vessel is the source");
+    await evaluate('document.getElementById("change-vessel").focus();true');
+    await call("Input.dispatchKeyEvent", {type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r", unmodifiedText: "\r"});
+    await call("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+    await waitFor('document.activeElement===document.getElementById("vessel") && !document.getElementById("vessel-field").hidden', "Change didn't open the vessel list from the keyboard");
     await key("Home", 36); await key("ArrowDown", 40); await key("ArrowDown", 40);
     await waitFor(`document.getElementById("vessel").value==="role-mash" && (await ${stateExpression}).vesselChoices[JSON.stringify([${JSON.stringify(matrix.offlineExpected.dayId)},"stage:transfer"])]==="role-mash"`,
       "Native keyboard selector override did not persist");
@@ -725,7 +731,7 @@ try {
     for (const [index, [width, method]] of [[1280, "mouse"], [768, "touch"], [390, "touch"], [320, "keyboard"]].entries()) {
       await viewport(width, width === 1280 ? 900 : 650);
       check(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'), `Kettle setup overflows at ${width}`);
-      await evaluate('document.getElementById("vessel").scrollIntoView({block:"center"});true');
+      await evaluate('document.getElementById("volume-vessel").scrollIntoView({block:"center"});true');
       await shot(`kettle-target-${width}`);
       const before = await evaluate(stateExpression);
       await evaluate('document.getElementById("volume").scrollIntoView({block:"center"});true');

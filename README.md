@@ -759,7 +759,7 @@ readings, then choose **Save readings**. Blank readings are not invented,
 and an invalid filled reading prevents the whole bundle from being saved.
 Valid siblings and one retry command commit atomically on this device.
 
-**Previous stage** and **Next stage** follow the brew-day sequence, starting
+**Previous** and **Next** follow the brew-day sequence, starting
 with **Strike water** before Early mash and including **Boil** between
 Before boil and After boil; they
 never advance CraftBeerPi's recipe, mark missing readings as taken, or
@@ -779,16 +779,20 @@ as a missing measurement. With a confirmed recipe, an applicable real reminder
 is associated automatically. Without that confirmation, **Link this reminder**
 still offers an explicit individual association.
 
-The vessel selector uses an explicit choice, then the applicable recipe,
-browser equipment role, or unique conventional configured-name match. It remains directly editable; there
-is no Change-vessel reveal button. Explicit choices are remembered for
+The vessel uses an explicit choice, then the applicable recipe,
+browser equipment role, or unique conventional configured-name match. Since
+logger.19 it is named beside Total volume ("In Mash Tun") and on additions
+("Into Mash Tun"), with **Change** to open the Vessel list there; when none of
+those can tell the vessel, the list is already open. Explicit choices are remembered for
 that log/stage (with earlier log/context choices retained). Ambiguous or removed mappings require a choice.
 Runnings use a known receiving boil kettle, never the mash step's kettle.
 
 Numeric reading controls pair sliders with exact entry and fine adjustment.
 Sliders and −/+ can enter an empty field directly. Their initial positions
 are not readings until intentionally adjusted; they never save automatically
-or silently clamp precise typed values.
+or silently clamp precise typed values. Since logger.19 an empty reading's
+handle shows as a hollow ring at that initial position, and tapping it enters
+that value.
 The normal volume slider spans 0-20 US gallons (or 0-80 liters), with
 0.01-gallon fine adjustments; exact typed volumes beyond that range remain supported.
 Changing a scale/unit keeps the typed number and explicitly asks you to
@@ -1078,14 +1082,16 @@ subsets. No online font request is required. Their copyright notices and SIL
 Open Font License 1.1 are included in `cbpi4_BrewScribe/web/fonts/OFL-*.txt`.
 Existing standalone reports retain their report styling.
 
-**Previous stage** and **Next stage** stay in the sticky top navigation while
+**Previous** and **Next** (screen readers hear "Previous stage" and "Next
+stage") stay in the sticky top navigation while
 recording, including when scrolled down to notes or history. They navigate
 recording worksheets only, preserve each worksheet's draft, and never advance
 CraftBeerPi. The current form's Save row stays below the navigation; resizing
 the app recalculates that offset. Stage navigation is hidden in saved-day
-browsing/review. At 1000 px wide and narrower, the stage's name sits between
-them and the row above (Current brew, Past brews, Brew Day) scrolls away; on a
-phone they are arrow buttons either side of the name.
+browsing/review. Since logger.19 they sit together either side of the stage's
+name, in the middle of the top bar. At 1000 px wide and narrower the row above
+(Current brew, Past brews, Brew Day) scrolls away; on a phone they are arrow
+buttons at the edges, either side of the name.
 
 ## Brew Day in its own tab (logger.11)
 
@@ -1196,7 +1202,9 @@ that says "Sounds come from the Brew Day tab". What changed:
   2:28 PM. All on the server."
 - **Empty boxes are empty.** The example numbers are gone. The usual range is in
   the label ("most mashes 5.3–5.5"), "Last saved here: 5.42, 2:28 PM" sits
-  above the boxes, and slider handles appear only once there's a value. Save
+  above the boxes, and slider handles appear only once there's a value (since
+  logger.19 they show from the start; see
+  [Top bar, vessel and sliders](#top-bar-vessel-and-sliders-logger19)). Save
   with every box empty says "Enter a volume, gravity or pH reading first" and
   marks no box.
 - **Receipts in words.** A large receipt beside Save, naming the vessel and
@@ -1317,6 +1325,41 @@ and BrewScribe behaves as before there.
 `tests/alarms.test.mjs` checks these rules. `tests/test_installed_browser.py`
 checks them in the real CraftBeerPi, with a tab taken offline; see "Saving in
 the real CraftBeerPi" under Local development.
+
+## Top bar, vessel and sliders (logger.19)
+
+Scott's design notes on 13 November 2026, and what changed:
+
+- **Previous and Next sit together.** "‹ Previous", the stage's name and
+  "Next ›" are one group in the middle of the top bar; Next used to sit against
+  Brew Day. The name's slot keeps one width, so the buttons stay put from stage
+  to stage. On a monitor the slot also says whether the page is following the
+  recipe, with **Follow recipe** beside it as an underlined link. On a phone
+  they're still arrow buttons at the edges.
+- **Brew Day stands out by colour, at the same size.** It is coloured as Brew
+  Day's own title bar is: green with a tick and "no alarms" when nothing waits;
+  amber with a bell or a triangle and "2 waiting" when something does; red when
+  an error comes first; grey with a dashed edge and "not connected" when
+  BrewScribe can't see Brew Day. The words and icons say the same without the
+  colour. On a phone it takes an equal third of the first row.
+- **The vessel shows only where it matters.** Scott's choice: "beside Total
+  volume and on additions, with a Change link. pH and gravity just use the
+  stage's vessel". Total volume says "In Mash Tun", the addition form "Into
+  Mash Tun", and **Change** opens the Vessel list right there. When BrewScribe
+  can't tell the stage's vessel (a fresh CraftBeerPi with no equipment roles,
+  for example), the list is already open under Total volume. Once you pick from
+  it, it stays open for that stage, so the arrow keys can step through it. At
+  transfer the suggestion is still the vessel the wort came from, and the note
+  says to change it if you measured the one it went into.
+- **Slider handles show before there's a reading.** They used to hide until you
+  clicked the slider. Now an empty reading shows a hollow ring at the slider's
+  starting value (pH 5.4, 68 °F, 5 US gal and so on), and the box stays empty:
+  an untouched slider is never a reading. Tap the ring to enter that value, or
+  drag it.
+
+`tests/test_installed_browser.py` checks the vessel list, the handle tap and the
+Brew Day colours in the real CraftBeerPi; the browser suites check Change from a
+click and from the keyboard.
 
 ## Linked SG, Brix and Plato entry
 
@@ -1661,9 +1704,13 @@ This test does what he did, in the real CraftBeerPi and a real browser:
    show that build.
 2. Headless Edge opens `/brewscribe/` without logging in, once at 1366x768
    with a mouse and once at 390x844 with a finger.
-3. It clicks **Current brew**, starts a brew, chooses Mash Tun, types 20 US gal
-   and pH 5.11 and clicks **Save readings**. Then it records a 1.050 SG
-   hydrometer reading, drags the sample-temperature slider, and saves again.
+3. It clicks **Current brew** and starts a brew. A fresh CraftBeerPi has no
+   equipment roles, so the Vessel list must already be open under Total volume;
+   it chooses Mash Tun there (on the laptop with the arrow keys, and the list
+   must stay open while they step through it). It types 20 US gal and pH 5.11
+   and clicks **Save readings**. Then it records a 1.050 SG hydrometer reading:
+   it taps the sample-temperature slider's handle where it rests, which must
+   enter 68 °F, drags it, and saves again.
    Clicks land where the control is on the screen, after it stops moving, and
    fail if anything covers it.
 4. A reading counts as saved only when the receipt says "on the server" and
@@ -1676,12 +1723,18 @@ This test does what he did, in the real CraftBeerPi and a real browser:
 Against logger.16 it lists exactly what Scott reported: the sign-in message, no
 vessel to choose, Save greyed out with 20 US gal typed in, "(unit unavailable)"
 with the temperature slider switched off, and no readings saved. logger.17
-passes. It takes about 30 seconds and runs with the rest of the suite.
+passed it as it was then. Today's version also fails logger.18 on the slider
+handle: a tap where it rests entered nothing. With only logger.19's fix for the
+vessel list taken out, it fails because the list closes after one arrow key on
+the laptop, or one choice on the phone. It takes about 30 seconds and runs with
+the rest of the suite.
 
 A third test checks that a warning OK'd in Brew Day leaves BrewScribe (see
 [Warnings OK'd in Brew Day](#warnings-okd-in-brew-day-logger18)). A small
 test-only plugin raises two copies of a warning, and an error, the way a sensor
-or a kettle does. The test OKs the warning as Brew Day's OK does, and checks it
+or a kettle does. First the Brew Day button must be green with a tick and "no
+alarms", then red with a triangle and "2 waiting" once the error comes. The
+test OKs the warning as Brew Day's OK does, and checks it
 leaves BrewScribe within 5 seconds while the error stays. Then it takes the tab
 offline, as a phone is when it sleeps, has CraftBeerPi drop its link, OKs a
 later warning and brings the tab back online: that warning must go once

@@ -125,7 +125,20 @@ export async function runKettleCase(name) {
         await choose(stage);
         check($("vessel").value === id && $("vessel-status").textContent.includes("only configured"),
           `Recipe-free ${stage} did not suggest its unique conventional vessel`);
-        check(!$("vessel").disabled && !$("vessel").closest("details"), "Routine vessel choice was hidden");
+        // Named beside Total volume and on additions, the list closed until Change (Scott, 13 Nov 2026).
+        const name = conventional.find(vessel => vessel.id === id).name;
+        check(!$("vessel").disabled && $("vessel-field").hidden && !$("volume-vessel").hidden &&
+          $("volume-vessel").textContent.includes(`In ${name}`) && $("addition-target").textContent.includes(`Into ${name}`),
+          `${stage} didn't name ${name} beside Total volume and on additions, or showed the vessel list unasked`);
+        if (index === 0) {
+          $("change-vessel").click();
+          check(!$("vessel-field").hidden && $("volume-vessel").hidden && document.activeElement === $("vessel") &&
+            $("vessel-field").closest("#volume-group") && $("change-vessel").getAttribute("aria-expanded") === "true",
+            "Change beside Total volume didn't open the vessel list there with the cursor in it");
+          $("change-addition-vessel").click();
+          check(!$("vessel-field").hidden && $("vessel-field").closest("#addition-form") && !$("volume-vessel").hidden &&
+            document.activeElement === $("vessel"), "Change on additions didn't open the vessel list there");
+        }
         const values = {volume: String(20.125 - index)};
         if (stage === "mash_start") {
           input("ph-temperature-unit", "c");
@@ -190,6 +203,8 @@ export async function runKettleCase(name) {
       ]}});
       await choose("pre_boil");
       check($("vessel").value === "" && $("vessel-status").textContent.includes("ambiguous"), "Ambiguous recipe fell through to a role/name");
+      check(!$("vessel-field").hidden && $("vessel-field").closest("#volume-group") && $("addition-target").textContent.includes("No vessel chosen yet"),
+        "With the vessel unknown, its list didn't open by itself beside Total volume, or additions named a vessel");
       await host({recipe: {basic: {name: "Removed recipe target"}, steps: [
         {id: "gone", name: "Gone", type: "BoilStep", status: "I", props: {Kettle: "removed-recipe-id"}},
       ]}});
