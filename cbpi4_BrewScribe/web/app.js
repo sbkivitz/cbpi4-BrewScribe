@@ -143,11 +143,21 @@ function renderTemperatureCapture(day) {
   $("temperature-capture").hidden = !visible;
   if (!visible) return;
   const current = temperatureCapture && temperatureCaptureFor === active && !connectionUnavailable;
-  const state = current ? temperatureCapture.state : "unknown";
+  const sources = current ? temperatureCapture.sources : [];
+  const warnings = current ? temperatureCapture.warnings : [];
+  const lost = sources.filter(source => source.available && !source.starting_interval_retained);
+  // Readings CraftBeerPi has already deleted can't come back and need nothing from the brewer now, so a lost start on
+  // its own is said plainly, not in amber. Anything else wrong as well keeps the warning.
+  const startLostOnly = !!current && temperatureCapture.state === "warning" && lost.length > 0 &&
+    warnings.length === lost.length && sources.every(source => source.available && source.unit !== "unknown");
+  const state = !current ? "unknown" : startLostOnly ? "start-lost" : temperatureCapture.state;
+  const lostFor = lost.length === sources.length ? ""
+    : ` for ${new Intl.ListFormat("en", {type: "conjunction"}).format(lost.map(source => source.label))}`;
   const messages = {
     not_configured: "No temperature capture configured. Manual readings and additions still save.",
     unavailable: "Temperature logs are unavailable. This brew may have no archived temperatures.",
-    warning: "Temperature-log sources need attention. Check Source details before relying on an archive.",
+    "start-lost": `Temperatures from the start of this brew are gone${lostFor}: CraftBeerPi has already deleted its oldest log files. Finish still saves the rest, with all your entries.`,
+    warning: "Some temperature logs need a look: see Source details. Your entries are safe.",
     waiting: "Temperature logs found. No new readings logged for this brew yet.",
     available: active ? "New temperature readings are being logged for this brew. Finish saves them with it."
       : "Temperature logs are available for the next brew.",
@@ -156,15 +166,23 @@ function renderTemperatureCapture(day) {
   };
   $("temperature-capture").dataset.state = state;
   setText("temperature-capture-state", messages[state]);
-  paint("temperature-capture-sources", current ? temperatureCapture.sources : [], list => {
-    for (const source of current ? temperatureCapture.sources : []) {
+  // One line per probe, saying everything known about it.
+  paint("temperature-capture-sources", sources, list => {
+    for (const source of sources) {
       const item = document.createElement("li");
-      item.textContent = `${source.label} · ${source.unit === "unknown" ? "unit unconfirmed" : source.unit.toUpperCase()} · ${source.available ? "log file found" : "no log file found"}`;
+      item.textContent = [
+        source.label,
+        {c: "°C", f: "°F"}[source.unit] || "unit not known",
+        source.available ? "log file found" : "no log file found",
+        ...(source.available && !source.starting_interval_retained ? ["start of this brew already deleted"] : []),
+      ].join(" · ");
       list.append(item);
     }
   });
-  paint("temperature-capture-warnings", current ? temperatureCapture.warnings : [], list => {
-    for (const warning of current ? temperatureCapture.warnings : []) {
+  // A lost start is already on its probe's line; any other warning is listed as the server words it.
+  const otherWarnings = startLostOnly ? [] : warnings;
+  paint("temperature-capture-warnings", otherWarnings, list => {
+    for (const warning of otherWarnings) {
       const item = document.createElement("li");
       item.textContent = warning;
       list.append(item);
@@ -2190,6 +2208,7 @@ async function render() {
   const backupHost = $(day?.status === "finished" ? "selected-log" : "tools-panel");
   if ($("log-tools").parentElement !== backupHost) backupHost.append($("log-tools"));
   setText("log-badge", day ? ({active: "In progress", interrupted: "Interrupted", finished: "Finished"}[day.status] || day.status) : "Not started");
+  $("log-badge").dataset.status = day?.status || "none";
   setText("day-state", day
     ? `${day.status === "finished" ? "Read-only brew log." : day.status === "interrupted" ? "Recording is available; resume this interrupted log when ready." : "Record what you measure. A recipe is optional."} ${dayCommands.length ? waitingStatus(dayCommands, state.entries.filter(entry => entry.day_id === selected)) : "All saved changes sent."}`
     : "Start a log to keep measurements, additions and notes together. You don't need a recipe or targets.");
@@ -3998,17 +4017,7 @@ if (craftBeerPi) {
 }
 
 updateFields();
-run(async () => {
-  db = await openDatabase(`brewscribe:${base.pathname}`);
-  await initializeBrewDayNavigation(db);
-  device = await sourceId(db);
-  await render();
-  const linked = !!stageLink(location.hash, manualCheckpoints.map(stage => stage.id));
-  await followStageLink().catch(linkFailed);
-  // The open stage under the top bar on arrival, and again once the first update has
-  // settled the recipe and the page's height, unless the brewer has scrolled since.
-  if (!linked) showOpenStage();
-  const landed = scrollY;
+async function enableOfflineReopening() {
   if (isSecureContext && "serviceWorker" in navigator) {
     try {
       await navigator.serviceWorker.register(new URL("service-worker.js", base));
@@ -4020,6 +4029,23 @@ run(async () => {
   } else {
     $("offline-support").textContent = "Keep this page open while disconnected. Reopening offline requires HTTPS (or localhost); plain HTTP to the Pi does not provide it. Clearing site data removes unsynchronized entries.";
   }
+}
+
+run(async () => {
+  db = await openDatabase(`brewscribe:${base.pathname}`);
+  await initializeBrewDayNavigation(db);
+  device = await sourceId(db);
+  await render();
+  const linked = !!stageLink(location.hash, manualCheckpoints.map(stage => stage.id));
+  await followStageLink().catch(linkFailed);
+  // The open stage under the top bar on arrival, and again once the first update has
+  // settled the recipe and the page's height, unless the brewer has scrolled since.
+  if (!linked) showOpenStage();
+  const landed = scrollY;
+  // The first update doesn't wait for offline reopening, which can take a while to set up: until the server answers,
+  // a new device can't know about a brew opened elsewhere and would offer to start another.
+  const offline = enableOfflineReopening();
   await sync();
   if (!linked && Math.abs(scrollY - landed) < 2) showOpenStage();
+  await offline;
 });

@@ -77,7 +77,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
       <summary>Source details</summary>
       <ul id="temperature-capture-sources"></ul>
       <ul id="temperature-capture-warnings"></ul>
-      <p class="muted">Checks existing CraftBeerPi log files. Finish archives the selected interval; BrewScribe does not start another temperature logger.</p>
+      <p class="muted">BrewScribe doesn't record temperatures itself: when you finish, it copies this brew's part of CraftBeerPi's temperature logs. CraftBeerPi keeps only the newest log files for each probe; to keep more, raise "Old log files kept" (SENSOR_LOG_BACKUP_COUNT) in CraftBeerPi's settings.</p>
     </details>
   </section>
 
@@ -125,7 +125,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
   <section id="selected-log" class="card log-overview" aria-labelledby="log-title" hidden>
     <div class="section-heading">
       <div><p id="log-eyebrow" class="sr-only">CURRENT BREW DAY</p><h2 id="log-title" tabindex="-1">Brew day</h2></div>
-      <span id="log-badge" class="badge">Not started</span>
+      <span id="log-badge" class="brew-status">Not started</span>
     </div>
     <p id="day-state" class="muted">Start a log to keep measurements, additions and notes together. You don't need a recipe or targets.</p>
     <section id="recipe-link-panel" class="recipe-link-panel" aria-label="Recipe for this brew day" hidden>
@@ -138,7 +138,7 @@ Isolated logger implementation for review; no analysis redesign or live install.
       <p id="recipe-link-help" class="muted">The recipe is confirmed once for this brew day. New entries keep that association; stage arrows select recording worksheets without operating CraftBeerPi.</p>
     </section>
     <div class="actions">
-      <button id="close" class="secondary" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
+      <button id="close" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
       <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
       <button id="download" class="secondary" type="button" disabled hidden aria-label="Download summary ZIP (optional)">Download ZIP</button>
     </div>

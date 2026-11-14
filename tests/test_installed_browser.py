@@ -381,11 +381,18 @@ class DevTools:
         await self.socket.send_json(message)
         return await asyncio.wait_for(future, 30)
 
-    async def tab(self, screen):
-        targets = (await self.call("Target.getTargets"))["targetInfos"]
-        page = next(target for target in targets if target["type"] == "page")
-        session = (await self.call("Target.attachToTarget", targetId=page["targetId"], flatten=True))["sessionId"]
-        tab = Tab(self, session, touch=screen["mobile"])
+    async def tab(self, screen, fresh=False):
+        """The browser's first tab or, with fresh, a tab in a context of its own: no storage, cache or service worker
+        shared with any other tab, as on another device."""
+        context = None
+        if fresh:
+            context = (await self.call("Target.createBrowserContext"))["browserContextId"]
+            target = (await self.call("Target.createTarget", url="about:blank", browserContextId=context))["targetId"]
+        else:
+            targets = (await self.call("Target.getTargets"))["targetInfos"]
+            target = next(target for target in targets if target["type"] == "page")["targetId"]
+        session = (await self.call("Target.attachToTarget", targetId=target, flatten=True))["sessionId"]
+        tab = Tab(self, session, touch=screen["mobile"], target=target, context=context)
         for domain in ("Page", "Runtime", "Network"):
             await tab.send(f"{domain}.enable")
         await tab.send("Emulation.setDeviceMetricsOverride", **screen)
@@ -453,12 +460,20 @@ class Tab:
     # within about 300 ms as part of the same gesture and sends no click, so taps keep this pace.
     FINGER_PAUSE = 0.4
 
-    def __init__(self, devtools, session, touch=False):
+    def __init__(self, devtools, session, touch=False, target=None, context=None):
         self.devtools, self.session, self.touch = devtools, session, touch
+        self.target, self.context = target, context
         self.failed_requests, self.errors, self.dialogs = set(), [], []
         self._answers = set()
         self._last_touch = 0.0
         devtools.listeners.append(self._event)
+
+    async def close(self):
+        """Close a tab opened in a context of its own, and that context with it."""
+        self.devtools.listeners.remove(self._event)
+        await self.devtools.call("Target.closeTarget", targetId=self.target)
+        if self.context:
+            await self.devtools.call("Target.disposeBrowserContext", browserContextId=self.context)
 
     def _event(self, session, method, params):
         if session != self.session:
@@ -618,6 +633,7 @@ class BrewDay:
         tab = self.tab
         await self.open_brewscribe()
         if await self.step("Starting a brew", self.start_brew):
+            await self.step("Opening BrewScribe in another browser", self.another_browser)
             await self.step("Choosing the vessel", self.choose_vessel)
             await self.step("Saving 20 US gal and pH 5.11", self.save_volume_and_ph)
             await self.step("Saving a gravity", self.save_gravity)
@@ -672,6 +688,26 @@ class BrewDay:
         self.expect(self.day, "The new brew never reached BrewScribe's server: it isn't in /brewscribe/api/days.")
         await self.look_for_sign_in()
         return True
+
+    # As on a device whose offline copy is slow to set up: the page's service worker never reports that it's ready.
+    NEVER_READY = ("if (self.ServiceWorkerContainer) Object.defineProperty(ServiceWorkerContainer.prototype, 'ready',"
+                   " {get: () => new Promise(() => {})});")
+
+    async def another_browser(self):
+        """BrewScribe opened on another device while a brew is open shows that brew at once, not a way to start
+        another, even while its offline copy is still being set up."""
+        other = await self.tab.devtools.tab(SCREENS["laptop"], fresh=True)
+        try:
+            await other.send("Page.addScriptToEvaluateOnNewDocument", source=self.NEVER_READY)
+            opened = time.monotonic()
+            if not await other.open(f"{self.host.base}/brewscribe/"):
+                return self.expect(False, "BrewScribe's page didn't load in a second browser.")
+            shown = await other.wait("(name) => document.getElementById('log-title').textContent.includes(name) &&"
+                                     " document.getElementById('start-panel').hidden", 5, BREW)
+            return self.expect(shown, f"A second browser still offered to start a brew {time.monotonic() - opened:.0f} s"
+                                      " after opening BrewScribe, though a brew was open.")
+        finally:
+            await other.close()
 
     async def choose_vessel(self):
         """Total volume says which vessel it's in, with Change to choose another. A fresh

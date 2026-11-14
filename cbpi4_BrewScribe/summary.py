@@ -146,11 +146,11 @@ class SummaryManager:
             )
             available = bool(files)
             if not available:
-                warnings.append(f"{item['label']}: no readable temperature log was found.")
+                warnings.append(f"{item['label']}: CraftBeerPi has no log file for this probe, so its temperatures can't be saved.")
             if not retained:
-                warnings.append(f"{item['label']}: the full starting interval is no longer verifiable.")
+                warnings.append(f"{item['label']}: readings from the start of this brew are already deleted.")
             if item["unit"] == "unknown":
-                warnings.append(f"{item['label']}: the log temperature unit is not confirmed.")
+                warnings.append(f"{item['label']}: BrewScribe doesn't know whether this probe logs °F or °C.")
             sources.append({
                 "sensor_id": item["sensor_id"], "label": item["label"], "unit": item["unit"],
                 "available": available, "has_new_bytes": grew, "starting_interval_retained": retained,

@@ -232,8 +232,9 @@ black input faces, amber for attention and red for errors.
   drafts, entries waiting to send, a recipe not being followed, a server clock
   known to be out of sync, a reminder status that can't be read, and the
   wrong-vessel warning. Text is light amber (`amber`) on dark amber
-  (`amber-soft`), edged in `amber-line`. Guidance, "clock not verified" and the
-  Finish button are not amber (the critique: amber everywhere stops meaning
+  (`amber-soft`), edged in `amber-line`. Guidance, "clock not verified", the
+  Finish button and a probe whose oldest readings CraftBeerPi has already
+  deleted are not amber (the critique: amber everywhere stops meaning
   anything).
 - **Light red on dark red:** actual errors, with explicit corrective text, edged
   in `error-line`. A Brew Day error in the alarm line, and the Brew Day button
@@ -352,8 +353,10 @@ vessel's name, Add note, Clear. Previous and Next carry an arrow beside their
 word; on a phone only the arrows show, either side of the stage name they move
 between.
 Hover and visible keyboard focus preserve the distinction between an action
-and supporting text. Finish brew day is an ordinary secondary button; Withdraw,
-inside the Correct dialog, keeps an amber outline.
+and supporting text. **Finish brew day…** is a blue action button, so it's easy
+to spot when the brew is over. It sits in the brew's header, well away from
+Save, and still asks before finishing, because a finished brew is read-only.
+Withdraw, inside the Correct dialog, keeps an amber outline.
 
 A recipe addition already recorded reads "✓ Recorded: Magnum · 1.00 oz",
 greyed but focusable; pressing it again does nothing. After a one-click record
@@ -482,6 +485,28 @@ recipe, or the brew moving past their stage takes them down (logger.15).
 When BrewScribe's server can't be reached, an amber bar in the sticky top says
 so, with **Retry now**: a save made then stays on this device until it's back,
 and isn't taken for one on the server.
+
+### Brew header
+
+The brew's name, then its state in words beside a dot, not in a box: blue
+"● In progress", amber "● Interrupted" (it needs resuming), grey otherwise.
+**Finish brew day…** is the blue button at the right, or under the name on a
+phone.
+
+### Temperature logs
+
+One line above the brew says whether CraftBeerPi's temperature logs are being
+saved for this brew. CraftBeerPi keeps only the newest log files for each
+probe, so on a long brew, or a simulator running faster than real time, the
+start of a probe's log can be deleted before Finish copies it. Then the line
+says so plainly, "Temperatures from the start of this brew are gone…", and
+that Finish still saves the rest with every entry. It isn't amber: nothing
+can bring those readings back, and nothing needs doing now. Anything else
+wrong with the logs (no log file, an unknown unit) stays amber.
+**Source details** lists each probe once, with everything known about it
+("Mash Tun · °F · log file found · start of this brew already deleted"), and
+says how to keep more: raise "Old log files kept" (SENSOR_LOG_BACKUP_COUNT) in
+CraftBeerPi's settings.
 
 ### Notes
 

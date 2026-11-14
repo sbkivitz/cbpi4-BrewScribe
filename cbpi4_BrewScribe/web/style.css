@@ -110,6 +110,13 @@ h3 { font-size: 1rem; margin: 1.25rem 0 .75rem; }
 p { margin: .75rem 0; }
 .eyebrow { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .06em; margin: 0 0 .45rem; }
 .badge { display: inline-block; flex-shrink: 0; font-size: .8rem; font-weight: 500; padding: .3rem .65rem; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-muted); }
+/* The brew's state is words beside a dot, not a box, so it doesn't read as a second button beside Finish. */
+.brew-status { display: inline-block; flex-shrink: 0; padding: .3rem 0; color: var(--muted); font-size: .9rem; font-weight: 500; }
+.brew-status::before { content: "\25CF"; margin-right: .4rem; color: var(--stale); }
+.brew-status[data-status="active"] { color: var(--ink); }
+.brew-status[data-status="active"]::before { color: var(--accent); }
+.brew-status[data-status="interrupted"] { color: var(--amber); }
+.brew-status[data-status="interrupted"]::before { color: var(--amber-line); }
 .muted, .optional, .field-caption { color: var(--muted); font-size: .875rem; }
 .optional { font-weight: 400; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1.25rem; margin-bottom: 1rem; min-width: 0; overflow-wrap: anywhere; }

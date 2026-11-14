@@ -1381,6 +1381,35 @@ which redraws at once, and presses Next in the same moment. Without the fix it
 fails every time, with the page held on First runnings; with it, Last runnings
 stays chosen through the next refresh.
 
+## Finish, the temperature box and a new device (logger.21)
+
+- **Finish brew day…** is a blue action button, so it's easy to spot when the
+  brew is over. It still asks first, because a finished brew is read-only. The
+  brew's state beside its name is words beside a dot ("● In progress"), not a
+  box, so the two no longer look like a pair of buttons.
+- **When CraftBeerPi has already deleted the start of a probe's log**, the box
+  above the brew says so in plain words: "Temperatures from the start of this
+  brew are gone for Mash Tun: CraftBeerPi has already deleted its oldest log
+  files. Finish still saves the rest, with all your entries." It isn't amber:
+  nothing can be done about it during the brew. Source details lists each probe
+  once ("Mash Tun · °F · log file found · start of this brew already
+  deleted") and says how to keep more: raise "Old log files kept"
+  (`SENSOR_LOG_BACKUP_COUNT`) in CraftBeerPi's settings. The simulators keep
+  six files of about 500 KB per probe and run 30 or 60 times faster than real
+  time, so they hold only about the last 40 minutes; at real speed the same
+  files last many hours.
+- **A new device finds an open brew at once.** On first load the page used to
+  wait for its offline copy (the service worker) to be ready before asking the
+  server anything. Where that never finished, a new device offered "Start a new
+  brew day" until the 15-second refresh, though a brew was open, and Start
+  could only fail. The first update now goes out straight away; the offline
+  copy finishes in its own time.
+- Comments in the code say what it does and why, without names or dates.
+
+The real-CraftBeerPi test now opens a second browser of its own while a brew is
+open, with an offline copy that never becomes ready: it must show that brew
+within 5 seconds. logger.20 fails it.
+
 ## Linked SG, Brix and Plato entry
 
 The gravity group shows editable **SG**, **°Bx** and **°P** fields together.
@@ -1730,10 +1759,13 @@ does, in the real CraftBeerPi and a real browser:
    enter 68 °F, drags it, and saves again.
    Clicks land where the control is on the screen, after it stops moving, and
    fail if anything covers it.
-4. A reading counts as saved only when the receipt says "on the server" and
+4. Once the brew is open, a second browser with storage of its own, as on
+   another device, opens BrewScribe while its offline copy never becomes ready:
+   within 5 seconds it must show the open brew, not offer to start another.
+5. A reading counts as saved only when the receipt says "on the server" and
    BrewScribe's server returns it with the right value, unit and vessel. After
    a reload, Recent activity must show all three on the server.
-5. It also fails on any mention of signing in, any refused `/brewscribe/api`
+6. It also fails on any mention of signing in, any refused `/brewscribe/api`
    request, a "Leave site?" warning, or a script error. Every failed check is
    listed in plain words, so one run shows everything a brewer would hit.
 
