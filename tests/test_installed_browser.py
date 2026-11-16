@@ -16,8 +16,11 @@ checks that the warning leaves BrewScribe while the error stays. It then takes t
 OKs a later warning, and checks that warning has gone once the tab is back online. It needs a CraftBeerPi that tells
 pages what was OK'd (the notification_seen message); with one that doesn't, it is skipped and says why.
 
+The brew day runs on stock CraftBeerPi 4 as well. There BrewScribe's mash pH reminder status answers 503, because
+CraftBeerPi has no mash pH reminder of its own, and the brew day expects that.
+
 It needs the CraftBeerPi environment on the path, as the other host tests do, and Microsoft Edge or Chrome. Without them
-it is skipped and says why, unless BREWSCRIBE_REQUIRE_BROWSER_TEST=1 makes that a failure; release builds set it.
+it is skipped and says why, unless BREWSCRIBE_REQUIRE_BROWSER_TEST=1 makes that a failure.
 BREWSCRIBE_BUILD_UNDER_TEST names a wheel or folder to test instead of this checkout. BREWSCRIBE_TEST_CRAFTBEERPI names
 the CraftBeerPi checkout to run instead of the one on the path. BREWSCRIBE_TEST_ARTIFACTS names a folder to keep
 screenshots and CraftBeerPi's logs in. BREWSCRIBE_TEST_BROWSER names the browser to use.
@@ -57,8 +60,8 @@ SCREENS = {
     "laptop": {"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": False},
     "phone": {"width": 390, "height": 844, "deviceScaleFactor": 3, "mobile": True},
 }
-# The simulators, the testbench's scratch server and the demo use these; the test's own server never does.
-KNOWN_PORTS = {8000, 8002, 8012, 8100}
+# CraftBeerPi's usual port, where a real controller may already be running. The test's own server never uses it.
+KNOWN_PORTS = {8000}
 
 # Test-only. On some Windows machines the WMI service hangs, and Python's platform module waits on it forever, which
 # stops CraftBeerPi starting. Skipping WMI makes platform use the Win32 API instead. Never part of a BrewScribe build.
@@ -117,6 +120,14 @@ def tells_pages_what_was_seen(core):
     """Whether this CraftBeerPi tells pages about a warning OK'd in Brew Day (the notification_seen message)."""
     try:
         return "notification_seen" in (core / "cbpi" / "controller" / "notification_controller.py").read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def has_mash_ph_reminder(core):
+    """Whether this CraftBeerPi has its own mash pH reminder (StepController.enable_mash_ph_reminder)."""
+    try:
+        return "enable_mash_ph_reminder" in (core / "cbpi" / "controller" / "step_controller.py").read_text(encoding="utf-8")
     except OSError:
         return False
 
@@ -640,8 +651,11 @@ class BrewDay:
             await self.step("Reloading the page", self.reload)
         await self.look_for_sign_in()
         self.expect(not self.sign_in, f"The page tells the brewer to sign in: {self.sign_in!r}.")
-        self.expect(not tab.failed_requests,
-                    "BrewScribe's server refused or failed: " + ", ".join(sorted(tab.failed_requests)) + ".")
+        refused = set(tab.failed_requests)
+        if self.host.core and not has_mash_ph_reminder(self.host.core):
+            # Without CraftBeerPi's own mash pH reminder, BrewScribe answers its status with 503, as it should.
+            refused.discard("503 for api/reminder")
+        self.expect(not refused, "BrewScribe's server refused or failed: " + ", ".join(sorted(refused)) + ".")
         self.expect(not tab.dialogs, "The page stopped the brewer with a dialog: " + " | ".join(tab.dialogs) + ".")
         self.expect(not tab.errors, "The page hit script errors: " + " | ".join(tab.errors[:3]))
         return self.problems
@@ -972,9 +986,9 @@ class InstalledBrowserTests(unittest.IsolatedAsyncioTestCase):
         await self.require()
         core = craftbeerpi_core()
         if not tells_pages_what_was_seen(core):
-            self.skipTest(f"The CraftBeerPi at {core} can't tell pages a warning was OK'd in Brew Day: that needs"
-                          " a core that sends the notification_seen message, on brewday-graphs until it is released."
-                          r" Set BREWSCRIBE_TEST_CRAFTBEERPI to C:\src\personal\craftbeerpi4-graphs to test it.")
+            self.skipTest(f"The CraftBeerPi at {core} can't tell pages a warning was OK'd in Brew Day: this test needs"
+                          " a CraftBeerPi that sends notification_seen when a warning is OK'd in Brew Day. To run it,"
+                          " set BREWSCRIBE_TEST_CRAFTBEERPI to the folder of a CraftBeerPi checkout that does.")
         async with self.real_craftbeerpi("laptop", "alarms", core=core, helper=True) as (host, tab, version):
             problems = await BrewDayAlarms(tab, host).walk()
         if problems:

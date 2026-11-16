@@ -29,8 +29,8 @@ test("Brew Day and /ws are found from the server's hints, and BrewScribe on its 
   }
   assert.equal(alarmSocketURL(root), "ws://pi.local:8000/ws");
   assert.equal(alarmSocketURL(craftBeerPiRoot("../", "https://pi.local/brewscribe/")), "wss://pi.local/ws");
-  const demo = "http://127.0.0.1:8100/";
-  assert.equal(brewDayURL(craftBeerPiRoot("/demo-craftbeerpi/", demo), "/demo-craftbeerpi/", demo), "http://127.0.0.1:8100/demo-craftbeerpi/#/");
+  const demo = "http://127.0.0.1:8000/";
+  assert.equal(brewDayURL(craftBeerPiRoot("/demo-craftbeerpi/", demo), "/demo-craftbeerpi/", demo), "http://127.0.0.1:8000/demo-craftbeerpi/#/");
   for (const alone of ["", "  ", "{{craftbeerpi_root}}", undefined]) {
     assert.equal(craftBeerPiRoot(alone, demo), null, String(alone));
   }

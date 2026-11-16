@@ -274,7 +274,7 @@ class NativeReminders:
             if unobserved_complete or event in {"reset", "loaded"}:
                 return
             # A prompt stays up until it's answered. Taking it down at STOP, or
-            # when a step fails, only meant asking it again at START: another
+            # when a step fails, would only mean asking it again at START: another
             # "no longer needed" line, another prompt and another beep.
             if event in {"stopped", "timer_stopped", "step_failed"}:
                 return

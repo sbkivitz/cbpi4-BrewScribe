@@ -11,11 +11,27 @@ from unittest.mock import Mock, patch
 from cbpi4_BrewScribe.native_reminders import NativeReminders, checkpoint_plan
 from cbpi4_BrewScribe.bridge import CraftBeerPiBridge
 
+
+def craftbeerpi_module(error):
+    """Whether an ImportError is about one of CraftBeerPi's own modules, rather than BrewScribe's or anything else."""
+    return error.name == "cbpi" or (error.name or "").startswith("cbpi.")
+
+
 try:
     import cbpi.api
     HOST_AVAILABLE = True
 except ModuleNotFoundError:
     HOST_AVAILABLE = False
+
+HOST_CLOCK = False
+if HOST_AVAILABLE:
+    try:
+        # NativeReminders.start() imports this clock, which stock CraftBeerPi 4 doesn't have.
+        from cbpi.api import clock  # noqa: F401
+        HOST_CLOCK = True
+    except ImportError as error:
+        if not craftbeerpi_module(error):
+            raise
 
 
 def snapshot(active="rest", *, end=4600, counting=True):
@@ -189,6 +205,7 @@ class FakeSteps:
 
 
 @unittest.skipUnless(HOST_AVAILABLE, "Use the existing host interpreter for native notification integration")
+@unittest.skipUnless(HOST_CLOCK, "Needs a CraftBeerPi with the simulated-time clock (cbpi.api.clock)")
 class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.directory = tempfile.TemporaryDirectory()

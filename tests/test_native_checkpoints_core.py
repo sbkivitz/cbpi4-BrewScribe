@@ -1,14 +1,15 @@
 """BrewScribe's checkpoint questions, driven by the real CraftBeerPi step controller.
 
 The other native checkpoint tests feed NativeReminders hand-made snapshots.
-These run the host's own StepController and Timer (cbpi4 4.7.7.post30 and
-later: add_listener, remove_listener, snapshot) on its virtual brewing clock,
-which jumps to each deadline, so every time checked here is exact. Only the
-parts of the server the step controller touches are faked. The rests are the
-host's WaitStep, registered under the type names CraftBeerPi's importer gives
-imported steps.
+These run the host's own StepController and Timer on its virtual brewing clock
+(cbpi.api.clock), which jumps to each deadline, so every time checked here is
+exact. Only the parts of the server the step controller touches are faked. The
+rests are the host's WaitStep, registered under the type names CraftBeerPi's
+importer gives imported steps.
 
-Skipped without a host that has the listener hook.
+Skipped, saying what is missing, on a CraftBeerPi without the step listener
+hook (StepController's add_listener, remove_listener and snapshot) or the
+simulated-time clock (cbpi.api.clock), such as stock CraftBeerPi 4.
 """
 
 import asyncio
@@ -20,15 +21,40 @@ from types import SimpleNamespace
 
 from cbpi4_BrewScribe.native_reminders import NativeReminders
 
+
+def craftbeerpi_module(error):
+    """Whether an ImportError is about one of CraftBeerPi's own modules, rather than BrewScribe's or anything else."""
+    return error.name == "cbpi" or (error.name or "").startswith("cbpi.")
+
+
+HOST_AVAILABLE = HOST_HOOK = HOST_CLOCK = False
 try:
-    from cbpi.api import clock
     from cbpi.api.step import StepState
     from cbpi.api.timer import Timer
     from cbpi.controller.step_controller import StepController
     from cbpi.extension.mashstep import WaitStep
-    HOST_HOOK = hasattr(StepController, "add_listener")
-except ModuleNotFoundError:
-    HOST_HOOK = False
+    HOST_AVAILABLE = True
+    HOST_HOOK = all(hasattr(StepController, name) for name in ("add_listener", "remove_listener", "snapshot"))
+    # Stock CraftBeerPi 4 has neither the step listener hook nor this clock.
+    from cbpi.api import clock
+    HOST_CLOCK = True
+except ImportError as error:
+    if not craftbeerpi_module(error):
+        raise
+
+
+def host_shortfall():
+    """Why these tests can't run with the CraftBeerPi on the path, or "" when they can."""
+    if not HOST_AVAILABLE:
+        return "Use the existing CraftBeerPi interpreter for host integration tests"
+    needs = [need for need, present in (
+        ("the step listener hook (StepController.add_listener, remove_listener and snapshot)", HOST_HOOK),
+        ("the simulated-time clock (cbpi.api.clock)", HOST_CLOCK),
+    ) if not present]
+    return "Needs a CraftBeerPi with " + " and ".join(needs) if needs else ""
+
+
+HOST_SHORTFALL = host_shortfall()
 
 PH_TITLE = "BrewScribe: Check mash pH before mash-out"
 RECIPE = [
@@ -85,7 +111,7 @@ async def settle():
         await asyncio.sleep(0)
 
 
-@unittest.skipUnless(HOST_HOOK, "Needs a CraftBeerPi host with the step listener hook (cbpi4 4.7.7.post30 or later)")
+@unittest.skipIf(HOST_SHORTFALL, HOST_SHORTFALL)
 class RealHostCheckpointTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.virtual = clock.VirtualTimeSource()

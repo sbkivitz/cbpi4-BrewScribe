@@ -16,6 +16,12 @@ from cbpi4_BrewScribe.__main__ import DevelopmentServer
 from cbpi4_BrewScribe.host import ReadOnlyCraftBeerPi
 from cbpi4_BrewScribe.store import BrewDayStore
 
+
+def craftbeerpi_module(error):
+    """Whether an ImportError is about one of CraftBeerPi's own modules, rather than BrewScribe's or anything else."""
+    return error.name == "cbpi" or (error.name or "").startswith("cbpi.")
+
+
 try:
     from aiohttp import web, CookieJar
     from aiohttp.test_utils import TestClient, TestServer
@@ -24,13 +30,24 @@ try:
     from aiohttp_session.cookie_storage import EncryptedCookieStorage
     from cbpi4_BrewScribe.cbpi_extension import BrewScribeExtension, brew_day_page
     HOST_AVAILABLE = True
-except ModuleNotFoundError as error:
-    if error.name not in {"aiohttp", "aiohttp_auth", "aiohttp_session", "cbpi"}:
+except ImportError as error:
+    if error.name not in {"aiohttp", "aiohttp_auth", "aiohttp_session"} and not craftbeerpi_module(error):
         raise
     HOST_AVAILABLE = False
 
+HOST_CLOCK = False
+if HOST_AVAILABLE:
+    try:
+        # BrewScribe's checkpoint reminders wait on this clock, which stock CraftBeerPi 4 doesn't have.
+        from cbpi.api import clock  # noqa: F401
+        HOST_CLOCK = True
+    except ImportError as error:
+        if not craftbeerpi_module(error):
+            raise
+
 
 @unittest.skipUnless(HOST_AVAILABLE, "Use the existing CraftBeerPi interpreter for host integration tests")
+@unittest.skipUnless(HOST_CLOCK, "Needs a CraftBeerPi with the simulated-time clock (cbpi.api.clock)")
 class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()

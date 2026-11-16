@@ -245,7 +245,7 @@ export async function runRecipeCase(name) {
       "Pause automatic following did not keep the linked stage for good");
     linked.steps[1].status = "D"; linked.steps[2].status = "A"; await host(linked);
     check(currentStage() === "pre_boil" && $("recipe-link-status").textContent.includes("Not following the recipe"),
-      "CraftBeerPi's next step overrode a pause the brewer chose");
+      "CraftBeerPi's next step overrode the brewer's own pause");
     $("follow-current-step").click();
     await wait(() => currentStage() === "boil", "Follow did not return to the running boil");
   } else if (name === "prepare-offline") {
