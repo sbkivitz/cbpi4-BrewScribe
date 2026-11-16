@@ -322,12 +322,10 @@ live recipe definition.
 
 ### Review a finished brew day without downloading (dev28)
 
-**Review finished brew day** opens the report directly inside BrewScribe:
-the last received Volume, Gravity and pH readings with their actual stages,
-vessels and separate sample temperatures; archived temperature charts;
-calculations; and the brew-day entry timeline. These are recorded values,
-not inferred final readings. The report retains clock and completeness
-warnings, and section links let you move directly to the data you want.
+**Review finished brew day** opens the report directly inside BrewScribe.
+Since logger.22 the report is the brew log sheet described in
+[The finished-brew report is a log sheet (logger.22)](#the-finished-brew-report-is-a-log-sheet-logger22).
+Its readings are the recorded values, not inferred final readings.
 
 **Download summary ZIP** is optional. Its readable filename uses the saved
 brew name and the recorded brew start date/time in the requested display
@@ -339,7 +337,8 @@ preserved through the HTTP download header and the browser's Save action.
 
 The report view uses the same archived HTML and original data as the ZIP,
 is refused to other websites when hosted in CraftBeerPi, permits no scripts
-or external requests, and is not stored in the service-worker cache.
+or external requests (its fonts are inside the page), and is not stored in
+the service-worker cache.
 If disconnected or still sending the finished day's queued changes, the
 page shows the entries saved on this browser and explains why the full
 report is unavailable. Reconnection or **Refresh report** opens the report
@@ -695,6 +694,8 @@ value. See [Critique fixes (logger.14)](#critique-fixes-logger14).
   and DME mass at a fixed final volume.
 - A one-time copy of existing selected temperature logs when closing a day,
   followed by a downloadable ZIP summary. No second live temperature logger.
+- A copy of CraftBeerPi's recipe file, kept with each brew as it starts, for
+  the finished-brew report's planned values (logger.22).
 - A browser dashboard with Start, raw measurements (including pH), additions, notes, Close,
   Download summary ZIP, and a device-local JSON backup.
 - A vessel dropdown populated from CraftBeerPi's configured kettles, with an
@@ -1174,12 +1175,12 @@ half-typed there. Without `index_url`, the link falls back to `/#/`. The
 standalone development server leaves both tags empty, so it shows no Brew Day
 link and opens no connection.
 
-Brew Day names its tab `craftbeerpi` from Brett's dashboard build `aad152e`
-(11 November 2026). With an older dashboard, BrewScribe names the tab that
+Brew Day names its own tab `craftbeerpi` in dashboard builds from 11 November
+2026 on. With an older dashboard, BrewScribe names the tab that
 opened it `craftbeerpi` when that tab has no name and is on the same site.
 
-Brew Day's **BREWSCRIBE** tab (dashboard UI `625c63a`, build `281129d`, 11
-November 2026) opens `/brewscribe/#now` in the tab named `brewscribe`. It
+Brew Day's **BREWSCRIBE** tab, which the dashboard gained on 11 November 2026,
+opens `/brewscribe/#now` in the tab named `brewscribe`. It
 appears only where BrewScribe is installed: Brew Day sends `HEAD /brewscribe/`
 and counts any answer but 404. CraftBeerPi answers 405 there, because it
 registers the dashboard for GET only and has no way to register HEAD. Keep the
@@ -1247,11 +1248,12 @@ says "Sounds come from the Brew Day tab". What changed:
   was read.
 
 The report-related notes (the Finish confirmation box and the white report
-page) wait for the report work, which is deferred.
+page) waited for the report work. Since logger.22 the report is dark on
+screen, like the app.
 
 ## Reminders through STOP and START (logger.15)
 
-On the simulators (12 November 2026), Brett found that STOP took BrewScribe's
+On the simulators (12 November 2026), testing found that STOP took BrewScribe's
 reminders down in Brew Day and START asked them again. Each STOP and START
 added a "no longer needed" line, a new amber prompt and two beeps for each
 reminder. NEXT from the last rest did the same to "Check mash pH before
@@ -1273,7 +1275,7 @@ CraftBeerPi's own step controller.
 
 ## The alarm line's order (logger.16)
 
-On 12 November 2026 Amber, who designs Brew Day, changed which question its
+On 12 November 2026 Brew Day's designer changed which question its
 title bar shows first: the most urgent, rather than the oldest. BrewScribe's
 alarm line follows the same order, so both tabs show the same thing first. It
 matters most on a phone, where BrewScribe may be in front and the Brew Day tab
@@ -1293,13 +1295,14 @@ behind older reminders. The order, oldest first within each:
 The current step is Brew Day's: the one running, else a stopped or failed one,
 else the next not started. BrewScribe reads it from the recipe CraftBeerPi
 sends on `/ws` as the tab connects, and from its step updates after that.
-`tests/alarms.test.mjs` checks the order with the cases Brett saw at the sparge.
+`tests/alarms.test.mjs` checks the order with the cases seen at the sparge.
 
 ## Warnings OK'd in Brew Day (logger.18)
 
 Warnings already OK'd in Brew Day used to stay waiting in BrewScribe. They
 still show in BrewScribe, and now an OK in Brew Day clears them there too.
-CraftBeerPi's half is core `165097e`, on the `brewday-graphs` branch until it
+CraftBeerPi's half is a core change that tells every open page when a warning is
+OK'd (the `notification_seen` message), on the `brewday-graphs` branch until it
 is released:
 
 - Brew Day's **OK** on an error or warning that has no buttons tells
@@ -1316,9 +1319,9 @@ Brew Day, and one OK answers them all. CraftBeerPi forgets the oldest copies of
 a warning that repeats for a long time, so the newest copy decides: the line
 goes once that one is OK'd. A copy that arrives after the OK shows again.
 Anything nobody OK'd stays. BrewScribe's own **OK** still hides a warning in
-its tab only; whether it should clear Brew Day too is Amber's decision. A
-CraftBeerPi without Brett's change (port 8000's, for now) sends none of this,
-and BrewScribe behaves as before there.
+its tab only; whether it should clear Brew Day too is for Brew Day's designer
+to decide. A CraftBeerPi without that core change (port 8000's, for now) sends
+none of this, and BrewScribe behaves as before there.
 
 `tests/alarms.test.mjs` checks these rules. `tests/test_installed_browser.py`
 checks them in the real CraftBeerPi, with a tab taken offline; see "Saving in
@@ -1409,6 +1412,123 @@ stays chosen through the next refresh.
 The real-CraftBeerPi test now opens a second browser of its own while a brew is
 open, with an offline copy that never becomes ready: it must show that brew
 within 5 seconds. logger.20 fails it.
+
+## The finished-brew report is a log sheet (logger.22)
+
+The finished-brew report, both `summary.html` in the ZIP and **Review finished
+brew day** in the app, is now the brewer's brew log sheet, filled in. It is no
+longer a list of saves. From top to bottom:
+
+- **Header:** the brew's name, date, recipe, style, method and equipment, when
+  the log was open and how long it ran. When CraftBeerPi's clock ran more than
+  5 % faster or slower than real time, as on a simulator, a note under the
+  header says so and by how much.
+- **Targets:** planned beside brewed for the volume before the boil, the volume
+  into the fermenter, original gravity, mash pH, the boil, bitterness,
+  brewhouse efficiency and the fermentation targets.
+- **Timeline and temperatures:** cards for the key readings (stages with a pH
+  reading on top, the others below), lines from each card to dots marking when
+  its readings were saved, the recipe steps, and one graph per vessel on a
+  shared time axis. Each graph has the measured temperature as one continuous
+  line, the recipe's targets in green and the boil point dashed. Sentences
+  under the graphs say when the start of a log was lost, what was left out and
+  what the ≈ marks mean.
+- **Malt and adjuncts, Liquor, the mash and boil schedules, Mash readings,
+  Kettle boil, Knock out and Notes.** Each recipe step says when it reached its
+  target and how long it held it. Each planned addition shows when it was due,
+  and is ticked when a saved addition matches it. A stage with nothing saved
+  says "Nothing recorded" in its place.
+- **About this record** says which clock the times use, where the temperatures
+  and the planned values came from, and what the ZIP holds. The **Entry log**
+  at the end lists every entry in the order it was saved. It starts closed and
+  doesn't print.
+
+On screen the sheet uses BrewScribe's dark look, like the rest of the app.
+Printed, it is a white paper sheet with the same layout, on Letter pages, with
+the whole timeline on a page of its own. Its backgrounds (the reading dots, the
+bars joining them, the shading behind the simulator note) print even with the
+browser's "Background graphics" option off, which is its default.
+
+How the sheet works things out:
+
+- Times are h:mm from the start of the log, on CraftBeerPi's clock. BrewScribe
+  lines its entries up with that clock using the step changes both saw. The
+  date and "Log open" use the viewer's time zone.
+- CraftBeerPi writes log times in the machine's local time, without a zone.
+  The sheet turns them back into moments with the local time-zone rules of the
+  machine making the report, which is always the machine that wrote the logs.
+- Each line passes through every logged temperature. Where one screen column
+  holds several, its first, lowest, highest and last are drawn. Log rows more
+  than 5 minutes apart break the line, and nothing is filled in. The old
+  min/max bars are gone.
+- A stretch of over 2 hours with nothing recorded, where either no step was
+  running or no vessel's temperature moved more than 2 °F, is left out of the
+  graphs and hatched, keeping 15 minutes on each side. Setting
+  `LEAVE_OUT_QUIET_STRETCHES` in `cbpi4_BrewScribe/report_data.py` to `False`
+  shows the whole log instead, with a tick every 1, 2, 3, 6, 12 or 24 hours.
+  The other limits are named constants beside it.
+- A step reached its target at the first logged temperature within 0.5 °F of
+  it. It held the target until the vessel had been more than 2 °F away from it
+  for 2 minutes. The boil step counts only the low side: the kettle reached
+  the boil at 0.5 °F below the target or above it, and held it until it had
+  been more than 2 °F below the target for 2 minutes.
+- A corrected entry shows its latest value. A withdrawn one leaves the tables,
+  cards and dots; the entry log still lists both.
+- A saved addition is matched to a planned one through the recipe link saved
+  with it, or else by name, ignoring case. One that matches nothing is listed
+  under the boil schedule.
+- The sheet names vessels, never sensor IDs. The vessels come from the copied
+  logs. Their graphs go in brewing order, by what the recipe steps that
+  control them do: the liquor vessel (a sparge step's), then the mash vessel
+  (mash-in and mash steps), then the boil vessel (the boil step, and the
+  whirlpool and message steps after it), then any others in the order the
+  logs were listed. A vessel with more than one of those jobs goes by its
+  earliest; two vessels with the same job go in recipe order.
+- `summary.json` still keeps its `warnings` list, but the sheet doesn't print
+  it. Each warning is said where it applies instead: a sentence under the
+  graphs, the ≈ marks, or "Nothing recorded".
+- If the sheet can't be drawn from a brew's data, `summary.html` is a short
+  page saying so, the ZIP still downloads, and the next download tries again.
+
+The rest of the ZIP is unchanged. The sheet is one file with its styles,
+graphs and fonts inside it; it runs no scripts and fetches nothing. The report
+view's Content-Security-Policy now also allows `font-src data:`, so those fonts
+load. A ZIP that an earlier version already made stays as it was; the first
+download after an update makes a new one.
+
+### The recipe file kept with each brew
+
+CraftBeerPi keeps only the last recipe file uploaded to it, at
+`config/upload/beer.xml`, so by the time a report is made it may hold another
+recipe. When a brew starts, BrewScribe now copies that file into the brew's
+folder beside its archived temperatures, as `recipe.xml`. It copies it once: a
+retried start doesn't overwrite it, a file over 2 MB is skipped, and a copy
+that fails is logged and never stops the brew starting. The copy isn't put in
+the brew's database record, because a retried start compares that record.
+
+The sheet's planned values come from `recipe.xml` when its recipe name matches
+the recipe BrewScribe saw during the brew. A brew started before logger.22 has
+no copy, so the sheet uses CraftBeerPi's current file when its recipe has the
+same name, and says so under About. Otherwise each planned value reads "Not in
+the recipe file". The sheet never shows the file's BREWER field. The
+standalone development server takes the file's path with `--recipe-file`.
+
+### Not done in logger.22
+
+- Recording CraftBeerPi's UTC offset with each brew. It isn't needed while the
+  report is made on the machine that wrote the logs.
+- Protecting the start of the logs during the brew, by copying new rows as the
+  brew goes or by checking "Old log files kept" at Start.
+- Marking entries saved offline, whose times come from a device's own clock, so
+  the sheet could print "about" before them. Every browser entry is stored as
+  "client_reported", so the sheet can't tell which were saved offline, and
+  prints no "about".
+- Working out brewhouse efficiency. The sheet shows the planned value and "Not
+  worked out".
+
+`tests/test_report_rendering.py` checks the sheet's rules with small made-up
+brews, and `tests/test_summary.py` and `tests/test_bridge.py` check the recipe
+copy. `temperature_graphs.py` and its tests went with the old report.
 
 ## Linked SG, Brix and Plato entry
 
@@ -1522,21 +1642,21 @@ boundaries or recover earlier temperature points.
 
 The downloadable ZIP contains:
 
-- `summary.html`: a standalone readable report with embedded temperature
-  graphs and warnings; no scripts, internet connection, or chart service.
-- `summary.json`: the day, raw manual entries, timing metadata, and available
-  flow calculations with their assumptions.
+- `summary.html`: the brew log sheet (logger.22), one standalone page with
+  its styles, temperature graphs and fonts inside it; no scripts, internet
+  connection, or chart service.
+- `summary.json`: the day, raw manual entries, timing metadata, available
+  flow calculations with their assumptions, and the clock and temperature-log
+  warnings.
 - `events.csv`: manual entries and lifecycle/activity events.
 - `temperatures.csv`: the selected temperature points in source order.
 - `clock-observations.json`: all stored clock observations for the server
   clock domains represented in the day, not just the latest 200 observations.
 
-The human report names stages, vessels, ingredients, recipe steps and
-sample temperatures instead of exposing code/IDs as its main timeline.
-Calculations are formatted for reading; original precision, timestamps,
-entries and clock provenance remain in the downloadable data and optional
-original-data details. Receipt sequence and estimated/unverified times are
-explicit rather than implied to be corrected.
+The sheet names stages, vessels, ingredients and recipe steps, never codes or
+sensor IDs. Original precision, timestamps, entries and clock records remain
+in the downloadable data. The sheet's entry log lists every entry in the order
+it was saved, with corrections and withdrawals marked.
 
 The browser can request its IANA time zone with
 `GET /api/days/{id}/summary/download?time_zone=America%2FLos_Angeles`.
@@ -1547,37 +1667,38 @@ the declared `tzdata` dependency, including daylight-saving rules; each
 requested display zone has its own safe summary cache variant. Already
 downloaded ZIPs and archived temperatures are not rewritten.
 
-The report plots only the frozen, integrity-checked `temperatures.csv`,
-never rereads live source logs to draw a graph, and never starts another
-logger. Each sensor and declared unit has its own graph. The horizontal
-axis is retained sample order, **not elapsed time**: existing temperature
-logs cannot establish corrected clocks, outage lengths, or alignment
-between sensors. Raw timestamps remain available in the CSV and details.
+The sheet draws only the frozen, integrity-checked `temperatures.csv`, never
+rereads live source logs to draw a graph, and never starts another logger. It
+reads the CSV a row at a time. Each vessel has its own graph, and all of them
+share one time axis: CraftBeerPi's clock, from the start of the log. The
+sheet turns each logged time back into a moment with the local time-zone
+rules of the machine making the report, which is the machine that wrote the
+logs. Rows in another unit than their vessel's, and values that aren't finite
+numbers, are left out of the graphs.
 
-Small series show every finite reading. Invalid/missing readings and
-source/order/unit discontinuities break lines; a joined line does not
-prove that logging was uninterrupted. Longer series use at most 240
-clearly disclosed min/max display buckets per sensor/unit, retaining
-every finite reading's contribution and the complete original CSV.
-Unknown units are not converted. Missing data produces an explicit
-unavailable notice, not an invented curve. On narrow screens, scroll
-inside a graph to see its full width; labels remain readable and the
-surrounding report text fits the screen.
+Each line passes through every logged reading. Where one screen column holds
+several, its first, lowest, highest and last are drawn. Log rows more than 5
+minutes apart break the line, and the gap is shaded "No log"; nothing is
+filled in between. Missing data is shaded grey, never an invented curve. The
+graphs shrink to fit narrow screens, and nothing on the sheet scrolls sideways,
+down to a 320 px phone showing it inside the app.
 
-Temperature units must be declared `c`, `f`, or `unknown`; they are not guessed.
-Temperature timestamps remain exactly as logged, with no invented time zone,
-boot identity, or correction. CSV text beginning with spreadsheet formula
-characters is prefixed with an apostrophe; the separate numeric temperature
-column remains numeric. Invalid, nonfinite, and partial source rows remain
-visible but do not count as valid numeric temperature points. Invalid UTF-8
-is explicitly flagged and displayed with replacement characters.
+In `temperatures.csv`, temperature units are declared `c`, `f`, or `unknown`;
+they are not guessed. Temperature timestamps remain exactly as logged, with no
+invented time zone, boot identity, or correction. CSV text beginning with
+spreadsheet formula characters is prefixed with an apostrophe; the separate
+numeric temperature column remains numeric. Invalid, nonfinite, and partial
+source rows remain visible but do not count as valid numeric temperature
+points. Invalid UTF-8 is explicitly flagged and displayed with replacement
+characters.
 
 Missing or rotated-away segments, detected rewrites/truncation, and uncertain
-timing produce explicit warnings. The copy can contain only readings already
-written to the retained CraftBeerPi files. The CraftBeerPi adapter flushes the
-existing log handlers before capturing Start and Close boundaries;
-the standalone harness cannot flush another process's buffers. Data lost
-before the original logger wrote it cannot be reconstructed.
+timing produce explicit warnings in `summary.json`. The sheet says in plain
+words when the start of a vessel's log was lost. The copy can contain only
+readings already written to the retained CraftBeerPi files. The CraftBeerPi
+adapter flushes the existing log handlers before capturing Start and Close
+boundaries; the standalone harness cannot flush another process's buffers.
+Data lost before the original logger wrote it cannot be reconstructed.
 
 If copying fails, the day and closing boundary remain saved. Retrying, even
 after a process restart, uses the original cutoff rather than including later
@@ -1588,8 +1709,9 @@ not guessed. Cached temperature data is checked against its SHA-256 checksum.
 Downloads remain available after the original source logs have disappeared.
 Late client uploads rebuild the event summary without recopying temperatures.
 Each event/clock revision has its own ZIP file, so an updated summary does not
-overwrite an older download already open on Windows. The report states which
-receipt sequence it includes; download again after remaining clients sync.
+overwrite an older download already open on Windows. The sheet's About
+section says which entries it includes; download again after remaining
+clients sync.
 ZIP container dates are fixed to a valid date independent of the Pi's clock.
 
 ## Calculation assumptions
@@ -1789,8 +1911,8 @@ offline, as a phone is when it sleeps, has CraftBeerPi drop its link, OKs a
 later warning and brings the tab back online: that warning must go once
 BrewScribe reconnects. logger.17 fails both checks. With only the reconnect
 handling removed, it fails the second alone, so the offline tab really misses
-the live message. It needs a CraftBeerPi with Brett's change; with any other it
-is skipped and says why.
+the live message. It needs a CraftBeerPi that tells pages when a warning is
+OK'd; with any other it is skipped and says why.
 
 It needs the CraftBeerPi environment on `PYTHONPATH`, like the host tests, and
 Microsoft Edge or Chrome. Without them it is skipped and says why, unless
@@ -1799,7 +1921,7 @@ or folder to test instead of this checkout. `BREWSCRIBE_TEST_CRAFTBEERPI` names
 the CraftBeerPi checkout all three tests run instead of the one on the path, for
 example `C:\src\personal\craftbeerpi4-graphs`. `BREWSCRIBE_TEST_ARTIFACTS` keeps
 screenshots and CraftBeerPi's logs. Release packaging runs it against each new
-wheel on both cores the simulators run, master (8000) and Brett's
+wheel on both cores the simulators run, master (8000) and
 `brewday-graphs` (8012), and stops if any test fails or the warning test
 doesn't run on `brewday-graphs`.
 

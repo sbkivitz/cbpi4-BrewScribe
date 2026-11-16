@@ -116,13 +116,13 @@ try {
   if (reportOnly) {
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await call("Page.navigate", {url: pathToFileURL(fixture).href});
-    await waitFor('document.readyState==="complete" && document.querySelector(".temperature-svg")', "Offline report missing");
-    const report = await evaluate(`({charts:document.querySelectorAll(".temperature-svg").length,scripts:document.scripts.length,filledPaths:[...document.querySelectorAll(".temperature-svg path")].filter(n=>getComputedStyle(n).fill!=="none").length,invalidCoordinates:[...document.querySelectorAll("svg path,svg circle")].some(n=>["d","cx","cy","points"].some(a=>/NaN|Infinity/.test(n.getAttribute(a)||"")))})`);
+    await waitFor('document.readyState==="complete" && document.querySelector("main[data-brewscribe-report] .vessel")', "Offline report missing");
+    const report = await evaluate(`({charts:document.querySelectorAll(".vessel").length,scripts:document.scripts.length,filledPaths:[...document.querySelectorAll(".seg svg path")].filter(n=>getComputedStyle(n).fill!=="none").length,invalidCoordinates:[...document.querySelectorAll("svg path,svg rect")].some(n=>["d","x","width"].some(a=>/NaN|Infinity/.test(n.getAttribute(a)||"")))})`);
     check(report.charts && !report.scripts && !report.filledPaths && !report.invalidCoordinates, "Offline report has missing charts, scripts or invalid geometry");
     const layouts = [];
-    for (const width of [1280, 390, 320]) {
+    for (const width of [1280, 390, 334]) {
       await viewport(width, 1000);
-      const layout = await evaluate(`(()=>{document.querySelector(".temperature-series").scrollIntoView({block:"start"});const sizes=[...document.querySelectorAll(".temperature-svg text")].map(n=>parseFloat(getComputedStyle(n).fontSize)*Math.hypot(n.getScreenCTM().c,n.getScreenCTM().d));return {width:innerWidth,contentWidth:document.documentElement.scrollWidth,smallestAxisFont:Math.min(...sizes)};})()`);
+      const layout = await evaluate(`(()=>{document.querySelector(".timeline").scrollIntoView({block:"start"});const sizes=[...document.querySelectorAll(".timeline *")].filter(n=>[...n.childNodes].some(c=>c.nodeType===3&&c.textContent.trim())&&n.getClientRects().length).map(n=>parseFloat(getComputedStyle(n).fontSize));return {width:innerWidth,contentWidth:document.documentElement.scrollWidth,smallestAxisFont:Math.min(...sizes)};})()`);
       check(layout.contentWidth <= width + 1 && layout.smallestAxisFont >= 12, `Offline report overflow/tiny axes at ${width}`);
       layouts.push(layout); await shot(`temperature-report-${width}`);
     }

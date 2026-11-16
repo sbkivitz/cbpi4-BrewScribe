@@ -187,6 +187,8 @@ def main():
     parser.add_argument("--sensor", action="append", default=[])
     parser.add_argument("--temperature-unit", choices=("c", "f", "unknown"), default="unknown")
     parser.add_argument("--craftbeerpi-url", help="Read vessels and recipe activity from this localhost CraftBeerPi origin; GET requests only")
+    parser.add_argument("--recipe-file", type=Path, help="CraftBeerPi's uploaded BeerXML file (config/upload/beer.xml); "
+                        "each new brew keeps a copy for its report's targets")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
@@ -202,7 +204,7 @@ def main():
         args.temperature_logs,
         [{"sensor_id": sensor, "unit": args.temperature_unit} for sensor in args.sensor],
     )
-    summaries = SummaryManager(store, store.path.with_suffix(".archives"), temperatures)
+    summaries = SummaryManager(store, store.path.with_suffix(".archives"), temperatures, recipe_file=args.recipe_file)
     with DevelopmentServer(
         args.port, store, summaries=summaries,
         vessels=host.vessels if host else None,

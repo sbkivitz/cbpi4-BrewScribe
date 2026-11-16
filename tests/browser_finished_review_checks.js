@@ -106,10 +106,11 @@ export async function runFinishedReviewCase(which) {
       $("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId === firstId,
       "Native Review did not open the report");
     const doc = $("finished-report-frame").contentDocument, text = doc.body.textContent;
+    // The log sheet prints volume to 1 place, Brix to 1 and pH to 2.
     check(text.includes(name) && !text.includes("Wrong current recipe") &&
-      text.includes("9.875") && text.includes("12.75") && text.includes("5.3"), "Report substituted the live recipe or lost actual recorded readings");
-    check(!text.includes("10.25") && doc.scripts.length === 0 &&
-      doc.querySelectorAll(".temperature-svg").length === 1, "Report includes an unrecorded value, scripts or no archived chart");
+      text.includes("9.9") && text.includes("12.8") && text.includes("5.30"), "Report substituted the live recipe or lost actual recorded readings");
+    check(!text.includes("10.25") && !text.includes("10.3") && doc.scripts.length === 0 &&
+      doc.querySelectorAll(".vessel").length === 1, "Report includes an unrecorded value, scripts or no archived chart");
     check($("brew-workspace").hidden && !$("finished-report").hidden,
       "Review still opens the recording worksheet instead of the report");
     check(!$("review-unsaved").hidden && [...$("review-unsaved-fields").querySelectorAll("textarea")]

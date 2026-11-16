@@ -153,9 +153,9 @@ export function alarmUpdate(state, message) {
 }
 /* A warning or error OK'd in Brew Day goes here too. CraftBeerPi retires each copy in the same words by id, with
    notification_retired, and lists those seen since it started to a page that connects, with notification_seen, so a
-   tab asleep when the OK came still drops them (CraftBeerPi core 165097e). One OK answers every copy, but CraftBeerPi
-   forgets the oldest of a long-repeating warning, so the newest copy decides: a line goes once that is retired, and a
-   copy that arrives after the OK keeps it showing. */
+   tab asleep when the OK came still drops them. Only a CraftBeerPi core that tells pages when a warning is OK'd sends
+   these. One OK answers every copy, but CraftBeerPi forgets the oldest of a long-repeating warning, so the newest copy
+   decides: a line goes once that is retired, and a copy that arrives after the OK keeps it showing. */
 function retireNotices(state, retired) {
   if (!retired.size) return state;
   let changed = false;

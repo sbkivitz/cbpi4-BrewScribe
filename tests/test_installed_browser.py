@@ -14,7 +14,7 @@ would go wrong.
 A third test raises two copies of a warning and an error in that CraftBeerPi, OKs the warning as Brew Day's OK does, and
 checks that the warning leaves BrewScribe while the error stays. It then takes the tab offline, as a sleeping phone is,
 OKs a later warning, and checks that warning has gone once the tab is back online. It needs a CraftBeerPi that tells
-pages what was OK'd (core 165097e); with one that doesn't, it is skipped and says why.
+pages what was OK'd (the notification_seen message); with one that doesn't, it is skipped and says why.
 
 It needs the CraftBeerPi environment on the path, as the other host tests do, and Microsoft Edge or Chrome. Without them
 it is skipped and says why, unless BREWSCRIBE_REQUIRE_BROWSER_TEST=1 makes that a failure; release builds set it.
@@ -114,7 +114,7 @@ def craftbeerpi_core():
 
 
 def tells_pages_what_was_seen(core):
-    """Whether this CraftBeerPi tells pages about a warning OK'd in Brew Day (core 165097e)."""
+    """Whether this CraftBeerPi tells pages about a warning OK'd in Brew Day (the notification_seen message)."""
     try:
         return "notification_seen" in (core / "cbpi" / "controller" / "notification_controller.py").read_text(encoding="utf-8")
     except OSError:
@@ -973,8 +973,8 @@ class InstalledBrowserTests(unittest.IsolatedAsyncioTestCase):
         core = craftbeerpi_core()
         if not tells_pages_what_was_seen(core):
             self.skipTest(f"The CraftBeerPi at {core} can't tell pages a warning was OK'd in Brew Day: that needs"
-                          " core 165097e, on brewday-graphs until it is released. Set BREWSCRIBE_TEST_CRAFTBEERPI to"
-                          r" C:\src\personal\craftbeerpi4-graphs to test it.")
+                          " a core that sends the notification_seen message, on brewday-graphs until it is released."
+                          r" Set BREWSCRIBE_TEST_CRAFTBEERPI to C:\src\personal\craftbeerpi4-graphs to test it.")
         async with self.real_craftbeerpi("laptop", "alarms", core=core, helper=True) as (host, tab, version):
             problems = await BrewDayAlarms(tab, host).walk()
         if problems:

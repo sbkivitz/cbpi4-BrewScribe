@@ -50,7 +50,9 @@ class CraftBeerPiBridge:
         self.reminder_error = None
         self.reminder_registered = False
         self.service = BrewDayService(
-            store, SummaryManager(store, store.path.with_suffix(".archives"), temperatures),
+            store, SummaryManager(
+                store, store.path.with_suffix(".archives"), temperatures, recipe_file=root / "upload" / "beer.xml",
+            ),
             vessels=self._vessels,
             recipe=self._recipe,
             settings=self._settings,

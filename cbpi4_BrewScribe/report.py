@@ -1,42 +1,45 @@
-"""Human-readable, script-free reports; display formatting never changes records."""
+"""The finished-brew report: the brewer's log sheet, filled in, as one self-contained, script-free HTML page.
+
+It is dark on screen, like the rest of BrewScribe, and prints as a white paper sheet. The page carries its own CSS,
+SVG graphs and fonts (as data: URLs), so it works offline and fetches nothing. Every value that comes from saved data
+or the recipe file is escaped. Display formatting never changes records.
+"""
 
 from __future__ import annotations
 
+import base64
 import html
-import json
 import math
 import re
 from datetime import datetime, timezone
+from importlib.resources import files
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from uuid import UUID
 
-from .temperature_graphs import GRAPH_STYLES
-from .recipe_reference import _VOLUMES, _MASSES, _number as _reference_number
-from .store import superseded_entries
+from .report_data import (
+    BOIL_STAGES, KNOCK_OUT_STAGES, LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES, MASHED, NO_STAGE,
+    OLD_STAGES, STAGES, STEP_GAP_SECONDS, Sheet, build, clock_text, date_text, degrees, hm, minutes, number, span,
+    text, trim, weekday_text,
+)
 
-
-STAGES = {
-    "strike_water": "Strike water",
-    "mash_start": "Early mash",
-    "mash_end": "End of mash",
-    "mash": "During mash (earlier entry)",
-    "first_runnings": "First runnings",
-    "last_runnings": "Last runnings",
-    "pre_boil": "Before boil",
-    "boil": "Boil",
-    "post_boil": "After boil",
-    "transfer": "Final volume / transfer",
-}
-STEP_STATES = {"I": "not started", "A": "active", "S": "stopped", "D": "done", "E": "error"}
-UNITS = {
-    "us_gal": "US gal", "l": "L", "ml": "mL",
-    "c": "°C", "f": "°F", "sg": "SG", "brix": "°Bx", "plato": "°P",
-}
+FONT_FACES = (
+    ("Barlow", 400, "Barlow-400-latin"), ("Barlow", 500, "Barlow-500-latin"), ("Barlow", 600, "Barlow-600-latin"),
+    ("Barlow Condensed", 500, "BarlowCondensed-500-latin"), ("Barlow Condensed", 600, "BarlowCondensed-600-latin"),
+    ("Barlow Condensed", 700, "BarlowCondensed-700-latin"),
+)
+CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; font-src data:"
+LEADER_HEIGHT = 40
+# Leaders link cards to their dots while a row has room: up to six cards above 1100 px and four at 641-1100 px.
+# A fuller row wraps two across without them.
+LEADERS_WIDE, LEADERS_MEDIUM = 6, 4
+VOLUME_UNITS = {"us_gal": "gal", "l": "L"}
+GRAVITY_UNITS = {"brix": "°Bx", "plato": "°P", "sg": ""}
+STEP_WORDS = {"A": "started", "D": "done", "S": "stopped", "E": "failed", "I": "reset"}
 LIFECYCLE = {
-    "started": "Brew log started", "finished": "Brew log closed",
-    "resumed": "Brew log resumed", "interrupted": "Brew log interrupted",
-    "interruption_detected": "Brew log interrupted",
+    "started": "Brew log started", "finished": "Brew log closed", "resumed": "Brew log resumed",
+    "interrupted": "Brew log interrupted", "interruption_detected": "Brew log interrupted",
 }
+ADDITION_TYPES = {"hops": "Hops", "water": "Water treatment", "fining": "Fining"}
+AR = '<span class="ar">→</span>'
 
 
 def display_zone(time_zone):
@@ -65,47 +68,6 @@ def display_zone(time_zone):
         raise RuntimeError("Time zone data could not be read; check the tzdata installation.") from error
 
 
-def _escape(value):
-    return html.escape(str(value), quote=True)
-
-
-def _number(value, places=2, fixed=False, significant=None):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return "Not recorded"
-    try:
-        finite = math.isfinite(value)
-    except OverflowError:
-        finite = False
-    if not finite:
-        return "Outside display range (see original data)"
-    if significant is not None:
-        return format(value, f".{significant}g")
-    if abs(value) >= 1e9 or 0 < abs(value) < 10 ** -places:
-        return format(value, ".4g")
-    text = format(value, f",.{places}f")
-    if not fixed:
-        text = text.rstrip("0").rstrip(".")
-    return "0" if text == "-0" else text
-
-
-def _unit(value):
-    return UNITS.get(value.lower(), value) if isinstance(value, str) else "unit not recorded"
-
-def _duration(minutes):
-    if not isinstance(minutes, (int, float)) or not math.isfinite(minutes) or minutes < 0:
-        return "an unknown interval"
-    value = minutes * 60
-    if 0 < value < 1:
-        return "less than 1 second"
-    seconds = min(59, math.floor(value + .5)) if value < 60 else math.floor(value + .5)
-    hours, seconds = divmod(seconds, 3600)
-    mins, seconds = divmod(seconds, 60)
-    text = f"{hours} hr {mins} min {seconds} sec" if hours else (
-        f"{mins} min {seconds} sec" if mins else f"{seconds} sec"
-    )
-    return text if value % 1 == 0 else f"about {text}"
-
-
 def display_timestamp(value, zone):
     """Convert only offset-aware instants; never interpret naive source dates."""
     if value is None:
@@ -124,475 +86,1182 @@ def display_timestamp(value, zone):
     return f"{local:%Y-%m-%d %H:%M:%S} {local.tzname()} (UTC{offset})"
 
 
-def _time(entry, zone):
-    timing = entry.get("timing") or {}
-    quality = timing.get("occurred_time_quality", "unknown")
-    estimated = timing.get("estimated_occurred_at")
-    if quality == "estimated" and estimated:
-        return (
-            f"Estimated event time: {display_timestamp(estimated, zone)}. "
-            f"Original event time: {display_timestamp(entry.get('occurred_at'), zone)} "
-            "(unverified; retained unchanged)."
-        )
-    description = {
-        "synchronized": "clock synchronized",
-        "client_reported": "client-reported; clock not verified",
-        "uncertain": "clock unverified",
-        "estimated": "estimate unavailable; original clock unverified",
-    }.get(quality, "clock quality unknown")
-    return f"{display_timestamp(entry.get('occurred_at'), zone)} — {description}."
+def esc(value) -> str:
+    return html.escape(str(value), quote=True)
 
 
-def _prompt_name(prompt):
-    if not prompt:
-        return "Recipe checkpoint name unavailable"
-    if prompt.get("step_name"):
-        return f"Recipe step: {prompt['step_name']}"
-    if prompt.get("kind") == "recipe_complete":
-        return "Recipe complete"
-    return "Recipe checkpoint name unavailable"
+def stage(name) -> str:
+    return f'<b class="stg">{esc(name)}</b>'
 
 
-def _context(entry, prompts, recipe_links=None):
-    data = entry["data"]
-    parts = []
-    if data.get("measurement_stage"):
-        parts.append(STAGES.get(data["measurement_stage"], "Stage name unavailable"))
-    if data.get("recipe_prompt_id"):
-        prompt = prompts.get(data["recipe_prompt_id"])
-        parts.append(_prompt_name(prompt))
-        if prompt and prompt.get("recipe_name"):
-            parts.append(f"Recipe: {prompt['recipe_name']}")
-    if data.get("recipe_link_id"):
-        try:
-            link_id = str(UUID(data["recipe_link_id"]))
-        except (ValueError, TypeError, AttributeError):
-            link_id = None
-        recipe = (recipe_links or {}).get(link_id)
-        label = f"Recipe: {recipe.get('name') or 'Unnamed recipe'}" if recipe else "Recipe link name unavailable"
-        if label not in parts:
-            parts.append(label)
-    return " · ".join(parts) or "General entry"
+def none(words) -> str:
+    return f'<span class="none">{esc(words)}</span>'
 
 
-def _sample_temperature(data):
-    if data.get("temperature") is None:
-        return "Sample temperature not recorded."
-    return f"Sample temperature: {_number(data['temperature'], 1)} {_unit(data.get('temperature_unit'))}."
+def pair(values, places) -> str:
+    """The first and last of several values, "5.39 → 4.99"; one value on its own."""
+    shown = [f"{value:.{places}f}" for value in values]
+    return shown[0] if len(shown) == 1 else f"{shown[0]}{AR}{shown[-1]}"
 
 
-def _event_content(entry, prompts):
-    data, kind = entry["data"], entry["kind"]
-    vessel = data.get("vessel") or "Vessel name not recorded"
-    extra = []
-    if kind == "volume":
-        title = "Volume"
-        reading = f"{_number(data.get('value'), 3)} {_unit(data.get('unit'))}"
-        basis = {
-            "observed": "Observed volume", "temperature_corrected": "Temperature-corrected volume",
-        }.get(data.get("basis", "observed"), "Volume basis: see original data")
-        extra.append(basis + ".")
-        if data.get("temperature") is not None:
-            extra.append(f"Reading temperature: {_number(data['temperature'], 1)} {_unit(data.get('temperature_unit'))}.")
-    elif kind == "gravity":
-        title = "Gravity"
-        sg = data.get("scale") == "sg"
-        reading = f"{_number(data.get('value'), 3 if sg else 2, fixed=sg)} {_unit(data.get('scale'))}"
-        instrument = {"hydrometer": "Hydrometer", "refractometer": "Refractometer"}.get(
-            data.get("instrument"), "Instrument not recorded",
-        )
-        extra.extend((instrument + ".", _sample_temperature(data)))
-    elif kind == "ph":
-        title, reading = "pH", _number(data.get("value"), 2)
-        extra.append(_sample_temperature(data))
-    elif kind == "addition":
-        title = {"water": "Water addition", "hops": "Hop addition"}.get(data.get("addition_type"), "Addition")
-        unit = "tablets" if data.get("unit") == "tablet" and data.get("amount") != 1 else _unit(data.get("unit"))
-        reading = f"{_number(data.get('amount'), 3)} {unit} {data.get('name') or 'Ingredient name not recorded'}"
-        if data.get("quantity_input"):
-            extra.append(f"Typed quantity: {data['quantity_input']}.")
-        if data.get("alpha_acid_percent") is not None:
-            extra.append(f"Alpha acid: {_number(data['alpha_acid_percent'])}%.")
-    elif kind == "note":
-        return "Note", str(data.get("text") or "Note text not recorded"), []
-    elif kind == "lifecycle":
-        title = LIFECYCLE.get(data.get("action") or data.get("event"), "Brew log activity")
-        reason = {
-            "manual": "Closed by the brewer.", "recipe_complete": "Closed after recipe completion.",
-            "inactivity_confirmed": "Closed after inactivity was confirmed.",
-            "clean_shutdown": "Closed during a clean shutdown.",
-        }.get(data.get("reason"))
-        return title, reason or "Log status recorded.", []
-    elif kind == "step":
-        event = data.get("event")
-        if event == "recipe_link_confirmed":
-            return "Recipe link confirmed", (data.get("recipe") or {}).get("name") or "Unnamed recipe", [
-                "The brewer confirmed following this CraftBeerPi recipe for new entries in this brew log.",
-                "This does not confirm earlier stages, readings, or additions.",
-            ]
-        if event == "recipe_link_removed":
-            return "Stopped following recipe", data.get("recipe_name") or "Recipe association removed", [
-                "The brewer stopped following the recipe for new entries. Earlier entries and links are unchanged.",
-            ]
-        if event == "recipe_observed":
-            recipe = data.get("recipe") or {}
-            names = [
-                f"{step['name']} — {STEP_STATES.get(step.get('status'), 'state unknown')}"
-                for step in recipe.get("steps", []) if step.get("name")
-            ]
-            return "Recipe observed", recipe.get("name") or "Recipe name not recorded", names + [
-                "State observed by BrewScribe, not a reconstruction of earlier transitions.",
-            ]
-        if event == "step_state_observed":
-            step = data.get("step") or {}
-            return "Recipe step observed", (
-                f"{step.get('name') or 'Step name unavailable'} — "
-                f"{STEP_STATES.get(step.get('status'), 'state unknown')}"
-            ), ["Time observed by BrewScribe; intermediate states may be unavailable."]
-        if event == "recipe_complete_observed":
-            return "Recipe marked done", data.get("recipe_name") or "Recipe name not recorded", [
-                "Recipe state is not confirmation of manual readings.",
-            ]
-        if event == "checkpoint_dismissal_received":
-            prompt = prompts.get(data.get("prompt_id"))
-            name = _prompt_name(prompt)
-            if prompt and prompt.get("measurement_stage"):
-                name += f" · {STAGES.get(prompt['measurement_stage'], 'Stage name unavailable')} reminder"
-            if prompt and prompt.get("phase") in STEP_STATES:
-                name += f" (observed {STEP_STATES[prompt['phase']]})"
-            return "Recipe reminder dismissed", name, [
-                "Dismissal does not confirm measurements or additions.",
-            ]
-        return "Recipe activity", "Details retained in original data.", []
-    else:
-        return "Equipment activity" if kind == "equipment" else "Recorded activity", "Details retained in original data.", []
-    return title, f"{vessel} · {reading}", extra
+def unit(value, places, word) -> str:
+    return f'{value:.{places}f}<span class="u">{esc(word)}</span>'
 
 
-def _recipe_links(summary):
-    return {
-        entry["entry_id"]: entry["data"]["recipe"]
-        for entry in summary["entries"]
-        if entry["kind"] == "step" and entry["data"].get("event") == "recipe_link_confirmed"
-        and isinstance(entry["data"].get("recipe"), dict)
-    }
+def difference(value, word, places=1) -> str:
+    if abs(value) < 10 ** -places / 2:
+        return "Same as planned"
+    return f'{abs(value):.{places}f}{" " + word if word else ""} {"over" if value > 0 else "under"}'
 
 
-def _timeline(summary, zone):
-    prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
-    recipe_links = _recipe_links(summary)
-    # Corrections and withdrawals add entries; nothing is edited. Each side says where the other is.
-    by_id = {entry["entry_id"]: entry for entry in summary["entries"]}
-    gone = superseded_entries(summary["entries"])
-
-    def receipt(entry_id):
-        return f"receipt #{by_id[entry_id]['sequence']}" if entry_id in by_id else "an entry not in this report"
-
-    cards = []
-    for entry in summary["entries"]:
-        if entry["kind"] == "withdrawal":
-            title, extra = "Entries withdrawn", [
-                "Taken back with Undo or Withdraw. They stay in this log, but readings and calculations leave them out.",
-            ]
-            reading = "; ".join(
-                f"{_event_content(by_id[target], prompts)[1]} ({receipt(target)})" if target in by_id else receipt(target)
-                for target in entry["data"].get("withdraws") or ()
-            )
-            if entry["data"].get("reason"):
-                extra.append(f"Reason: {entry['data']['reason']}")
-        else:
-            title, reading, extra = _event_content(entry, prompts)
-            extra = list(extra)
-            if entry["data"].get("replaces"):
-                extra.append(f"Corrects {receipt(entry['data']['replaces'])}.")
-        how = gone.get(entry["entry_id"])
-        if how:
-            extra.append(
-                f"{'Replaced by the correction at' if how[0] == 'replaced' else 'Withdrawn at'} {receipt(how[1])}. "
-                "Readings and calculations leave it out."
-            )
-        cards.append(
-            f'<li class="entry{" superseded" if how else ""}"><p class="eyebrow">Receipt #{_escape(entry["sequence"])} · '
-            f'{_escape(_context(entry, prompts, recipe_links))}</p>'
-            f'<h3>{_escape(title)}</h3><p class="reading">{_escape(reading)}</p>'
-            + "".join(f"<p>{_escape(line)}</p>" for line in extra)
-            + f'<p class="event-time">{_escape(_time(entry, zone))}</p></li>'
-        )
-    return '<ol class="timeline">' + "".join(cards) + "</ol>" if cards else "<p>No entries received.</p>"
-
-
-def _reading_overview(summary):
-    prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
-    recipe_links = _recipe_links(summary)
-    gone = superseded_entries(summary["entries"])
-    cards = []
-    for kind, label in (("volume", "Volume"), ("gravity", "Gravity"), ("ph", "pH")):
-        entry = next((
-            entry for entry in reversed(summary["entries"])
-            if entry["kind"] == kind and entry["entry_id"] not in gone
-        ), None)
-        if entry is None:
-            cards.append(f'<article class="reading-card"><h3>{label}</h3><p>Not recorded</p></article>')
-            continue
-        _, reading, extra = _event_content(entry, prompts)
-        cards.append(
-            f'<article class="reading-card"><h3>{label}</h3><p class="reading">{_escape(reading)}</p>'
-            f'<p class="eyebrow">{_escape(_context(entry, prompts, recipe_links))}</p>'
-            + "".join(f"<p>{_escape(line)}</p>" for line in extra)
-            + f'<p class="event-time">Last received reading · receipt #{_escape(entry["sequence"])}</p></article>'
-        )
-    return (
-        '<section id="reading-overview" aria-labelledby="overview-heading"><h2 id="overview-heading">At a glance</h2>'
-        '<p>Last received readings, with their recorded vessel and stage. These are not inferred final results.</p>'
-        '<div class="reading-overview">' + "".join(cards) + "</div></section>"
-    )
-
-
-def _calculations(summary):
-    entries = {entry["entry_id"]: entry for entry in summary["entries"]}
-    prompts = {prompt["prompt_id"]: prompt for prompt in summary.get("recipe_prompts", [])}
-    recipe_links = _recipe_links(summary)
-    items = []
-    for calculation in summary["calculations"]:
-        sources = [entries[item] for item in calculation.get("entry_ids", []) if item in entries]
-        receipts = ", ".join(f"#{entry['sequence']}" for entry in sources)
-        source_text = f"Readings received as {receipts}." if receipts else "Source readings: see original data."
-        if calculation["kind"] == "average_volume_flow":
-            title = f"Average net volume change · {calculation.get('vessel') or 'Vessel name unavailable'}"
-            value = f"about {_number(calculation.get('rate_per_minute'), significant=2)} {_unit(calculation.get('volume_unit'))}/min"
-            description = calculation.get("assumptions", "")
-            if calculation.get("elapsed_minutes") is not None:
-                description += f" Measured interval: {_duration(calculation['elapsed_minutes'])}."
-        elif calculation["kind"] == "volume_change":
-            title = f"Measured volume change · {calculation.get('vessel') or 'Vessel name unavailable'}"
-            unit = _unit(calculation.get("volume_unit"))
-            value = (
-                f"{_number(calculation.get('from_volume'), 3)} to {_number(calculation.get('to_volume'), 3)} {unit} "
-                f"({_number(calculation.get('volume_change'), 3)} {unit} change)"
-            )
-            value += (
-                f" over {_duration(calculation['elapsed_minutes'])}"
-                if calculation.get("elapsed_minutes") is not None else "; elapsed time unknown"
-            )
-            description = calculation.get("assumptions", "")
-        elif calculation["kind"] == "refractometer_sg_estimate":
-            vessel = sources[-1]["data"].get("vessel") if sources else None
-            title = "Estimated specific gravity" + (f" · {vessel}" if vessel else "")
-            value = f"{_number(calculation.get('estimated_sg'), 3, fixed=True)} SG"
-            description = (
-                "Estimate for unfermented wort, not a measured SG. "
-                + (
-                    f"Wort correction factor: {_number(calculation['wort_correction_factor'], 3)}. "
-                    if calculation.get("wort_correction_factor") is not None else
-                    "No wort correction factor supplied. "
-                )
-                + {
-                    "atc_confirmed": "Automatic temperature compensation conditions confirmed.",
-                    "at_calibration_temperature": "Sample at calibration temperature.",
-                    "needs_instrument_correction": "Instrument temperature correction needed; none applied.",
-                    "needs_temperature": "Sample temperature or compensation conditions need confirmation.",
-                }.get(calculation.get("temperature_status"), "Temperature conditions unknown.")
-            )
-        else:
-            title, value, description = "Calculation", "See original data", "No human-readable display is available for this calculation."
-        contexts = list(dict.fromkeys(_context(entry, prompts, recipe_links) for entry in sources))
-        context = " · ".join(contexts)
-        items.append(
-            f'<article class="calculation"><h3>{_escape(title)}</h3>'
-            f'<p class="reading">{_escape(value)}</p><p>{_escape(context)}</p>'
-            f"<p>{_escape(description)}</p><p>{_escape(source_text)}</p></article>"
-        )
-    return "".join(items) or "<p>No supported calculations are available from the received readings.</p>"
-
-
-def _recipe_quantity(recipe, field, quantity):
-    fallback = f"{_number(quantity['value'], 3)} {_unit(quantity['unit'])}"
-    supplied = recipe.get("reference_input")
-    if not isinstance(supplied, dict):
-        return fallback
-    raw = supplied.get(field, supplied.get("grain_weight") if field == "grist" else None)
-    if not isinstance(raw, dict) or not isinstance(raw.get("unit"), str):
-        return fallback
-    unit = raw["unit"].strip().casefold()
-    units = _MASSES if field == "grist" else _VOLUMES
-    try:
-        amount = _reference_number(raw.get("value"))
-    except ValueError:
-        return fallback
-    if unit not in units or not math.isclose(amount * units[unit], quantity["value"], rel_tol=1e-12, abs_tol=1e-12):
-        return fallback
-    labels = {
-        "l": {1: "L", .001: "mL", 3.785411784: "US gal", .946352946: "US qt"},
-        "kg": {1: "kg", .001: "g", .45359237: "lb", .028349523125: "oz"},
-    }
-    label = labels[quantity["unit"]][units[unit]]
-    stated = f"{str(raw['value']).strip()} {label}"
-    return stated if units[unit] == 1 else f"{stated} (about {_number(quantity['value'], significant=3)} {_unit(quantity['unit'])})"
-
-
-def _recipe_references(summary):
-    def known(value, minimum=0):
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return False
-        try:
-            return math.isfinite(value) and value >= minimum
-        except OverflowError:
-            return False
-
-    snapshots = [(summary["day"].get("recipe"), "Saved when the log started")]
-    snapshots.extend(
-        (entry["data"].get("recipe"), f"Saved at receipt #{entry['sequence']}")
-        for entry in summary["entries"] if entry["kind"] == "step"
-    )
-    sections, seen = [], set()
-    for recipe, provenance in snapshots:
-        if not isinstance(recipe, dict) or not isinstance(recipe.get("reference_values"), dict):
-            continue
-        refs = recipe["reference_values"]
-        identity = json.dumps({"name": recipe.get("name"), "references": refs,
-                               "reference_input": recipe.get("reference_input")}, sort_keys=True)
-        if identity in seen:
-            continue
-        seen.add(identity)
-        facts = []
-        for field, label, unit in (
-            ("mash_water", "Mash water", "l"), ("sparge_water", "Sparge water", "l"),
-            ("grist", "Grist", "kg"),
-        ):
-            quantity = refs.get(field)
-            if isinstance(quantity, dict) and quantity.get("unit") == unit and known(quantity.get("value")):
-                facts.append((label, _recipe_quantity(recipe, field, quantity)))
-        ratio = refs.get("water_grist_ratio")
-        if isinstance(ratio, dict):
-            ratios = [
-                f"{_number(ratio[field], 3)} {unit}"
-                for field, unit in (("l_per_kg", "L/kg"), ("us_qt_per_lb", "US qt/lb"))
-                if known(ratio.get(field)) and ratio[field] > 0
-            ]
-            if ratios:
-                facts.append(("Water / grist", " · ".join(ratios)))
-        ions = refs.get("ions_ppm")
-        if isinstance(ions, dict):
-            facts.extend(
-                (label, f"{_number(ions[field])} ppm")
-                for field, label in (
-                    ("chloride", "Chloride"), ("sulfate", "Sulfate"), ("calcium", "Calcium"),
-                    ("magnesium", "Magnesium"), ("sodium", "Sodium"), ("bicarbonate", "Bicarbonate"),
-                ) if known(ions.get(field))
-            )
-        if known(refs.get("chloride_sulfate_ratio")):
-            facts.append(("Chloride : sulfate", f"{_number(refs['chloride_sulfate_ratio'])}:1"))
-        if known(refs.get("mash_ph_target")) and refs["mash_ph_target"] <= 14:
-            facts.append(("Mash pH target", _number(refs["mash_ph_target"], 2)))
-        notices = refs.get("warnings")
-        notices = [notice for notice in notices if isinstance(notice, str)] if isinstance(notices, list) else []
-        if not facts and not notices:
-            continue
-        sections.append(
-            '<article class="recipe-reference">'
-            f'<h3>{_escape(recipe.get("name") or "Recipe name not recorded")}</h3>'
-            f'<p class="eyebrow">{_escape(provenance)}</p><dl>'
-            + "".join(f"<dt>{_escape(label)}</dt><dd>{_escape(value)}</dd>" for label, value in facts)
-            + "</dl>"
-            + ("<ul>" + "".join(f"<li>{_escape(notice)}</li>" for notice in notices) + "</ul>" if notices else "")
-            + "</article>"
-        )
-    if not sections:
+def joined(items) -> str:
+    items = list(items)
+    if not items:
         return ""
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def box(title, body, aside="", cls="") -> str:
+    heading = "h-" + "".join(character for character in title.lower() if character.isalnum())
+    aside = f'<span class="aside">{aside}</span>' if aside else ""
+    return (f'<section class="{f"box {cls}".strip()}" aria-labelledby="{heading}"><h2 id="{heading}"><span>'
+            f'{esc(title)}</span>{aside}</h2>{body}</section>')
+
+
+def check(label) -> str:
+    return f'<span class="chk on" role="img" aria-label="{label}">✓</span>'
+
+
+def unchecked(label="Not recorded") -> str:
+    return f'<span class="chk" role="img" aria-label="{label}"></span>'
+
+
+class Page:
+    """The HTML for one sheet."""
+
+    def __init__(self, sheet: Sheet):
+        self.sheet = sheet
+        self.deg = degrees(sheet.temperature_unit)
+        self.planned = sheet.planned_additions()
+        self.unmatched = sheet.match_additions(self.planned)
+
+    @staticmethod
+    def temp(value, places, vessel) -> str:
+        symbol = degrees(vessel.unit if vessel is not None else "")
+        return f"{value:.{places}f} {symbol}" if symbol != "°" else f"{value:.{places}f}°"
+
+    def target(self, value, vessel=None) -> str:
+        symbol = degrees(vessel.unit) if vessel is not None else self.deg
+        return f"{trim(value)} {symbol}" if symbol != "°" else f"{trim(value)}°"
+
+    def volume(self, value, reading_unit) -> tuple[float, str]:
+        return value, VOLUME_UNITS.get(reading_unit, reading_unit or self.sheet.volume_word)
+
+    # Header ----------------------------------------------------------------------------------------------------
+
+    def header(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe
+        start, close = sheet.local(sheet.start_wall), sheet.local(sheet.close_wall)
+        missing = none("Not in the recipe file")
+        if recipe is None:
+            style = method = equipment = missing
+        else:
+            style = esc(recipe["style"]) if recipe["style"] else none("Not named in the recipe")
+            method = esc(recipe["type"].capitalize()) if recipe["type"] else missing
+            parts = recipe["equipment"].split(" - ")
+            shown = " ".join(parts[:2]) + (f" ({', '.join(parts[2:])})" if len(parts) > 2 else "")
+            equipment = esc(shown) if recipe["equipment"] else missing
+        closed = clock_text(close)
+        if start is not None and close is not None and close.date() != start.date():
+            closed = f"{weekday_text(close)} {closed}"
+        recipe_name = esc(sheet.recipe_name) if sheet.recipe_name else none("No recipe")
+        fields = [
+            ("big", "Name", f'<h1 class="val">{esc(sheet.name)}</h1>'),
+            ("", "Date", f'<span class="val">{esc(date_text(start))}</span>'),
+            ("wide", "Recipe", f'<span class="val">{recipe_name}</span>'),
+            ("", "Style", f'<span class="val">{style}</span>'),
+            ("", "Method", f'<span class="val">{method}</span>'),
+            ("wide", "Equipment", f'<span class="val">{equipment}</span>'),
+            ("", "Log open", f'<span class="val">{esc(clock_text(start))} to {esc(closed)}</span>'),
+            ("", "Length", f'<span class="val">{span(0, sheet.close)} <span class="u">CraftBeerPi\'s clock</span></span>'),
+        ]
+        head = "".join(f'<div class="{f"fl {cls}".strip()}"><span class="lab">{label}</span>{value}</div>'
+                       for cls, label, value in fields)
+        note = ""
+        if sheet.simulator:
+            faster = sheet.rate >= 1
+            factor = trim(sheet.rate if faster else 1 / sheet.rate, 1)
+            real = max(sheet.close_wall - sheet.start_wall, 0)
+            note = (f'<p class="simnote">Simulator: CraftBeerPi\'s clock ran {factor}× {"faster" if faster else "slower"} '
+                    f'than real time, so this {span(0, real)} session reads as {span(0, sheet.close)}, and your own '
+                    f'waits look {factor}× {"longer" if faster else "shorter"}. Times on this sheet are h:mm from the '
+                    f'start of the log (0:00 is {esc(clock_text(start))}).</p>')
+        return f'<header class="sheet-head">{head}</header>{note}'
+
+    # Targets ---------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def cell(title, planned, brewed, diff="", source="", cls="") -> str:
+        brewed = brewed or none("Not recorded")
+        return (f'<div class="{f"tc {cls}".strip()}"><h3>{title}</h3><div class="pv"><div class="pl"><span class="lab">'
+                f'Planned</span><span class="num">{planned}</span></div><div class="br"><span class="lab">Brewed</span>'
+                f'<span class="num">{brewed}</span></div></div><p class="df">{diff}</p><p class="src">{source}</p></div>')
+
+    def volume_cell(self, title, litres, reading, source) -> str:
+        """Planned and brewed volume, the planned one in the unit of the reading it's compared with."""
+        sheet = self.sheet
+        if reading is not None and reading.unit in VOLUME_UNITS:
+            word = VOLUME_UNITS[reading.unit]
+            planned = None if litres is None else (litres / 3.785411784 if reading.unit == "us_gal" else litres)
+        else:
+            word = sheet.volume_word
+            planned = None if litres is None else sheet.volume_from_litres(litres)
+        planned_html = unit(planned, 1, word) if planned is not None else none("Not in the recipe file")
+        brewed = diff = ""
+        if reading is not None:
+            value, shown = self.volume(reading.value, reading.unit)
+            brewed = unit(value, 1, shown)
+            diff = difference(value - planned, shown) if planned is not None and shown == word else ""
+        return self.cell(title, planned_html, brewed, diff, source)
+
+    def targets(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe or {}
+        cells = []
+        before = sheet.stage_readings("pre_boil", "volume") or sheet.stage_readings("last_runnings", "volume")
+        reading = before[-1] if before else None
+        if reading is not None:
+            source = f'{esc(reading.vessel)} at {stage(STAGES[reading.stage])}, {hm(reading.t)}.'
+            if reading.stage != "pre_boil":
+                source += f' Nothing saved at {stage("Before boil")}.'
+        else:
+            source = f'Nothing saved at {stage("Before boil")} or {stage("Last runnings")}.'
+        cells.append(self.volume_cell("Volume before the boil", recipe.get("boil_litres"), reading, source))
+
+        into = sheet.stage_readings("transfer", "volume")
+        after = sheet.stage_readings("post_boil", "volume")
+        if into:
+            source = f'{esc(into[-1].vessel)} at {stage(STAGES["transfer"])}, {hm(into[-1].t)}.'
+        elif after:
+            value, shown = self.volume(after[-1].value, after[-1].unit)
+            source = (f'Last volume: {value:.1f} {esc(shown)} in the {esc(after[-1].vessel)} at {stage("After boil")}, '
+                      f'{hm(after[-1].t)}.')
+        else:
+            source = f'Nothing saved at {stage(STAGES["transfer"])}.'
+        cells.append(self.volume_cell("Volume into the fermenter", recipe.get("batch_litres"),
+                                      into[-1] if into else None, source))
+        cells += [self.gravity_cell(), self.ph_cell(), self.boil_cell()]
+
+        planned = unit(recipe["ibu"], 1, "IBU") if recipe.get("ibu") is not None else none("Not in the recipe file")
+        hops = any(entry.data.get("addition_type") == "hops" for entry in sheet.additions)
+        cells.append(self.cell("Bitterness", planned, none("Not worked out"), "",
+                               "BrewScribe doesn't work out IBU." if hops else "No hop additions were recorded."))
+        planned = (unit(recipe["efficiency"], 0, "%") if recipe.get("efficiency") is not None
+                   else none("Not in the recipe file"))
+        source = ("BrewScribe doesn't work out brewhouse efficiency." if into
+                  else f'Needs a volume at {stage(STAGES["transfer"])}.')
+        cells.append(self.cell("Brewhouse efficiency", planned, none("Not worked out"), "", source))
+        expected = [part for part in (
+            f'FG {recipe["fg"]:.3f}' if recipe.get("fg") is not None else "",
+            f'ABV {recipe["abv_text"]}' if recipe.get("abv_text") else "",
+            recipe.get("colour_text") or "",
+        ) if part]
+        planned = ('<span class="trio">' + "".join(f"<span>{esc(part)}</span>" for part in expected) + "</span>"
+                   if expected else none("Not in the recipe file"))
+        cells.append(f'<div class="tc after"><h3>After fermentation</h3><div class="pv"><div class="pl"><span '
+                     f'class="lab">Planned</span><span class="num">{planned}</span></div></div><p class="df"></p>'
+                     f'<p class="src">BrewScribe doesn\'t record fermentation.</p></div>')
+        return box("Targets", f'<div class="targets">{"".join(cells)}</div>',
+                   "planned in the recipe · brewed from your readings")
+
+    def gravity_cell(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe or {}
+        og = recipe.get("og")
+        planned = f"{og:.3f}" if og is not None else none("Not in the recipe file")
+        readings = sheet.stage_readings("transfer", "gravity") or sheet.stage_readings("post_boil", "gravity")
+        if not readings:
+            source = f'Nothing saved at {stage(STAGES["transfer"])} or {stage("After boil")}.'
+            return self.cell("Original gravity", planned, "", "", source)
+        reading = readings[-1]
+        where = f'{stage(STAGES[reading.stage])}, {hm(reading.t)}'
+        about = False
+        if reading.unit == "brix" and reading.sg is not None:
+            brewed, value, about = f"≈{reading.sg:.3f}", reading.sg, True
+            source = (f"From {reading.value:.1f} °Bx at {where}. Rough: no wort correction factor was set."
+                      if reading.wort_factor is None else
+                      f"From {reading.value:.1f} °Bx at {where}, with your wort correction factor, "
+                      f"{trim(reading.wort_factor, 3)}.")
+        elif reading.unit == "sg":
+            brewed, value, source = f"{reading.value:.3f}", reading.value, f"{where}."
+        else:
+            brewed, value, source = unit(reading.value, 1, GRAVITY_UNITS.get(reading.unit, "")), None, f"{where}."
+        diff = ""
+        if value is not None and og is not None:
+            points = round((value - og) * 1000)
+            if points == 0:
+                diff = "About the same as planned" if about else "Same as planned"
+            else:
+                diff = f'{"about " if about else ""}{abs(points)} points {"over" if points > 0 else "under"}'
+        return self.cell("Original gravity", planned, brewed, diff, source)
+
+    def ph_cell(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe or {}
+        target = recipe.get("mash_ph")
+        planned = f"{target:.2f}" if target is not None else none("Not in the recipe file")
+        readings = [reading for reading in sheet.readings
+                    if reading.kind == "ph" and reading.stage in {"mash_start", "mash", "mash_end"}]
+        if not readings:
+            source = f'Nothing saved at {stage("Early mash")} or {stage("End of mash")}.'
+            return self.cell("Mash pH", planned, "", "", source)
+        first, last = readings[0], readings[-1]
+        brewed = pair([first.value, last.value] if len(readings) > 1 else [first.value], 2)
+        diff = ""
+        if target is not None:
+            def side(value, when):
+                change = value - target
+                if abs(change) < .005:
+                    return f"as planned {when}"
+                return f'{abs(change):.2f} {"over" if change > 0 else "under"} {when}'
+            diff = (f'{side(first.value, "at first")}, {side(last.value, "at the end")}' if len(readings) > 1
+                    else difference(first.value - target, "", 2))
+        count = f'{len(readings)} reading{"" if len(readings) == 1 else "s"}'
+        if len(readings) > 1:
+            source = (f'{stage(STAGES[first.stage])} {hm(first.t)} to {stage(STAGES[last.stage])} {hm(last.t)}; '
+                      f'{count}.')
+        else:
+            source = f'{stage(STAGES[first.stage])} {hm(first.t)}; {count}.'
+        return self.cell("Mash pH", planned, brewed, diff, source)
+
+    def boil_cell(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe or {}
+        planned_minutes = recipe.get("boil_minutes")
+        planned = unit(planned_minutes, 0, "min") if planned_minutes is not None else none("Not in the recipe file")
+        boil = sheet.boil
+        if boil is None:
+            return self.cell("Boil", planned, "", "", "No boil step ran.")
+        if boil.hold is None:
+            if boil.first is None:
+                source = "No temperatures were logged during the boil."
+            elif boil.target is None:
+                source = "The boil step had no temperature target."
+            else:
+                source = f"The kettle didn't reach {self.target(boil.target, boil.vessel)} during the boil step."
+            return self.cell("Boil", planned, none("Not reached") if boil.first is not None else "", "", source)
+        low, high, until = boil.hold
+        took = minutes(until) - minutes(boil.hit)
+        diff = difference(took - planned_minutes, "min", 0) if planned_minutes is not None and took != planned_minutes \
+            else ""
+        source = (f'From {hm(boil.hit)}, when the kettle reached {self.target(boil.target, boil.vessel)}, to '
+                  f'{hm(until)}. Kettle {low:.1f}–{high:.1f} {degrees(boil.vessel.unit)}.')
+        return self.cell("Boil", planned, unit(took, 0, "min"), diff, source)
+
+    # Timeline cards --------------------------------------------------------------------------------------------
+
+    def card(self, group) -> dict:
+        sheet = self.sheet
+        readings = sorted(group["readings"], key=lambda reading: reading.t)
+        first_t, last_t = readings[0].t, readings[-1].t
+        when = hm(first_t) if minutes(first_t) == minutes(last_t) else f"{hm(first_t)}–{hm(last_t)}"
+        vessels = ", ".join(group["vessels"]) + (" · no stage chosen" if group["no_stage"] else "")
+        ph = [reading for reading in readings if reading.kind == "ph"]
+        gravity = [reading for reading in readings if reading.kind == "gravity"]
+        volume = [reading for reading in readings if reading.kind == "volume"]
+        more, hero = [], ""
+        if ph:
+            hero = f'<span class="hl">pH</span>{pair([reading.value for reading in ph], 2)}'
+            more.extend(self.volume_lines(volume))
+        elif volume:
+            hero = self.volume_hero(volume)
+            first = volume[0]
+            if first.temp is not None:
+                more.append(f'{esc(first.vessel)} at {self.temp(first.temp, 0, first.series)}')
+        gravity_lines = self.gravity_lines(gravity)
+        if not hero and gravity_lines:
+            hero, gravity_lines = gravity_lines[0], gravity_lines[1:]
+        more[0:0] = gravity_lines
+        xs = [sheet.x(moment[0].t) for moment in sheet.moments(readings)]
+        return {"row": "top" if ph else "bottom", "title": group["title"], "when": when, "vessel": vessels,
+                "hero": hero, "more": more, "xs": xs, "x": (min(xs) + max(xs)) / 2, "empty": False}
+
+    def volume_hero(self, volume) -> str:
+        if len({reading.unit for reading in volume}) == 1:
+            word = self.volume(0, volume[0].unit)[1]
+            return f'{pair([reading.value for reading in volume], 1)}<span class="u">{esc(word)}</span>'
+        return AR.join(f'{reading.value:.1f}<span class="u">{esc(self.volume(0, reading.unit)[1])}</span>'
+                       for reading in (volume[0], volume[-1]))
+
+    def volume_lines(self, volume) -> list[str]:
+        if not volume:
+            return []
+        if len({reading.unit for reading in volume}) == 1:
+            return [f'{pair([reading.value for reading in volume], 1)} {esc(self.volume(0, volume[0].unit)[1])}']
+        return [AR.join(f'{reading.value:.1f} {esc(self.volume(0, reading.unit)[1])}'
+                        for reading in (volume[0], volume[-1]))]
+
+    @staticmethod
+    def gravity_lines(gravity) -> list[str]:
+        lines = []
+        brix = [reading for reading in gravity if reading.unit == "brix"]
+        if brix:
+            lines.append(f'{pair([reading.value for reading in brix], 1)} °Bx')
+            if all(reading.sg is not None for reading in brix):
+                lines.append("≈" + pair([reading.sg for reading in brix], 3))
+        plato = [reading for reading in gravity if reading.unit == "plato"]
+        if plato:
+            lines.append(f'{pair([reading.value for reading in plato], 1)} °P')
+        sg = [reading for reading in gravity if reading.unit == "sg"]
+        if sg:
+            lines.append(pair([reading.value for reading in sg], 3))
+        return lines
+
+    def cards(self) -> list[dict]:
+        sheet = self.sheet
+        found = [self.card(group) for group in sheet.groups]
+        if not any(reading.stage == "transfer" for reading in sheet.readings):
+            found.append({"row": "bottom", "title": STAGES["transfer"], "when": "Into the fermenter", "vessel": "",
+                          "hero": "Nothing recorded", "more": ["No volume, gravity or pH was saved."],
+                          "xs": [100.0], "x": 100.0, "empty": True})
+        return found
+
+    @staticmethod
+    def crowded(row) -> str:
+        if len(row) > LEADERS_WIDE:
+            return " many"
+        return " some" if len(row) > LEADERS_MEDIUM else ""
+
+    @staticmethod
+    def cards_html(row, label) -> str:
+        items = []
+        for card in row:
+            more = "".join(f"<span>{line}</span>" for line in card["more"])
+            items.append(f'<li class="card{" empty" if card["empty"] else ""}"><span class="ct">{esc(card["title"])}'
+                         f'</span><span class="cw">{esc(card["when"])}</span><span class="cv">{esc(card["vessel"])}'
+                         f'</span><span class="hero">{card["hero"]}</span><span class="more">{more}</span></li>')
+        return f'<ol class="cards" style="--n:{len(row)}" aria-label="{label}">{"".join(items)}</ol>'
+
+    @staticmethod
+    def leaders(row, down) -> str:
+        paths = []
+        for index, card in enumerate(row):
+            centre, dots = (index + .5) / len(row) * 1000, card["x"] * 10
+            start, finish = (centre, dots) if down else (dots, centre)
+            cls = ' class="none"' if card["empty"] else ""
+            paths.append(f'<path{cls} d="M{start:.1f} 0C{start:.1f} {LEADER_HEIGHT * .55:.1f} {finish:.1f} '
+                         f'{LEADER_HEIGHT * .45:.1f} {finish:.1f} {LEADER_HEIGHT}"/>')
+        return (f'<svg class="lead" viewBox="0 0 1000 {LEADER_HEIGHT}" preserveAspectRatio="none" aria-hidden="true">'
+                f'{"".join(paths)}</svg>')
+
+    @staticmethod
+    def dots(row) -> str:
+        found = []
+        for card in row:
+            if len(card["xs"]) > 1:
+                low, high = min(card["xs"]), max(card["xs"])
+                found.append(f'<span class="rng" style="left:{low:.3f}%;width:{high - low:.3f}%"></span>')
+            hollow = " hollow" if card["empty"] else ""
+            found.extend(f'<span class="dot{hollow}" style="left:{x:.3f}%"></span>' for x in card["xs"])
+        return "".join(found)
+
+    @staticmethod
+    def trow(cls, inner, label="", hidden=False) -> str:
+        aria = ' aria-hidden="true"' if hidden else ""
+        return f'<div class="trow {cls}"{aria}><div class="yl">{label}</div><div class="plot">{inner}</div></div>'
+
+    # Ribbon, graphs and axis -----------------------------------------------------------------------------------
+
+    def ribbon(self) -> str:
+        sheet, found = self.sheet, []
+        for segment in sheet.segments:
+            if segment.left_out:
+                count = minutes(segment.end) - minutes(segment.start)
+                found.append(f'<span class="bl" style="left:{(segment.x0 + segment.x1) / 2:.3f}%">{count // 60} h<br>'
+                             f'{count % 60:02d} min</span>')
+                continue
+            for step in sheet.steps:
+                start, end = max(step.start, segment.start), min(step.end, segment.end)
+                if end <= start:
+                    continue
+                x0, x1 = sheet.x(start), sheet.x(end)
+                # Names show where they fit at the widest layout; narrow screens hide them in CSS.
+                name = (f'<i>{esc(step.name)}</i>'
+                        if (x1 - x0) / 100 * 1180 >= 14 + 6.8 * len(f"{step.n} {step.name}") else "")
+                found.append(f'<span class="sb{" alt" if step.n % 2 else ""}" style="left:{x0:.3f}%;width:'
+                             f'{x1 - x0:.3f}%"><b>{step.n}</b>{name}</span>')
+        return "".join(found)
+
+    @staticmethod
+    def scale(values) -> tuple[int, int, int]:
+        """Steps of 5, 10, 20, 25 or 50 degrees, the smallest giving at most five intervals, with 1 degree to spare."""
+        low, high = min(values), max(values)
+        for factor in (1, 10, 100, 1000, 10000):
+            for base in (5, 10, 20, 25, 50):
+                size = base * factor
+                if (high - low) / size <= 5:
+                    return math.floor((low - 1) / size) * size, math.ceil((high + 1) / size) * size, size
+        return math.floor(low) - 1, math.ceil(high) + 1, max(1, math.ceil((high - low) / 5))
+
+    def graph(self, vessel, index) -> str:
+        sheet = self.sheet
+        visible = sheet.visible
+        logged = []
+        for segment in visible:
+            values = vessel.range(segment.start, segment.end)
+            if values:
+                logged.extend(values)
+        targets = [step.target for step in sheet.steps if step.vessel is vessel and step.target is not None
+                   and any(step.start < segment.end and step.end > segment.start for segment in visible)]
+        low, high, size = self.scale(logged + targets) if logged or targets else (0, 100, 25)
+        y = lambda value: (high - value) / (high - low) * 100
+        main = max(visible, key=lambda segment: segment.end - segment.start, default=None)
+        cells = []
+        for segment in sheet.segments:
+            if segment.left_out:
+                cells.append('<div class="brk"></div>')
+                continue
+            start, end = segment.start, segment.end
+            width = (end - start) or 1.0
+            x = lambda t: (t - start) / width * 1000
+            first, last = vessel.window(start, end)
+            svg = [f'<path class="grid" d="M0 {y(value):.3f}H1000"/>' for value in range(low, high + 1, size)]
+            for gap_start, gap_end in sheet.gaps(vessel.times, first, last, start, end):
+                svg.append(f'<rect class="gap" x="{x(gap_start):.2f}" y="0" width="{x(gap_end) - x(gap_start):.2f}" '
+                           'height="100"/>')
+            svg.extend(f'<path class="step" d="M{x(step.start):.2f} 0V100"/>' for step in sheet.steps
+                       if start < step.start < end)
+            labels, previous = [], None
+            for step in sheet.steps:
+                if step.vessel is not vessel or step.target is None or not (step.start < end and step.end > start):
+                    continue
+                left, right = max(step.start, start), min(step.end, end)
+                svg.append(f'<path class="{"bp" if step.is_boil else "sv"}" d="M{x(left):.2f} {y(step.target):.3f}'
+                           f'H{x(right):.2f}"/>')
+                if step.target != previous:
+                    measured = vessel.at(left + 30)
+                    below = " below" if measured is not None and measured > step.target else ""
+                    labels.append(f'<span class="tgl{" bp" if step.is_boil else ""}{below}" style="left:'
+                                  f'{x(left) / 10:.2f}%;top:{y(step.target):.2f}%">{trim(step.target)}</span>')
+                previous = step.target
+            line, before = [], None
+            for t, value in sheet.thin(vessel.times, vessel.values, first, last, start, end):
+                line.append(f'{"M" if before is None or t - before > LOG_GAP_SECONDS else "L"}{x(t):.2f} {y(value):.3f}')
+                before = t
+            if line:
+                svg.append(f'<path class="pv" d="{" ".join(line)}"/>')
+            if segment is main:
+                label = (f'role="img" aria-labelledby="g{index}-t g{index}-d"><title id="g{index}-t">'
+                         f'{esc(vessel.label)} temperature</title><desc id="g{index}-d">'
+                         f'{esc(self.description(vessel, start, end))}</desc>')
+            else:
+                label = 'aria-hidden="true">'
+            cells.append(f'<div class="seg"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" {label}'
+                         f'{"".join(svg)}</svg>{"".join(labels)}</div>')
+        ticks = "".join(f'<span style="top:{y(value):.2f}%">{value}</span>' for value in range(low, high + 1, size))
+        columns = " ".join(f"minmax(0,{(segment.x1 - segment.x0) * 10:.2f}fr)" for segment in sheet.segments)
+        return (f'<div class="vessel"><h3>{esc(vessel.label)}</h3><div class="trow graph"><div class="yl" '
+                f'aria-hidden="true">{ticks}</div><div class="plot"><div class="cells" '
+                f'style="grid-template-columns:{columns}">{"".join(cells)}</div></div></div></div>')
+
+    def description(self, vessel, start, end) -> str:
+        values = vessel.range(start, end)
+        if values is None:
+            return f"{vessel.label}, {hm(start)} to {hm(end)}: no temperatures logged."
+        held = [f"{step.name} {self.target(step.target, vessel)}" for step in self.sheet.steps
+                if step.vessel is vessel and step.hold]
+        return (f"{vessel.label}, {hm(start)} to {hm(end)}: between {values[0]:.0f} and {values[1]:.0f} "
+                f"{degrees(vessel.unit)}." + (f" Reached {', '.join(held)}." if held else ""))
+
+    def axis(self) -> str:
+        sheet = self.sheet
+        found = ['<span class="l" style="left:0%">0:00</span>']
+        for segment in sheet.left_out:
+            if segment.end < sheet.axis_end - 1:
+                found.append(f'<span class="bx" style="left:{(segment.x0 + segment.x1) / 2:.3f}%">left out</span>')
+        for hour, x, index in sheet.ticks():
+            cls = ("odd" if index % 2 else "even") + (" late" if x > 75 else "")
+            found.append(f'<span class="{cls}" style="left:{x:.3f}%">{hour}:00</span>')
+        found.append(f'<span class="r" style="left:100%">Close {hm(sheet.close)}</span>')
+        return "".join(found)
+
+    def key(self) -> str:
+        sheet = self.sheet
+        items = [("pv", "Measured")] if any(vessel.times for vessel in sheet.vessels) else []
+        if any(step.target is not None and step.vessel is not None and not step.is_boil for step in sheet.steps):
+            items.append(("sv", f"Recipe target, {self.deg}" if self.deg != "°" else "Recipe target"))
+        if any(step.is_boil and step.target is not None and step.vessel is not None for step in sheet.steps):
+            items.append(("bp", "Boil point"))
+        if sheet.readings or not any(reading.stage == "transfer" for reading in sheet.readings):
+            items.append(("dt", "Reading saved"))
+        if sheet.left_out:
+            items.append(("ht", "Left out"))
+        if any(sheet.gaps(vessel.times, *vessel.window(segment.start, segment.end), segment.start, segment.end)
+               for vessel in sheet.vessels for segment in sheet.visible):
+            items.append(("gp", "No log"))
+        return ('<p class="key" aria-hidden="true">'
+                + "".join(f'<span class="k {cls}">{label}</span>' for cls, label in items) + "</p>")
+
+    def caption(self) -> str:
+        sheet, parts = self.sheet, []
+        lost, missing = sheet.lost_start, sheet.no_file
+        if lost:
+            starts = sorted((vessel.starts, vessel.label) for vessel in lost if vessel.starts is not None)
+            logged = [vessel for vessel in sheet.vessels if not vessel.no_file]
+            everything = len(lost) > 1 and len(lost) == len(logged)
+            sentence = ("Temperatures from the start of this brew are gone" + (
+                "" if everything else f" for {esc(joined([vessel.label for vessel in lost]))}"
+            ) + ": CraftBeerPi had already deleted its oldest log files.")
+            if len(lost) == 1 and starts:
+                sentence += f" Its log starts at {hm(starts[0][0])}."
+            elif starts:
+                listed = joined([f"{hm(t)} ({esc(label)})" for t, label in starts])
+                sentence += f" {'The' if everything else 'Their'} logs start at {listed}."
+            parts.append(f'<p>{sentence} To keep more next time, raise "Old log files kept" (SENSOR_LOG_BACKUP_COUNT) '
+                         "in CraftBeerPi's settings.</p>")
+        if missing:
+            one = len(missing) == 1
+            parts.append(f"<p>No temperatures were logged for {esc(joined([vessel.label for vessel in missing]))}: "
+                         f"CraftBeerPi had no {'log file for it' if one else 'log files for them'}.</p>")
+        if sheet.left_out:
+            items = "".join(f"<li>{self.left_out_item(segment)}</li>" for segment in sheet.left_out)
+            parts.append(f"<p>Left out of the graphs to keep the steps readable (hatched):</p><ul>{items}</ul>")
+        estimated = [reading for reading in sheet.readings if reading.unit == "brix" and reading.sg is not None]
+        if estimated:
+            factors = sorted({reading.wort_factor for reading in estimated if reading.wort_factor is not None})
+            sentence = "<b>≈</b> marks an SG worked out from refractometer Brix"
+            if factors:
+                sentence += (f" with your wort correction factor, {trim(factors[0], 3)}" if len(factors) == 1 else
+                             f" with your wort correction factors, {joined([trim(value, 3) for value in factors])}")
+            clauses = []
+            if any(reading.wort_factor is None for reading in estimated):
+                clauses.append("no wort correction factor was set" + (" for some readings" if factors else ""))
+            if any(not reading.compensation_confirmed for reading in estimated):
+                clauses.append("the refractometer's temperature compensation wasn't confirmed")
+            parts.append(f"<p>{sentence}." + (f" It's rough: {', and '.join(clauses)}." if clauses else "") + "</p>")
+        return f'<figcaption>{"".join(parts)}</figcaption>' if parts else ""
+
+    def left_out_item(self, segment) -> str:
+        sheet = self.sheet
+        start, end = segment.start, segment.end
+        running = [step for step in sheet.steps if step.start < end and step.end > start]
+        finish = f"Close at {hm(end)}" if end >= sheet.axis_end - 1 else hm(end)
+        if running:
+            readings = [(vessel, vessel.at(end - 30)) for vessel in sheet.vessels]
+            temps = "; ".join(f"{esc(vessel.label)} {self.temp(value, 0, vessel)}" for vessel, value in readings
+                              if value is not None)
+            what = f"step {running[0].n}, {esc(running[0].name)}, was running and nothing was recorded."
+            if temps:
+                what += f" From when each log starts until {hm(end)}: {temps}."
+        else:
+            done = sheet.recipe_done
+            what = ("the recipe had finished and nothing was recorded." if done is not None and start >= done
+                    else "no step was running and nothing was recorded.")
+            changes = [(vessel, vessel.at(start + 30), vessel.at(end - 30)) for vessel in sheet.vessels]
+            changes = [(vessel, before, after) for vessel, before, after in changes
+                       if before is not None and after is not None]
+            if changes:
+                cooled = all(after <= before for _, before, after in changes)
+                listed = "; ".join(f"{esc(vessel.label)} {before:.0f} → {after:.0f} {degrees(vessel.unit)}"
+                                   for vessel, before, after in changes)
+                what += f" The vessels {'cooled' if cooled else 'changed'}: {listed}."
+        return f"<b>{hm(start)} to {finish}</b> ({span(start, end)}): {what}"
+
+    def timeline(self) -> str:
+        cards = self.cards()
+        top = [card for card in cards if card["row"] == "top"]
+        bottom = [card for card in cards if card["row"] == "bottom"]
+        rows = [self.key()]
+        if top:
+            crowded = self.crowded(top)
+            rows += [self.trow("cards" + crowded, self.cards_html(top, "Readings with pH")),
+                     self.trow("leaders" + crowded, self.leaders(top, True), hidden=True),
+                     self.trow("dots", self.dots(top), hidden=True)]
+        rows.append(self.trow("ribbon", self.ribbon(), '<span class="rl">Step</span>', hidden=True))
+        rows += [self.graph(vessel, index) for index, vessel in enumerate(self.sheet.vessels, 1)]
+        rows.append(self.trow("axis", self.axis(), '<span class="rl">h:mm</span>', hidden=True))
+        if bottom:
+            crowded = self.crowded(bottom)
+            rows += [self.trow("dots", self.dots(bottom), hidden=True),
+                     self.trow("leaders" + crowded, self.leaders(bottom, False), hidden=True),
+                     self.trow("cards" + crowded, self.cards_html(bottom, "Volumes and the transfer"))]
+        aside = "h:mm on CraftBeerPi's clock" + (f" · {self.deg}" if self.deg != "°" else "")
+        figure = f'<figure class="tl"><div class="tl-body">{"".join(rows)}</div>{self.caption()}</figure>'
+        return box("Timeline and temperatures", figure, aside, cls="timeline")
+
+    # Malt and liquor -------------------------------------------------------------------------------------------
+
+    def malt(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe
+        head = ('<thead><tr><th scope="col" class="n">Amount</th><th scope="col">Malt or adjunct</th>'
+                '<th scope="col" class="n">Colour</th></tr></thead>')
+        if recipe is None or not recipe["fermentables"]:
+            body = '<tbody><tr><td colspan="3" class="nr">Not in the recipe file</td></tr></tbody>'
+            foot = "BrewScribe doesn't record grain weights."
+        else:
+            rows = []
+            for item in recipe["fermentables"]:
+                amount = item["amount_text"].replace("lbs", "lb") if item["amount_text"] else sheet.mass(item["kilograms"])
+                colour = item["colour_text"] or (
+                    f'{trim(item["colour_lovibond"])} °L' if item["colour_lovibond"] is not None else "")
+                rows.append(f'<tr><td class="n v">{esc(amount)}</td><th scope="row">{esc(item["name"])}</th>'
+                            f'<td class="n">{esc(colour)}</td></tr>')
+            body = f'<tbody>{"".join(rows)}</tbody>'
+            kilograms = sum(item["kilograms"] or 0 for item in recipe["fermentables"])
+            total = (f"{trim(kilograms / 0.45359237, 1)} lb ({kilograms:.2f} kg)" if sheet.us_units
+                     else f"{kilograms:.2f} kg")
+            foot = f"Total {total}, from the recipe. BrewScribe doesn't record grain weights."
+        return box("Malt and adjuncts", f'<table class="sheet malt">{head}{body}</table><p class="foot">{foot}</p>',
+                   cls="malt-box")
+
+    def recipe_temp(self, shown) -> str:
+        """A temperature the file writes with its unit ("134.6 F"), in the brewery's unit."""
+        value, written = shown
+        wanted = self.sheet.recipe_temperature_unit
+        if wanted in {"c", "f"} and written != wanted:
+            value = value * 9 / 5 + 32 if wanted == "f" else (value - 32) * 5 / 9
+            written = wanted
+        return f"{trim(value)} {degrees(written)}"
+
+    def recipe_target(self, value) -> str:
+        return f"{trim(value)} {degrees(self.sheet.recipe_temperature_unit)}"
+
+    def quoted(self, step, litres) -> str:
+        """The strike or sparge volume as the file writes it, "33.04 qt"; otherwise in the sheet's units."""
+        if step["infuse_text"]:
+            return step["infuse_text"]
+        return f"{litres / 0.946352946:.2f} qt" if self.sheet.us_units else f"{litres:.2f} L"
+
+    def ratio(self, litres) -> str:
+        """Strike volume over grain weight. BeerXML's own WATER_GRAIN_RATIO isn't used: it can disagree with both."""
+        fermentables = self.sheet.recipe["fermentables"]
+        kilograms = sum(item["kilograms"] or 0 for item in fermentables if item["type"] in MASHED) or sum(
+            item["kilograms"] or 0 for item in fermentables)
+        if not kilograms:
+            return ""
+        if self.sheet.us_units:
+            return f"{(litres / 0.946352946) / (kilograms / 0.45359237):.2f} qt/lb"
+        return f"{litres / kilograms:.2f} L/kg"
+
+    def liquor(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe
+        missing = none("Not in the recipe file")
+        word = sheet.volume_word
+        boil = sheet.boil
+        mashing = [step for step in sheet.steps if boil is None or step.start < boil.start]
+        mash_step = next((step for step in mashing if step.is_mash_in), None) or next(iter(mashing), None)
+        mash_vessel = mash_step.vessel_name if mash_step else ""
+        measured = next((reading for reading in sheet.readings
+                         if reading.kind == "volume" and mash_vessel and reading.vessel == mash_vessel), None)
+        first = recipe["mash_steps"][0] if recipe and recipe["mash_steps"] else None
+        planned_volume = None
+        if first is None:
+            planned_temp = planned_html = missing
+        else:
+            mash_temp = sheet.recipe_temperature(first["step_temp_c"])
+            strike = self.recipe_temp(first["infuse_temp"]) if first["infuse_temp"] else ""
+            if strike and mash_temp is not None:
+                planned_temp = f"{esc(strike)}, for a {esc(self.recipe_target(mash_temp))} mash"
+            elif mash_temp is not None:
+                planned_temp = f"For a {esc(self.recipe_target(mash_temp))} mash"
+            else:
+                planned_temp = esc(strike) if strike else missing
+            litres = first["infuse_litres"]
+            if litres is None:
+                planned_html = missing
+            else:
+                planned_volume = sheet.volume_from_litres(litres)
+                note = " · ".join(part for part in (f"{esc(self.quoted(first, litres))} in the recipe",
+                                                    self.ratio(litres)) if part)
+                planned_html = f'{planned_volume:.1f} {word}<span class="vs">{note}</span>'
+        if measured is not None:
+            temp = (f"{esc(measured.vessel)} at {self.temp(measured.temp, 0, measured.series)} when you measured"
+                    if measured.temp is not None else none("Not logged"))
+            value, shown = self.volume(measured.value, measured.unit)
+            more = ""
+            if planned_volume is not None and shown == word:
+                change = value - planned_volume
+                more = f' · {abs(change):.1f} {esc(shown)} {"more" if change > 0 else "less"} than planned'
+            volume_html = f'{value:.1f} {esc(shown)}<span class="vs">{esc(measured.vessel)}, {hm(measured.t)}{more}</span>'
+        else:
+            temp, volume_html = none("Not logged"), none("Not recorded")
+        sparge_planned_temp = missing
+        if recipe is not None and recipe["sparge_temp_c"] is not None:
+            sparge_planned_temp = esc(self.recipe_target(sheet.recipe_temperature(recipe["sparge_temp_c"])))
+        sparge = recipe["sparge_step"] if recipe else None
+        if sparge is not None:
+            litres = sparge["infuse_litres"]
+            sparge_volume = (f'{sheet.volume_from_litres(litres):.1f} {word}<span class="vs">'
+                             f'{esc(self.quoted(sparge, litres))} in the recipe\'s {esc(sparge["name"])} step; the file '
+                             'gives no other sparge volume</span>')
+        else:
+            sparge_volume = missing
+        sparge_step = next((step for step in sheet.steps if step.is_sparge), None) or next(
+            (step for step in sheet.steps if "sparge" in step.name.lower()), None)
+        if sparge_step is not None and sparge_step.hold is not None:
+            low, high, until = sparge_step.hold
+            sparge_temp = (f"{esc(sparge_step.vessel_name)} held {low:.1f}–{high:.1f} {degrees(sparge_step.vessel.unit)} "
+                           f"for {span(sparge_step.hit, until)} in step {sparge_step.n}")
+        else:
+            sparge_temp = none("Not logged")
+        rows = [
+            ("Mash liquor", "strike water", planned_temp, planned_html),
+            (None, None, temp, volume_html),
+            ("Sparge liquor", "", sparge_planned_temp, sparge_volume),
+            (None, None, sparge_temp, none("Not recorded")),
+        ]
+        body = []
+        for name, sub, temperature, volume in rows:
+            head = (f'<th scope="rowgroup" rowspan="2" class="lq">{name}'
+                    f'{f"<span class=vs>{sub}</span>" if sub else ""}</th>') if name else ""
+            which = "Planned" if name else "Brewed"
+            body.append(f'<tr class="{which.lower()}">{head}<td class="pb">{which}</td><td data-l="Temperature">'
+                        f'{temperature}</td><td class="n v" data-l="Volume">{volume}</td></tr>')
+        table = ('<table class="sheet liq"><thead><tr><th scope="col">Liquor</th><th scope="col"><span class="sr">'
+                 'Planned or brewed</span></th><th scope="col">Temperature</th><th scope="col" class="n">Volume</th>'
+                 f'</tr></thead><tbody>{"".join(body[:2])}</tbody><tbody>{"".join(body[2:])}</tbody></table>')
+        return box("Liquor", f'{table}<p class="foot">{self.liquor_foot()}</p>', cls="liquor-box")
+
+    def liquor_foot(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe
+        parts = []
+        filled = sheet.stage_readings("strike_water", "volume")
+        if filled:
+            reading = filled[0]
+            value, shown = self.volume(reading.value, reading.unit)
+            sentence = (f'{esc(reading.vessel)} filled with {value:.1f} {esc(shown)} at {stage("HLT water prep")}, '
+                        f'{hm(reading.t)}')
+            sentence += (f", at {self.temp(reading.temp, 0, reading.series)}." if reading.temp is not None
+                         else "; its temperature wasn't logged then.")
+            parts.append(sentence)
+        recorded = [
+            f'{esc(self.amount(entry))} {esc(text(entry.data.get("name")))} at '
+            + (f'{stage(STAGES[entry.data["measurement_stage"]])}, ' if entry.data.get("measurement_stage") in STAGES
+               else "") + hm(entry.t)
+            for entry in sheet.additions if entry.data.get("addition_type") == "water"
+        ]
+        if recipe is None:
+            planned_text = "not in the recipe file"
+        else:
+            planned = [" ".join(part for part in (sheet.misc_amount(misc), misc["name"]) if part)
+                       for misc in recipe["miscs"] if misc["type"] == "water agent" and misc["name"]]
+            planned_text = f"planned in the recipe, {esc(joined(planned))}" if planned else "none planned in the recipe"
+        recorded_text = f"recorded, {joined(recorded)}" if recorded else "none recorded"
+        parts.append(f"Water treatment: {planned_text}, {recorded_text}.")
+        return " ".join(parts)
+
+    @staticmethod
+    def amount(entry) -> str:
+        """An addition's amount as saved: "3.00 oz", "1 tablet"."""
+        quantity = text(entry.data.get("quantity_input")).strip()
+        amount = number(entry.data.get("amount"))
+        written = text(entry.data.get("unit"))
+        if written.casefold() in {"tablet", "tablets"} and amount is not None:
+            return f"{trim(amount, 3)} tablet{'' if amount == 1 else 's'}"
+        return quantity or (f"{trim(amount, 3)} {written}".strip() if amount is not None else "")
+
+    # Schedules -------------------------------------------------------------------------------------------------
+
+    def recipe_text(self, step) -> str:
+        temp = None if step.target is None else self.target(step.target, step.vessel)
+        time = None if step.timer is None else f"{trim(step.timer)} min"
+        if step.is_mash_in:
+            return f"{temp}, then add the malt" if temp else "Add the malt"
+        if step.is_boil:
+            return "Boil" + (f", {temp}" if temp else "") + (f" · {time}" if time else "")
+        if step.is_sparge:
+            return "Sparge water" + (f" {temp}" if temp else "") + (f" · {time}" if time else "")
+        if step.is_message:
+            message = text(step.props.get("Notification")).strip()
+            message = re.sub(r"(\d+(?:\.\d+)?)\s*°?\s*([FC])\b", r"\1 °\2", message)
+            message = re.sub(r"\.\s+Then\b", ", then", message)
+            message = re.sub(r"\bCool down to\b", "Cool to", message)
+            return message.rstrip(". ")
+        return " · ".join(part for part in (temp, time) if part)
+
+    def result(self, step) -> str:
+        vessel, target = step.vessel, step.target
+        name = esc(step.vessel_name or (vessel.label if vessel else ""))
+        message = "CraftBeerPi only showed a message; it doesn't hold a temperature."
+        if step.first is None:
+            return message if step.is_message else "No temperatures logged."
+        symbol = degrees(vessel.unit)
+        ran = f"{name} {step.first:.0f} → {step.last:.0f} {symbol} while it ran"
+        if step.is_message:
+            words = f"{message} {ran}"
+            goal = re.search(r"(\d+(?:\.\d+)?)\s*°?\s*[FC]\b", text(step.props.get("Notification")))
+            if goal:
+                value = float(goal.group(1))
+                words += (f": {'still above' if step.last > value else 'down to'} {self.target(value, vessel)} when the "
+                          f"step ended, at {hm(step.end)}")
+            return words + "."
+        if target is None:
+            return f"No temperature target. {ran}."
+        if step.hit is None:
+            if not step.covered:
+                return (f"Not reached in the kept log: {name} {step.first:.0f} {symbol} from {hm(vessel.starts)}, when "
+                        "its log starts, to the end of the step.")
+            return f"Not reached: {ran}."
+        low, high, until = step.hold
+        reached = self.target(target, vessel)
+        if step.is_boil:
+            return (f"Reached {reached} after {span(step.start, step.hit)}, at {hm(step.hit)}; {low:.1f}–{high:.1f} "
+                    f"{symbol} for {span(step.hit, until)}, to {hm(until)}.")
+        words = (f"Reached {reached} after {span(step.start, step.hit)}; held {low:.1f}–{high:.1f} {symbol} for "
+                 f"{span(step.hit, until)}")
+        if step.end - until > 60:
+            words += (f", then {'fell' if step.last < target else 'rose'} to {self.temp(step.last, 0, vessel)} by the "
+                      "end of the step")
+        return words + "."
+
+    def step_row(self, step) -> str:
+        mark = check("Done") if step.status == "D" else unchecked("Not done")
+        took = (f"Still running at Close, after {span(step.start, step.end)}." if step.status == "A"
+                else f"Took {span(step.start, step.end)}.")
+        vessel = f'<span class="vs">{esc(step.vessel_name)}</span>' if step.vessel_name else ""
+        return (f'<tr class="stp"><td class="c">{mark}</td><th scope="row" class="t">{hm(step.start)}</th>'
+                f'<td class="w"><b>{step.n} {esc(step.name)}</b>{vessel}</td><td class="p">'
+                f'{esc(self.recipe_text(step))}</td><td class="nt"><span class="took">{took}</span> {self.result(step)}'
+                '</td></tr>')
+
+    def addition_row(self, item) -> str:
+        form = f' <span class="form">{esc(item["form"])}</span>' if item["form"] else ""
+        when = f'<span class="vs">{esc(item["when"])}</span>' if item["when"] else ""
+        if item["recorded"]:
+            mark = check("Recorded")
+            what = f'<td class="nt">Added {joined([self.added(entry) for entry in item["recorded"]])}</td>'
+        else:
+            mark, what = unchecked(), '<td class="nt none">Not recorded</td>'
+        time = hm(item["due"]) if item["due"] is not None else ""
+        return (f'<tr class="add"><td class="c">{mark}</td><th scope="row" class="t">{time}</th><td class="w">'
+                f'<b>{esc(item["name"])}</b>{form}</td><td class="p">{esc(item["plan"])}{when}</td>{what}</tr>')
+
+    def added(self, entry) -> str:
+        return f"{esc(self.amount(entry))} at {hm(entry.t)}"
+
+    def unmatched_row(self, entry) -> str:
+        note = "Not in the recipe" if self.sheet.recipe is not None else "Not in the recipe file"
+        return (f'<tr class="add"><td class="c">{check("Recorded")}</td><th scope="row" class="t">{hm(entry.t)}</th>'
+                f'<td class="w"><b>{esc(text(entry.data.get("name")))}</b></td><td class="p none">{note}</td>'
+                f'<td class="nt">Added {self.added(entry)}</td></tr>')
+
+    @staticmethod
+    def schedule(rows, foot) -> str:
+        head = ('<thead><tr><th scope="col" class="c"><span class="sr">Done or recorded</span>✓</th><th scope="col" '
+                'class="t">Time</th><th scope="col">Step or addition</th><th scope="col">Recipe</th><th scope="col">'
+                'What happened</th></tr></thead>')
+        return (f'<table class="sheet sched">{head}<tbody>{"".join(rows)}</tbody></table>'
+                + (f'<p class="foot">{foot}</p>' if foot else ""))
+
+    def in_boil(self, t) -> bool:
+        return self.sheet.boil is not None and t >= self.sheet.boil.start
+
+    def mash_schedule(self) -> str:
+        sheet, boil = self.sheet, self.sheet.boil
+        steps = [step for step in sheet.steps if boil is None or step.start < boil.start]
+        rows = [(step.start, 0, self.step_row(step)) for step in steps]
+        rows += [(entry.t, 1, self.unmatched_row(entry)) for entry in self.unmatched if not self.in_boil(entry.t)]
+        rows.sort(key=lambda row: (row[0], row[1]))
+        cells = [row[2] for row in rows] or [
+            '<tr><td colspan="5" class="nr">No recipe steps were recorded for this brew.</td></tr>']
+        foot = ""
+        if boil is not None and steps:
+            stopped = max(step.end for step in steps)
+            if boil.start - stopped > STEP_GAP_SECONDS:
+                foot = f"No step ran from {hm(stopped)} to {hm(boil.start)} ({span(stopped, boil.start)}), before the boil."
+        return box("Mash and sparge schedule", self.schedule(cells, foot), "✓ = CraftBeerPi marked it done",
+                   cls="mash-sched")
+
+    def boil_schedule(self) -> str:
+        sheet, recipe, boil = self.sheet, self.sheet.recipe, self.sheet.boil
+        rows = [] if boil is None else [(step.start, 0, self.step_row(step)) for step in sheet.steps
+                                         if step.start >= boil.start]
+        rows += [(item["due"] if item["due"] is not None else math.inf, 1, self.addition_row(item))
+                 for item in self.planned]
+        rows += [(entry.t, 1, self.unmatched_row(entry)) for entry in self.unmatched if self.in_boil(entry.t)]
+        rows.sort(key=lambda row: (row[0], row[1]))
+        cells = [row[2] for row in rows]
+        if recipe is None:
+            cells.append('<tr><td colspan="5" class="nr">Planned additions: not in the recipe file</td></tr>')
+        elif not cells:
+            cells.append('<tr><td colspan="5" class="nr">No boil step ran and no additions were planned.</td></tr>')
+        parts = []
+        if sheet.recipe_done is not None:
+            parts.append(f"Recipe finished at {hm(sheet.recipe_done)}.")
+        if recipe is not None and recipe["ibu"] is not None:
+            method = f" ({esc(recipe['ibu_method'])})" if recipe["ibu_method"] else ""
+            parts.append(f"Bitterness planned: {trim(recipe['ibu'])} IBU{method}.")
+        if any(item["use"] == "boil" and item["due"] is not None for item in self.planned):
+            parts.append("Addition times count down from when the kettle reached its boil temperature."
+                         if boil.hit is not None else "Addition times count down from the start of the boil step.")
+        return box("Boil schedule", self.schedule(cells, " ".join(parts)), "☐ = no addition recorded")
+
+    # Readings tables -------------------------------------------------------------------------------------------
+
+    def readings_table(self, keys, phase) -> str:
+        sheet, body = self.sheet, []
+        for key in keys:
+            if key == NO_STAGE:
+                groups = [group for group in sheet.groups if group["no_stage"] and group["phase"] == phase]
+            else:
+                groups = [group for group in sheet.groups if not group["no_stage"] and group["key"] == key]
+                if not groups and key not in OLD_STAGES:
+                    body.append(f'<tbody class="empty"><tr><th scope="rowgroup" class="sg">{esc(STAGES[key])}</th>'
+                                '<td colspan="5" class="nr">Nothing recorded</td></tr></tbody>')
+            body.extend(self.group_rows(group) for group in groups)
+        head = ('<thead><tr><th scope="col" class="sg">Stage</th><th scope="col" class="t">Time</th><th scope="col" '
+                'class="n vt">Vessel temp</th><th scope="col" class="n vol">Volume <span class="u">'
+                f'{esc(sheet.volume_word)}</span></th><th scope="col" class="n g">Gravity</th><th scope="col" '
+                'class="n ph">pH</th></tr></thead>')
+        return f'<table class="sheet rd">{head}{"".join(body)}</table>'
+
+    def group_rows(self, group) -> str:
+        sheet, moments = self.sheet, group["moments"]
+        vessels = ", ".join(group["vessels"]) + (" · no stage chosen" if group["no_stage"] else "")
+        head = (f'<th scope="rowgroup" class="sg" rowspan="{len(moments)}">{esc(group["title"])}'
+                f'<span class="vs">{esc(vessels)}</span></th>')
+        lines = []
+        for index, moment in enumerate(moments):
+            cells = {"volume": "", "gravity": "", "ph": ""}
+            for reading in moment:
+                if reading.kind == "volume":
+                    shown = VOLUME_UNITS.get(reading.unit, reading.unit)
+                    cells["volume"] = (f"{reading.value:.1f}" if shown == sheet.volume_word
+                                       else f'{reading.value:.1f}<span class="u">{esc(shown)}</span>')
+                elif reading.kind == "ph":
+                    cells["ph"] = f"{reading.value:.2f}"
+                elif reading.unit == "brix":
+                    estimate = f' <span class="est">≈{reading.sg:.3f}</span>' if reading.sg is not None else ""
+                    cells["gravity"] = f'{reading.value:.1f}<span class="u">°Bx</span>{estimate}'
+                elif reading.unit == "plato":
+                    cells["gravity"] = f'{reading.value:.1f}<span class="u">°P</span>'
+                else:
+                    cells["gravity"] = f"{reading.value:.3f}"
+            first = moment[0]
+            temp = (f'{first.temp:.0f}<span class="u">{degrees(first.series.unit)}</span>' if first.temp is not None
+                    else none("not logged"))
+            lines.append(f'<tr>{head if index == 0 else ""}<th scope="row" class="t">{hm(first.t)}</th><td class="n vt">'
+                         f'{temp}</td><td class="n vol">{cells["volume"]}</td><td class="n g">{cells["gravity"]}</td>'
+                         f'<td class="n ph">{cells["ph"]}</td></tr>')
+        return f'<tbody>{"".join(lines)}</tbody>'
+
+    # Notes and the record --------------------------------------------------------------------------------------
+
+    def notes(self) -> str:
+        sheet = self.sheet
+        if not sheet.notes:
+            return box("Notes", '<p class="pad none">No notes were saved for this brew.</p>', cls="notes")
+        items = []
+        for entry in sheet.notes:
+            where = STAGES.get(entry.data.get("measurement_stage"))
+            if where is None:
+                step = sheet.step_at(entry.t)
+                where = f"At step {step.n}, {step.name}" if step else ""
+            label = f"{stage(where)} · " if where else ""
+            items.append(f'<p class="note">{label}{hm(entry.t)} · <span class="nx">'
+                         f'{esc(text(entry.data.get("text")).strip())}</span></p>')
+        return box("Notes", f'<div class="pad">{"".join(items)}</div>', cls="notes")
+
+    def about(self) -> str:
+        sheet = self.sheet
+        start = esc(clock_text(sheet.local(sheet.start_wall)))
+        if sheet.anchor_count:
+            times = (f"CraftBeerPi's clock, as h:mm from the start of the log (0:00 is {start}). BrewScribe lines your "
+                     "entries up with it using the moments both saw each step change.")
+        else:
+            times = (f"h:mm from the start of the log (0:00 is {start}). BrewScribe saw no step change, so it takes "
+                     "CraftBeerPi's clock to be its own.")
+        replaced, withdrawn = sheet.corrections()
+        if not replaced and not withdrawn:
+            corrections = "None."
+        else:
+            parts = []
+            if replaced:
+                parts.append(f"{replaced} {'entry was' if replaced == 1 else 'entries were'} corrected")
+            if withdrawn:
+                parts.append(f"{withdrawn} withdrawn" if replaced
+                             else f"{withdrawn} {'entry was' if withdrawn == 1 else 'entries were'} withdrawn")
+            corrections = " and ".join(parts) + ". This sheet shows the latest values; the entry log keeps every version."
+        count = len(sheet.entries)
+        late = sum(entry.received is not None and entry.received > sheet.close_wall + 1 for entry in sheet.entries)
+        noun = "entry" if count == 1 else "entries"
+        included = (f"All {count} {noun} BrewScribe had received when the brew was closed." if not late else
+                    f"All {count} {noun} BrewScribe had received when this sheet was made, {late} of them after the "
+                    "brew was closed.")
+        facts = [
+            ("Times", times),
+            ("Temperatures", self.temperature_source()),
+            ("Targets", self.targets_source()),
+            ("Corrections", corrections),
+            ("Included", included),
+            ("Download", 'The ZIP holds summary.json, events.csv, <a href="temperatures.csv">temperatures.csv</a> '
+                         "(every logged temperature, as CraftBeerPi wrote it) and clock-observations.json."),
+        ]
+        listed = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in facts)
+        return box("About this record", f'<dl class="facts">{listed}</dl>{self.entry_log()}', cls="about")
+
+    def temperature_source(self) -> str:
+        sheet = self.sheet
+        if not sheet.vessels:
+            manifest = sheet.summary.get("temperatures")
+            if isinstance(manifest, dict) and manifest.get("temperature_status") == "not_configured":
+                return "None: no temperature logs were chosen for this brew."
+            return "None: no temperature logs were copied for this brew."
+        starts = ", ".join(f"{esc(vessel.label)} from {hm(vessel.starts)}" if vessel.starts is not None
+                           else f"{esc(vessel.label)}, none" for vessel in sheet.vessels)
+        return (f"CraftBeerPi's own sensor logs, copied when the brew was closed: {starts}. Each line passes through "
+                "every logged reading; where one screen column holds several, its first, lowest, highest and last are "
+                "drawn.")
+
+    def targets_source(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe
+        if recipe is not None:
+            dated = f" (dated {esc(recipe['date'])})" if recipe["date"] else ""
+            words = f"From beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from{dated}."
+            if sheet.recipe_origin == "snapshot":
+                return f"{words} BrewScribe kept a copy of it when the brew started."
+            return (f"{words} BrewScribe kept no copy when this brew started, so this is the recipe file CraftBeerPi "
+                    "has now; its recipe has the same name.")
+        if not sheet.recipe_names:
+            return "None: this brew didn't follow a CraftBeerPi recipe."
+        if sheet.recipe_origin == "snapshot":
+            return ("None: the copy of beer.xml BrewScribe kept when the brew started " +
+                    ("is for another recipe." if sheet.recipe_file_readable else "couldn't be read."))
+        if not sheet.recipe_file_given:
+            return "None: BrewScribe kept no copy of beer.xml when this brew started, and CraftBeerPi has none now."
+        return ("None: BrewScribe kept no copy of beer.xml when this brew started, and CraftBeerPi's file is now " +
+                ("for another recipe." if sheet.recipe_file_readable else "unreadable."))
+
+    def entry_log(self) -> str:
+        sheet, rows = self.sheet, []
+        by_id = {entry.entry_id: entry for entry in sheet.entries}
+        first_day = sheet.local(sheet.start_wall)
+
+        def numbered(entry_id):
+            entry = by_id.get(entry_id)
+            return f"#{entry.sequence}" if entry is not None and entry.sequence is not None else "an entry not in this log"
+
+        for entry in sheet.entries:
+            what = self.entry_text(entry, numbered)
+            fate = sheet.gone.get(entry.entry_id)
+            if fate:
+                what += f" (replaced by {numbered(fate[1])})" if fate[0] == "replaced" else \
+                    f" (withdrawn by {numbered(fate[1])})"
+            t = sheet.at_brew_time(entry)
+            moment = sheet.local(entry.wall) if entry.wall is not None else None
+            wall = clock_text(moment)
+            if moment is not None and first_day is not None and moment.date() != first_day.date():
+                wall = f"{weekday_text(moment)} {wall}"
+            sequence = f"#{entry.sequence}" if entry.sequence is not None else ""
+            rows.append(f'<tr><td class="n">{sequence}</td><td class="n">{hm(t) if t is not None else ""}</td>'
+                        f'<td class="n">{esc(wall)}</td><td>{what}</td></tr>')
+        count = len(sheet.entries)
+        return ('<details class="entries"><summary>Entry log: all '
+                f'{count} {"entry" if count == 1 else "entries"} in the order they were saved</summary>'
+                '<table class="sheet log"><thead><tr><th scope="col" class="n">Entry</th><th scope="col" class="n">'
+                'Time</th><th scope="col" class="n">Your clock</th><th scope="col">What</th></tr></thead>'
+                f'<tbody>{"".join(rows)}</tbody></table></details>')
+
+    def entry_text(self, entry, numbered) -> str:
+        """What was saved, in a few words, escaped."""
+        data, kind = entry.data, entry.kind
+        where = STAGES.get(data.get("measurement_stage"), "no stage")
+        vessel = text(data.get("vessel")).strip()
+        corrects = f" (corrects {numbered(data['replaces'])})" if data.get("replaces") else ""
+        if kind in {"volume", "gravity", "ph"}:
+            value = number(data.get("value"))
+            if value is None:
+                reading = "A reading with no number"
+            elif kind == "volume":
+                reading = f"{value:.1f} {VOLUME_UNITS.get(text(data.get('unit')), text(data.get('unit')))}"
+            elif kind == "ph":
+                reading = f"pH {value:.2f}"
+            elif data.get("scale") == "sg":
+                reading = f"{value:.3f}"
+            else:
+                reading = f"{value:.1f} {GRAVITY_UNITS.get(text(data.get('scale')), text(data.get('scale')))}"
+            return esc(" · ".join(part for part in (reading.strip(), vessel, where) if part)) + corrects
+        if kind == "addition":
+            title = ADDITION_TYPES.get(data.get("addition_type"), "Addition")
+            words = f"{title}: {self.amount(entry)} {text(data.get('name'))}".strip()
+            return esc(" · ".join(part for part in (words, vessel) if part)) + corrects
+        if kind == "note":
+            return esc(f"Note: {text(data.get('text')).strip()}") + corrects
+        if kind == "withdrawal":
+            targets = data.get("withdraws") if isinstance(data.get("withdraws"), list) else []
+            return "Took back " + (joined([numbered(target) for target in targets]) if targets else "nothing")
+        if kind == "lifecycle":
+            return esc(LIFECYCLE.get(data.get("action") or data.get("event"), "Brew log activity"))
+        if kind == "step":
+            event = data.get("event")
+            if event == "step_state_observed" and isinstance(data.get("step"), dict):
+                step = data["step"]
+                found = next((item for item in self.sheet.steps if item.step_id == step.get("id")), None)
+                label = f"Step {found.n} " if found is not None else "Step "
+                return esc(f"{label}{text(step.get('name'))} {STEP_WORDS.get(step.get('status'), 'changed')}")
+            if event == "recipe_link_confirmed":
+                recipe = data.get("recipe") if isinstance(data.get("recipe"), dict) else {}
+                return esc(f"Following recipe: {text(recipe.get('name')) or 'Unnamed recipe'}")
+            if event == "recipe_link_removed":
+                name = text(data.get("recipe_name"))
+                return esc(f"Stopped following {name}" if name else "Stopped following the recipe")
+            return {
+                "recipe_observed": "Recipe read from CraftBeerPi", "recipe_complete_observed": "Recipe finished",
+                "checkpoint_dismissal_received": "Reminder dismissed",
+            }.get(event, "Recipe activity")
+        return "Equipment activity" if kind == "equipment" else "Other activity"
+
+    # The page --------------------------------------------------------------------------------------------------
+
+    def body(self) -> str:
+        return "".join([
+            self.header(),
+            self.targets(),
+            self.timeline(),
+            f'<div class="phase">{self.malt()}{self.liquor()}{self.mash_schedule()}'
+            f'{box("Mash readings", self.readings_table(MASH_STAGES, "mash"), cls="mash-read")}</div>',
+            f'<div class="row2">{self.boil_schedule()}<div class="stack">'
+            f'{box("Kettle boil", self.readings_table(BOIL_STAGES, "boil"))}'
+            f'{box("Knock out", self.readings_table(KNOCK_OUT_STAGES, "knock_out"), "into the fermenter")}'
+            "</div></div>",
+            self.notes(),
+            self.about(),
+        ])
+
+
+def fonts() -> str:
+    folder = files(__package__).joinpath("web").joinpath("fonts")
+    faces = []
+    for family, weight, name in FONT_FACES:
+        data = base64.b64encode(folder.joinpath(f"{name}.woff2").read_bytes()).decode("ascii")
+        faces.append(f"@font-face{{font-family:'{family}';font-style:normal;font-weight:{weight};font-display:swap;"
+                     f"src:url(data:font/woff2;base64,{data}) format('woff2')}}")
+    return "\n".join(faces)
+
+
+def document(name: str, day_id: str, version: str, body: str) -> str:
+    css = files(__package__).joinpath("report.css").read_text(encoding="utf-8")
     return (
-        '<section aria-labelledby="recipe-reference-heading"><h2 id="recipe-reference-heading">Recipe reference values</h2>'
-        "<p>Planned values from saved recipe metadata, not actual readings or recorded additions. "
-        "Missing values are not assumed. No salt dose, measured water composition or completed stage is inferred.</p>"
-        + "".join(sections) + "</section>"
+        '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}">\n'
+        f'<title>{esc(name)} · brew log · BrewScribe</title>\n<style>\n{fonts()}\n{css}</style></head>\n'
+        f'<body>\n<main data-brewscribe-report="1" data-day-id="{esc(day_id)}">\n{body}\n'
+        f'<footer class="sheet-foot">BrewScribe {esc(version)} · brew log</footer>\n</main>\n</body></html>\n'
     )
 
 
-STYLES = """
-*{box-sizing:border-box}body{font:16px/1.55 system-ui,sans-serif;color:#202936;background:#f6f7f9;margin:0}
-main{max-width:1100px;margin:2rem auto;padding:0 1rem}h1{font-size:2rem;line-height:1.2}
-h2{font-size:1.4rem;margin-top:2rem}h3{font-size:1.1rem;margin:.25rem 0}
-p{margin:.5rem 0}header,section,aside,footer{min-width:0}header{margin-bottom:1.5rem}
-dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.5rem 1rem}
-dt{font-weight:600}dd{margin:0}.timeline{list-style:none;padding:0}
-.entry,.calculation,.recipe-reference{background:white;border:1px solid #d5dbe3;border-radius:12px;padding:1rem;margin:1rem 0}
-.eyebrow,.event-time{font-size:.875rem;color:#48576a}.reading{font-size:1.15rem;font-weight:600}
-.entry.superseded{background:#f3f5f8}.entry.superseded .reading{text-decoration:line-through;color:#48576a}
-aside{border-left:4px solid #8a6413;background:#fff3cd;padding:1rem}aside h2{margin-top:0}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.875rem}
-details{margin:1rem 0}summary{cursor:pointer;font-weight:600}
-a{color:#175ba4;display:inline-flex;align-items:center;min-height:44px}a:focus-visible,summary:focus-visible{outline:3px solid #175ba4;outline-offset:3px}
-p,li,dd,h1,h2,h3,a{overflow-wrap:anywhere}table{border-collapse:collapse;width:100%}
-td,th{border:1px solid #ccc;padding:.5rem;text-align:left;overflow-wrap:anywhere}
-footer{border-top:1px solid #d5dbe3;margin-top:2rem;padding-top:1rem}
-.report-navigation{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.5rem 0}
-.report-navigation a{display:inline-flex;align-items:center;min-height:44px;padding:.5rem .85rem;
-background:white;border:1px solid #d5dbe3;border-radius:8px;text-decoration:none}
-.reading-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
-.reading-card{background:white;border:1px solid #d5dbe3;border-radius:12px;padding:1rem;min-width:0}
-.reading-card .reading{font-size:1.3rem}.reading-card p{overflow-wrap:anywhere}
-@media(max-width:720px){.reading-overview{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:480px){main{margin:1rem auto}dl{grid-template-columns:minmax(0,1fr);gap:.25rem}
-dd{margin-bottom:.75rem}.entry,.calculation,.recipe-reference{padding:.75rem}}
-@media print{body{background:white}main{max-width:none;margin:0}.entry{break-inside:avoid}}
-"""
+def render_report(summary, zone, temperatures=None, boundaries=None, recipe_xml=None, recipe_origin=None,
+                  leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES) -> str:
+    """The log sheet as one HTML page. temperatures is the archived CSV's path, boundaries the day's
+    temperature-log boundaries, and recipe_xml the recipe file's bytes; recipe_origin says whether that file is
+    the copy kept when the brew started ("snapshot") or CraftBeerPi's file as it is now ("current")."""
+    sheet = build(summary, zone, temperatures, boundaries, recipe_xml, recipe_origin, leave_out_quiet)
+    return document(sheet.name, sheet.day_id, sheet.version, Page(sheet).body())
 
 
-def render_report(summary, temperature_graphs, zone=None):
-    zone = display_zone(summary.get("display_time_zone", "UTC")) if zone is None else zone
-    day = summary["day"]
-    lifecycle = {
-        entry["data"].get("action") or entry["data"].get("event"): entry for entry in summary["entries"]
-        if entry["kind"] == "lifecycle"
-    }
-
-    def day_time(event, key):
-        entry = lifecycle.get(event)
-        return _time(entry, zone) if entry else (
-            display_timestamp(day.get(key), zone) + " — clock quality unknown."
-        )
-
-    warnings = "".join(f"<li>{_escape(warning)}</li>" for warning in summary["warnings"])
-    warning_block = f'<aside aria-label="Record warnings"><ul>{warnings}</ul></aside>' if warnings else ""
-    status = {
-        "complete": "Complete", "partial": "Partial",
-        "unavailable": "Unavailable", "not_configured": "Not configured",
-        "recovered_unverified": "Recovered; completeness unverified",
-    }.get(summary["temperatures"]["temperature_status"], "Unknown")
-    raw = json.dumps(summary, ensure_ascii=False, allow_nan=False, indent=2)
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
-        f"<title>BrewScribe — {_escape(day['name'])}</title>"
-        f"<style>{STYLES}{GRAPH_STYLES}</style></head><body>"
-        f'<main data-brewscribe-report="1" data-day-id="{_escape(day["day_id"])}">'
-        f'<header><p class="eyebrow">BrewScribe · Finished brew log</p><h1>{_escape(day["name"])}</h1>'
-        f'<p>Recorded start: {_escape(day_time("started", "started_at"))}</p></header>'
-        f'{_reading_overview(summary)}'
-        f'{warning_block}'
-        '<details class="report-details"><summary>Times, archive status and record limits</summary>'
-        f'<p>Display time zone: <strong>{_escape(summary.get("display_time_zone", "UTC"))}</strong>. '
-        "Event times include their UTC offset. Archived temperature timestamps remain exactly as logged.</p>"
-        f'<dl><dt>Started</dt><dd>{_escape(day_time("started", "started_at"))}</dd>'
-        f'<dt>Closed</dt><dd>{_escape(day_time("finished", "finished_at"))}</dd>'
-        f'<dt>Temperature archive</dt><dd>{_escape(status)} · '
-        f'{_escape(summary["temperatures"]["point_count"])} numeric points</dd></dl>'
-        f'<h2>Record limits and warnings</h2><p>{_escape(summary["scope"])}</p><p>Receipt order is upload order, not necessarily event-time order. '
-        "Display values are rounded for reading; saved numeric values, timestamps and clock provenance remain in the data files. "
-        "Typed trailing zeros in readings are not retained.</p></details>"
-        '<nav class="report-navigation" aria-label="Report sections">'
-        '<a href="#reading-overview">Readings</a><a href="#temperature-history">Temperatures</a>'
-        '<a href="#calculations-heading">Calculations</a><a href="#entries-heading">Brew-day entries</a></nav>'
-        f'<section id="temperature-history">{temperature_graphs}</section>'
-        f'{_recipe_references(summary)}'
-        '<section aria-labelledby="entries-heading"><h2 id="entries-heading">Brew-day entries in receipt order</h2>'
-        f'{_timeline(summary, zone)}</section>'
-        '<section aria-labelledby="calculations-heading"><h2 id="calculations-heading">Calculations</h2>'
-        f'{_calculations(summary)}</section>'
-        '<footer><h2>Original data and downloads</h2><p>This report works offline without scripts or network access.</p>'
-        '<p>The downloaded ZIP includes <code>summary.json</code> (full summary), '
-        '<code>events.csv</code> (entries), <code>temperatures.csv</code> (archived temperatures) '
-        'and <code>clock-observations.json</code> (clock observations).</p>'
-        '<details class="raw-details"><summary>Original entries, IDs and clock provenance</summary>'
-        f"<pre>{_escape(raw)}</pre></details></footer></main></body></html>"
-    )
+def render_plain_report(summary) -> str:
+    """A page that always renders, for a brew whose log sheet can't be drawn, so its ZIP still downloads."""
+    day = summary.get("day") if isinstance(summary, dict) and isinstance(summary.get("day"), dict) else {}
+    name = text(day.get("name")) or "Brew day"
+    body = (f'<header class="sheet-head"><div class="fl big"><span class="lab">Name</span><h1 class="val">{esc(name)}'
+            '</h1></div></header><p class="simnote">This log sheet couldn\'t be drawn. The ZIP download holds every '
+            'entry and logged temperature.</p>')
+    version = text(summary.get("brewscribe_version")) if isinstance(summary, dict) else ""
+    return document(name, text(day.get("day_id")), version, body)

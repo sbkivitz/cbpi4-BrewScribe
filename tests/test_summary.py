@@ -71,10 +71,12 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(view.cache_control, "no-store")
         self.assertIn("frame-ancestors 'self'", view.content_security_policy)
         self.assertIn("default-src 'none'", view.content_security_policy)
+        self.assertIn("font-src data:", view.content_security_policy)
         download = self.summaries.download(self.day_id, "America/Los_Angeles")
         with zipfile.ZipFile(download.path) as bundle:
             self.assertEqual(view.content, bundle.read("summary.html"))
-        self.assertIn(b"America/Los_Angeles", view.content)
+        self.assertIn(b"Sun 25 Oct 2026", view.content)
+        self.assertIn(b"12:00 PM", view.content)
         self.assertNotIn(b"<script", view.content.lower())
         self.assertEqual(before, self.store.snapshot(self.day_id, include_clock_observations=True))
 
@@ -451,7 +453,7 @@ class SummaryTests(unittest.TestCase):
         for data in files.values():
             self.assertNotIn(str(self.root).encode(), data)
         self.assertIn(b"1970-01-01", files["summary.json"])
-        self.assertIn(b"Record limits and warnings", files["summary.html"])
+        self.assertIn(b"About this record", files["summary.html"])
 
     def test_missing_source_configuration_is_explicit_not_a_fake_complete_temperature_archive(self):
         self.close()
@@ -660,11 +662,12 @@ class SummaryTests(unittest.TestCase):
         self.assertNotIn("America", local.path.name)
         self.assertRegex(local.path.name, r"-tz-[a-f0-9]{64}\.zip$")
         self.assertEqual(utc.path.read_bytes(), original)
-        for zone, download in (("UTC", utc), ("America/Los_Angeles", local), ("Europe/London", other)):
+        for zone, download, opened in (("UTC", utc, b"7:00 PM"), ("America/Los_Angeles", local, b"12:00 PM"),
+                                       ("Europe/London", other, b"7:00 PM")):
             self.assertEqual(self.summaries.download(self.day_id, zone).path, download.path)
             with zipfile.ZipFile(download.path) as bundle:
                 self.assertEqual(json.loads(bundle.read("summary.json"))["display_time_zone"], zone)
-                self.assertIn(zone.encode(), bundle.read("summary.html"))
+                self.assertIn(b"Log open</span><span class=\"val\">" + opened, bundle.read("summary.html"))
         with zipfile.ZipFile(utc.path) as first, zipfile.ZipFile(local.path) as second:
             for name in ("temperatures.csv", "events.csv", "clock-observations.json"):
                 self.assertEqual(first.read(name), second.read(name))
@@ -714,6 +717,58 @@ class SummaryTests(unittest.TestCase):
             same = self.summaries.download(self.day_id)
         self.assertEqual(cached.path, same.path)
         self.assertEqual(same.path.read_bytes(), b"An already-issued legacy ZIP is never rewritten")
+
+
+class RecipeSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.upload = self.root / "upload" / "beer.xml"
+        self.upload.parent.mkdir()
+        self.upload.write_bytes(b"<RECIPES><RECIPE><NAME>First recipe</NAME><IBU>30.0 IBUs</IBU></RECIPE></RECIPES>")
+        self.store = BrewDayStore(self.root / "brewday.sqlite3")
+        self.summaries = SummaryManager(self.store, self.root / "archives", recipe_file=self.upload)
+
+    def kept(self, day_id):
+        return self.root / "archives" / day_id / "recipe.xml"
+
+    def start(self):
+        return self.summaries.start_day(day_id=str(uuid4()), started_at="2026-10-25T19:00:00Z")
+
+    def test_the_recipe_file_is_kept_once_when_the_brew_starts_and_its_report_uses_that_copy(self):
+        day = self.start()
+        original = self.upload.read_bytes()
+        self.assertEqual(self.kept(day.day_id).read_bytes(), original)
+        self.upload.write_bytes(b"<RECIPES><RECIPE><NAME>Second recipe</NAME></RECIPE></RECIPES>")
+        self.assertEqual(self.summaries.start_day(day_id=day.day_id, started_at="2026-10-25T19:00:00Z"), day)
+        self.assertEqual(self.kept(day.day_id).read_bytes(), original)
+        self.assertEqual([path.name for path in self.kept(day.day_id).parent.iterdir()], ["recipe.xml"])
+        self.store.observe_recipe({"name": "First recipe", "steps": []})
+        self.summaries.finish_day(day.day_id, "manual")
+        with zipfile.ZipFile(self.summaries.download(day.day_id).path) as bundle:
+            page = bundle.read("summary.html").decode()
+            self.assertNotIn("recipe.xml", bundle.namelist())
+        self.assertIn("BrewScribe kept a copy of it when the brew started.", page)
+        self.assertIn('30.0<span class="u">IBU</span>', page)
+
+    def test_a_missing_or_oversized_recipe_file_or_a_failed_copy_never_stops_a_start(self):
+        self.upload.unlink()
+        day = self.start()
+        self.assertFalse(self.kept(day.day_id).exists())
+        self.store.finish_day(day.day_id)
+        self.upload.write_bytes(b"<RECIPES>" + b" " * (2 * 1024 * 1024) + b"</RECIPES>")
+        with self.assertLogs("cbpi4_BrewScribe.summary", level="WARNING"):
+            day = self.start()
+        self.assertFalse(self.kept(day.day_id).exists())
+        self.store.finish_day(day.day_id)
+        self.upload.write_bytes(b"<RECIPES/>")
+        with patch("cbpi4_BrewScribe.summary.os.replace", side_effect=OSError("disk full")), \
+                self.assertLogs("cbpi4_BrewScribe.summary", level="ERROR"):
+            day = self.start()
+        self.assertEqual(self.store.get_day(day.day_id).status, "active")
+        self.assertFalse(self.kept(day.day_id).exists())
+        self.assertEqual(list(self.kept(day.day_id).parent.iterdir()), [])
 
 
 if __name__ == "__main__":

@@ -30,6 +30,13 @@ colors:
   run: "#3ddc6f"
   lamp-off: "#3a4856"
   stale: "#6b7785"
+  faint-line: "#223140"
+  graph-edge: "#1a2530"
+  grid: "#16202a"
+  measured: "#ff4b3e"
+  no-log: "#22303d"
+  hatch-dark: "#0b1117"
+  hatch-light: "#1b2733"
 typography:
   display:
     fontFamily: '"Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Segoe UI", sans-serif'
@@ -198,6 +205,8 @@ It does not authorize installation or claim an approved visual composition.
   additions, each with **Change**. pH and gravity are saved in the stage's
   vessel.
 - Slider handles show before there's a reading, not only after a click.
+- The finished-brew report is the brewer's log sheet, filled in, never a list
+  of saves. It is dark on screen and white paper when printed.
 
 ## Colors
 
@@ -242,7 +251,8 @@ black input faces, amber for attention and red for errors.
   text.
 - **Green only means "nothing waiting in Brew Day":** the Brew Day button with
   no alarms, in Brew Day's all-clear colours (`ok-bg`, `ok-ink`, its tick in
-  Brew Day's running green `run`), edged in `ok-line`. Nothing else is green.
+  Brew Day's running green `run`), edged in `ok-line`. Nothing else is green,
+  except the recipe targets in the finished-brew report's graphs and key.
 - **Grey with a dashed edge means "can't see Brew Day":** the Brew Day button
   on Brew Day's unlit-lamp grey (`lamp-off`), edged in its `stale` grey.
 - Every colour has words and a shape with it, for colour-blind eyes and glare.
@@ -507,6 +517,8 @@ wrong with the logs (no log file, an unknown unit) stays amber.
 ("Mash Tun · °F · log file found · start of this brew already deleted"), and
 says how to keep more: raise "Old log files kept" (SENSOR_LOG_BACKUP_COUNT) in
 CraftBeerPi's settings.
+The finished-brew report uses the same words in the past tense, with each
+log's start time.
 
 ### Notes
 
@@ -528,6 +540,112 @@ sits at the far end of the save row, away from Save. For 10 seconds after a
 clear, **Undo clear** takes its place: there's nothing left to clear, and typing
 again brings Clear back. Short phone states remain intact rather than breaking
 inside a word.
+
+### Finished-brew report
+
+The report is the brewer's brew log sheet, filled in: planned beside brewed, a
+timeline of the key readings over continuous vessel temperature lines, then
+the rest in brewing order. It is one HTML file with its styles, graphs and
+fonts inside it, and no scripts (`cbpi4_BrewScribe/report.py`, styles in
+`report.css`). On screen it uses the dark palette below, like the rest of the
+app. Printed, it is always the white paper sheet, whichever screen it was
+printed from. Layout, type and wording are the same in both; only the colours
+change.
+
+**Page order:** the header's form fields; the simulator note (only when
+CraftBeerPi's clock ran more than 5 % off real time); **Targets**; **Timeline
+and temperatures**; **Malt and adjuncts**, **Liquor**, **Mash and sparge
+schedule**, **Mash readings**; **Boil schedule**, **Kettle boil**, **Knock
+out**; **Notes**; **About this record**, ending with the collapsed entry log;
+the footer "BrewScribe <version> · brew log". Wider than 1100px, malt, liquor,
+the mash schedule and mash readings interlock in two columns, and so do the
+boil schedule, kettle boil and knock out. At 1100px and narrower everything is
+one column, and the targets go 2 across. At 760px and narrower the header goes
+2 across and step names leave the ribbon. At 640px and narrower (phones) the
+targets stack Planned above Brewed, cards go two across without leaders,
+schedules become short lines, graphs are 6.5rem tall and the axis shows every
+other tick. Nothing scrolls sideways from 334px up.
+
+**Colours.** The paper colours are the defaults; the dark ones replace them
+only inside `@media screen`, so a printout never sees them. The seven palette
+colours from `faint-line` to `hatch-light` exist for the report.
+
+| What | Screen (dark) | Print (paper) |
+| --- | --- | --- |
+| Page | `paper` #0f161d | #ffffff |
+| Text | `ink` #e8eef3 | #14202b |
+| Secondary text | `muted` #b6c3cf | #3d4a57 |
+| Grey text: units, "Not recorded" | `placeholder` #8b9cad | #5a6774 |
+| Box rules (1.5px) and card edges | `control-line` #6f8194 | #2b3a48 |
+| Table rules | `line` #2a3b4b | #b4bec8 |
+| Faint rules | `faint-line` #223140 | #dfe5ea |
+| Box heading bars | `surface-muted` #1e2b37 | #e4eaf0 |
+| Table header rows | `surface` #17212b | #eef2f6 |
+| Cards | `surface` #17212b | #ffffff |
+| Shading behind the simulator note and step boxes | `surface` #17212b | #f5f7f9, every other step box #eef2f6 |
+| Graph windows | `face` #030609 | #ffffff |
+| Graph window edge | `graph-edge` #1a2530 | #8d99a6 |
+| Grid lines | `grid` #16202a | #e3e8ed |
+| Measured temperature | `measured` #ff4b3e | #c62828 |
+| Recipe target | `run` #3ddc6f | #2e7d32 |
+| Boil point, dashed | `placeholder` #8b9cad | #5a6774 |
+| Step lines, dashed | `control-line` #6f8194 | #9aa6b2 |
+| Leaders from cards | `placeholder` #8b9cad | #3d4a57 |
+| Reading dots | `ink` #e8eef3 | #14202b |
+| "No log" | `no-log` #22303d | #e6eaee |
+| "Left out" hatching | `hatch-dark` #0b1117 and `hatch-light` #1b2733 | #ffffff and #dde3e9 |
+| Entry log link | `accent` #8cc2ff | none: the entry log doesn't print |
+
+The dark measured red and target green are the red and green CraftBeerPi's
+brew-day screen uses for measured and set temperatures.
+
+- **Red for measured, green for targets,** in the graphs and the key only,
+  with a grey dashed line for the boil point. Differences ("7.1 gal under") are
+  in the ordinary text colour. Nothing on the report is amber: nothing needs
+  doing once the brew is finished. The only blue is the entry log link.
+- **Boxes:** a 1.5px rule all round and a shaded heading bar in Barlow
+  Condensed 700 capitals (1.05rem, letter-spacing .08em), with an optional
+  plain aside on the right. No side stripes, and no small label above a
+  heading.
+- **Header:** form fields, small capital labels left of the filled-in values,
+  each on a ruled line, as on the paper sheets.
+- **Graphs** go in brewing order, by the role of the recipe steps that control
+  each vessel: the liquor vessel (a sparge step's), the mash vessel (mash-in
+  and mash steps), the boil vessel (the boil step, and the whirlpool and
+  message steps after it), then any others in the manifest's order. On the
+  simulators that is HLT, Mash Tun, Boil Kettle.
+- **Hatched** means "Left out": a quiet stretch taken out of the graphs. **Grey**
+  means "No log": no log rows there.
+- **≈** marks an SG worked out from refractometer Brix, explained once under
+  the graphs.
+- **"Nothing recorded"** stands in place, in grey, wherever a stage or step
+  has nothing saved, so the gap shows where it happened.
+- **Type:** Barlow for text, Barlow Condensed for labels, headings and figures,
+  embedded as `data:` URLs (the page's policy is `default-src 'none';
+  style-src 'unsafe-inline'; font-src data:`). Figures use tabular numbers.
+  The smallest text is .75rem on screen and 7.5pt in print.
+- **Print:** Letter, 12mm margins, root font 13.5px, the one-column layout.
+  The timeline starts a new page and its cards, graphs and axis never split;
+  headings stay with what follows; small boxes don't split; schedules split
+  only between rows. The entry log is hidden. `html` gets
+  `print-color-adjust: exact` (and `-webkit-print-color-adjust: exact`), which
+  every element inherits, so a printout looks the same whatever the browser's
+  "Background graphics" setting.
+- **Quiet stretches:** one setting, `LEAVE_OUT_QUIET_STRETCHES` in
+  `report_data.py`. On, the default, quiet stretches are left out and hatched.
+  Off, the graphs show the whole log on one scale, with nothing hatched.
+
+#### How the derived numbers are worked out
+
+These rules keep the numbers the same from build to build:
+
+- Reached means within 0.5 °F of the target.
+- Held means within 2 °F, until the vessel has been outside that range for 2
+  minutes.
+- Quiet stretches over 2 hours are left out and hatched, keeping 15 minutes on
+  each side. One setting shows the whole log instead.
+- Times are rounded down to the minute, and durations are differences of those
+  times.
 
 ## Do's and Don'ts
 

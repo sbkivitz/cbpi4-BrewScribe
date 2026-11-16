@@ -6,7 +6,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from cbpi4_BrewScribe.calculations import refractometer_estimate
-from cbpi4_BrewScribe.report import render_report
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore, superseded_entries
 from cbpi4_BrewScribe.summary import SummaryManager
@@ -71,22 +70,25 @@ class ManualMeasurementTests(unittest.TestCase):
         self.assertEqual(len(self.store.entries(self.day.day_id)), 2)
 
     def test_the_report_keeps_taken_back_entries_but_reads_only_the_ones_that_stand(self):
-        ph, wrong = self.entry("ph", value=5.42), self.entry("ph", value=4.2)
+        ph, wrong = self.entry("ph", value=5.42, measurement_stage="mash_start"), self.entry("ph", value=4.2)
         self.service.handle("POST", self.target, {"entries": [ph, wrong]})
         self.service.handle("POST", self.target, {"entries": [
-            self.entry("ph", value=5.24, replaces=ph["entry_id"]), self.withdrawal(wrong["entry_id"]),
+            self.entry("ph", value=5.24, measurement_stage="mash_start", replaces=ph["entry_id"]),
+            self.withdrawal(wrong["entry_id"]),
         ]})
         self.service.summaries.finish_day(self.day.day_id, "manual")
         with zipfile.ZipFile(self.service.summaries.download(self.day.day_id).path) as archive:
-            summary = json.loads(archive.read("summary.json"))
-        page = render_report(summary, "")
-        overview = page[page.index('id="reading-overview"'):page.index("</section>", page.index('id="reading-overview"'))]
-        self.assertIn("5.24", overview)
-        self.assertNotIn("5.42", overview)
-        self.assertIn("Replaced by the correction at receipt #", page)
-        self.assertIn("Withdrawn at receipt #", page)
-        self.assertIn("Entries withdrawn", page)
-        self.assertEqual(page.count('class="entry superseded"'), 2)
+            page = archive.read("summary.html").decode()
+        sheet, log = page.split('<details class="entries">')
+        self.assertIn('<td class="n ph">5.24</td>', sheet)
+        self.assertNotIn("5.42", sheet)
+        self.assertNotIn("4.20", sheet)
+        self.assertIn("1 entry was corrected and 1 withdrawn. This sheet shows the latest values; the entry log keeps "
+                      "every version.", sheet)
+        self.assertRegex(log, r"pH 5\.42 · Mash Tun · Early mash \(replaced by #\d+\)")
+        self.assertRegex(log, r"pH 4\.20 · Mash Tun · no stage \(withdrawn by #\d+\)")
+        self.assertRegex(log, r"pH 5\.24 · Mash Tun · Early mash \(corrects #\d+\)")
+        self.assertRegex(log, r"Took back #\d+")
 
     def test_strike_water_and_water_additions_keep_original_quantity_and_units(self):
         readings = [

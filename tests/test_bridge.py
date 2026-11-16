@@ -187,8 +187,17 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             page = bundle.read("summary.html").decode()
         self.assertEqual(summary["display_time_zone"], "America/Los_Angeles")
         self.assertEqual(summary["day"]["started_at"], original_start)
-        self.assertIn("America/Los_Angeles", page)
-        self.assertIn("UTC-07:00", page)
+        self.assertIn("Sun 25 Oct 2026", page)
+        self.assertIn("12:00 PM", page)
+
+    async def test_each_brew_keeps_a_copy_of_craftbeerpis_recipe_file_from_its_start(self):
+        upload = self.root / "upload" / "beer.xml"
+        self.assertEqual(self.bridge.service.summaries.recipe_file, upload)
+        upload.parent.mkdir()
+        upload.write_bytes(b"<RECIPES><RECIPE><NAME>Kept</NAME></RECIPE></RECIPES>")
+        await self.start()
+        kept = self.bridge.service.store.path.with_suffix(".archives") / self.day_id / "recipe.xml"
+        self.assertEqual(kept.read_bytes(), upload.read_bytes())
 
 
 if __name__ == "__main__":

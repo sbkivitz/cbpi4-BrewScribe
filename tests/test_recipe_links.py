@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -19,7 +20,6 @@ from uuid import uuid4
 from cbpi4_BrewScribe.__main__ import DevelopmentServer
 from cbpi4_BrewScribe.bridge import CraftBeerPiBridge
 from cbpi4_BrewScribe.recipes import recipe_state
-from cbpi4_BrewScribe.report import _context
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore, Entry
 
@@ -426,11 +426,11 @@ class RecipeLinkTests(unittest.TestCase):
             page = bundle.read("summary.html").decode()
         saved = next(value for value in summary["entries"] if value["entry_id"] == entry["entry_id"])
         self.assertEqual(saved["data"]["recipe_link_id"], raw_id)
-        self.assertEqual(_context(saved, {}, {original["entry_id"]: original["recipe"]}), "Recipe: Current recipe")
-        for text in ("Recipe link confirmed", "Stopped following recipe", "Recipe: Current recipe",
-                     "Second &lt;recipe&gt;", "clock unverified", "Earlier entries and links are unchanged.",
-                     "Recipe reference values", "4 L/kg"):
-            self.assertIn(text, page)
+        for text in ("Following recipe: Current recipe", "Following recipe: Second &lt;recipe&gt;",
+                     "Stopped following Second &lt;recipe&gt;", "Recipe Second &lt;recipe&gt;"):
+            self.assertIn(text, re.sub(r"<[^>]+>", " ", page).replace("  ", " "))
+        self.assertNotIn("Second <recipe>", page)
+        self.assertNotIn(raw_id, page)
         self.assertEqual(self.service.summaries.download(self.day.day_id).path, download.path)
 
     def test_confirmation_does_not_relabel_existing_manual_entries_or_archive_cutoffs(self):

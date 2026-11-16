@@ -25,7 +25,14 @@
       "surface-hover": {"role": "neutral", "displayName": "Hovered slate"},
       "amber-line": {"role": "state", "displayName": "Amber attention edge"},
       "error-line": {"role": "state", "displayName": "Red error edge"},
-      "alarm-red": {"role": "state", "displayName": "Brew Day alarm red"}
+      "alarm-red": {"role": "state", "displayName": "Brew Day alarm red"},
+      "faint-line": {"role": "neutral", "displayName": "Report faint rule"},
+      "graph-edge": {"role": "neutral", "displayName": "Report graph window edge"},
+      "grid": {"role": "neutral", "displayName": "Report graph grid line"},
+      "measured": {"role": "state", "displayName": "Report measured-temperature red"},
+      "no-log": {"role": "neutral", "displayName": "Report no-log shading"},
+      "hatch-dark": {"role": "neutral", "displayName": "Report left-out hatching, dark"},
+      "hatch-light": {"role": "neutral", "displayName": "Report left-out hatching, light"}
     },
     "typographyMeta": {
       "display": {"displayName": "Open step", "purpose": "Current recording-step heading."},

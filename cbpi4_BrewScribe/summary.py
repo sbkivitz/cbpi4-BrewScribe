@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import tempfile
@@ -23,12 +24,18 @@ from urllib.parse import quote
 
 from . import __version__
 from .assets import Asset
+from .beerxml import MAX_BYTES as MAX_RECIPE_BYTES
 from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
-from .report import display_zone, render_report
+from .report import display_zone, render_plain_report, render_report
 from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
-from .temperature_graphs import render_temperature_graphs
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
+
+logger = logging.getLogger(__name__)
+REPORT_CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'self'"
+)
 
 
 class SummaryError(RuntimeError):
@@ -99,14 +106,29 @@ def _atomic_json(path: Path, value: dict):
             name.unlink(missing_ok=True)
 
 
+def _read_recipe(path) -> Optional[bytes]:
+    """A recipe file's bytes, or None when it's missing, unreadable or bigger than any recipe file needs to be."""
+    if path is None:
+        return None
+    try:
+        with Path(path).open("rb") as source:
+            data = source.read(MAX_RECIPE_BYTES + 1)
+    except OSError:
+        return None
+    return data if len(data) <= MAX_RECIPE_BYTES else None
+
+
 class SummaryManager:
     def __init__(
         self, store: BrewDayStore, directory: Path,
         temperatures: Optional[TemperatureLogs] = None,
+        recipe_file: Optional[Path] = None,
     ):
         self.store = store
         self.directory = Path(directory)
         self.temperatures = temperatures
+        # CraftBeerPi keeps only the last recipe file uploaded, so each brew keeps its own copy from its start.
+        self.recipe_file = None if recipe_file is None else Path(recipe_file)
         self._lock = threading.RLock()
 
     def temperature_status(self, day_id=None):
@@ -167,7 +189,39 @@ class SummaryManager:
             {"configured": False, "series": [], "warnings": []}
             if self.temperatures is None else self.temperatures.capture_boundary()
         )
-        return self.store.start_day(**parameters, temperature_boundary=boundary)
+        day = self.store.start_day(**parameters, temperature_boundary=boundary)
+        self._keep_recipe(day.day_id)
+        return day
+
+    def _keep_recipe(self, day_id: str):
+        """Copy the recipe file into the brew's folder as recipe.xml, once. Starting a brew never fails over it."""
+        if self.recipe_file is None:
+            return
+        try:
+            with self._lock:
+                folder = self._folder(day_id)
+                kept = folder / "recipe.xml"
+                if kept.exists() or not self.recipe_file.is_file():
+                    return
+                if self.recipe_file.stat().st_size > MAX_RECIPE_BYTES:
+                    logger.warning("The recipe file is too big to keep with the brew; its report won't have targets")
+                    return
+                data = _read_recipe(self.recipe_file)
+                if data is None:
+                    return
+                folder.mkdir(parents=True, exist_ok=True)
+                descriptor, name = tempfile.mkstemp(dir=folder, suffix=".xml")
+                try:
+                    with os.fdopen(descriptor, "wb") as output:
+                        output.write(data)
+                        output.flush()
+                        os.fsync(output.fileno())
+                    os.replace(name, kept)
+                    _sync_directory(folder)
+                finally:
+                    Path(name).unlink(missing_ok=True)
+        except Exception:  # Any failure only costs the report its recipe targets.
+            logger.exception("Could not keep a copy of the recipe file with the brew")
 
     def finish_day(self, day_id: str, reason: str):
         boundaries = self.store.temperature_boundaries(day_id)
@@ -457,17 +511,17 @@ class SummaryManager:
             if final.is_file():
                 return Download(final, "application/zip", filename)
 
-            try:
-                temperature_graphs = render_temperature_graphs(folder / "temperatures.csv", temperature_manifest)
-            except (csv.Error, UnicodeDecodeError, ValueError) as error:
-                raise SummaryError("The archived temperature snapshot could not be graphed") from error
+            page, drawn = self._report(day_id, summary, zone, folder)
+            if not drawn:
+                # Not kept under the usual name, so the next download tries to draw the sheet again.
+                final = final.with_name(final.stem + "-plain.zip")
             descriptor, name = tempfile.mkstemp(dir=folder, suffix=".zip")
             os.close(descriptor)
             temporary = Path(name)
             try:
                 with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
                     self._zip_text(bundle, "summary.json", json.dumps(summary, allow_nan=False, indent=2))
-                    self._zip_text(bundle, "summary.html", self._html(summary, temperature_graphs, zone))
+                    self._zip_text(bundle, "summary.html", page)
                     self._zip_text(bundle, "events.csv", self._events_csv(snapshot["entries"]))
                     self._zip_text(
                         bundle, "clock-observations.json",
@@ -484,6 +538,23 @@ class SummaryManager:
                 temporary.unlink(missing_ok=True)
             return Download(final, "application/zip", filename)
 
+    def _report(self, day_id: str, summary: dict, zone, folder: Path) -> tuple[str, bool]:
+        """The log sheet, and whether it could be drawn. Odd data never stops the ZIP: a sheet that fails to draw
+        is replaced by a plain page, and the failure is logged."""
+        boundaries = self.store.temperature_boundaries(day_id)
+        recipe, origin = _read_recipe(folder / "recipe.xml"), "snapshot"
+        if recipe is None:
+            recipe, origin = _read_recipe(self.recipe_file), "current"
+        try:
+            return render_report(
+                summary, zone, folder / "temperatures.csv", boundaries, recipe, origin if recipe else None,
+            ), True
+        except OSError:
+            raise
+        except Exception:
+            logger.exception("Could not draw the log sheet for a brew; its report is a plain page instead")
+            return render_plain_report(summary), False
+
     def view(self, day_id: str, time_zone: str = "UTC") -> Asset:
         download = self.download(day_id, time_zone)
         try:
@@ -491,13 +562,7 @@ class SummaryManager:
                 content = bundle.read("summary.html")
         except (zipfile.BadZipFile, KeyError) as error:
             raise SummaryError("The archived brew-day report could not be read; retry the review.") from error
-        return Asset(
-            content,
-            "text/html; charset=utf-8",
-            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; "
-            "form-action 'none'; frame-ancestors 'self'",
-            "no-store",
-        )
+        return Asset(content, "text/html; charset=utf-8", REPORT_CONTENT_SECURITY_POLICY, "no-store")
 
     def temperature_csv(self, day_id: str, time_zone: str = "UTC") -> Download:
         try:
@@ -540,7 +605,3 @@ class SummaryManager:
                 timing.get("occurred_time_quality", "unknown"),
             ))
         return output.getvalue()
-
-    @staticmethod
-    def _html(summary: dict, temperature_graphs: str, zone=None) -> str:
-        return render_report(summary, temperature_graphs, zone)

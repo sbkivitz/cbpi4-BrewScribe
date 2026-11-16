@@ -79,6 +79,17 @@ its screens, organization, or entire feature list in the redesign.
   or duplicate continuous temperature logger.
 - The requested redesign is a mockup for approval, not authorization to change
   the installed plugin. Illustrative data must be labelled as such.
+- Report times are on CraftBeerPi's clock, as h:mm from the start of the log
+  (the brewer's choice).
+- Report targets come from the recipe's BeerXML EST_* and mash values (the
+  brewer's direction).
+- Each vessel's temperature is one continuous line, never min/max bars (the
+  brewer's choice).
+- On screen the report uses BrewScribe's dark look, like the rest of the app;
+  printed, it is a white paper sheet with the same layout (the brewer's
+  choice).
+- Neither the brewer's name nor the paper sheets' branding appears on the
+  report.
 
 ## Evidence on Hand
 
@@ -104,5 +115,11 @@ implementation guided by prior answers. Recipe following with manual entry
 available, one-click explicit recipe additions, tablet finings, independent
 sample temperatures, preserved drafts, and reliable offline receipt handling
 are confirmed prior requirements, not a reason to copy the old layout.
-Post-brew analysis and new review graphs are deferred until the logger has
-passed review. The visual implementation remains provisional for human review.
+The finished-brew report is the brewer's log sheet, filled in. It follows his
+two paper sheets: planned beside brewed; a timeline calling out the key
+readings over continuous vessel temperature lines, pH above all (early in the
+mash, end of the mash, in the boil, going into the fermenter); then malt,
+liquor, schedules, readings and notes in brewing order. It is not a list of
+saves. The save-order entry log stays collapsed at the end. Fermentation
+appears only as the recipe's targets, and iodine isn't used.
+The visual implementation remains provisional for human review.
