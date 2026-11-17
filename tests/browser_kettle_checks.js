@@ -153,8 +153,10 @@ export async function runKettleCase(name) {
         rememberActual(entries);
         evidence.stageMatrix.push({stage, id, reason: $("vessel-status").textContent, entryIds: entries.map(e => e.entry_id), receipt: $("save-status-brief").textContent});
       }
-      check(!$("transfer-vessel-help").hidden && $("transfer-vessel-help").textContent.includes("source") &&
-        $("vessel-label").textContent.includes("source or receiver"), "Transfer pretends its source is a receiving volume");
+      check(!$("transfer-vessel-help").hidden &&
+        $("transfer-vessel-help").textContent.includes("read the volume in the Boil Kettle before the wort leaves") &&
+        $("vessel-label").textContent === "Measured vessel" && $("vessel").value === roles.boil,
+        "Transfer doesn't ask for the Boil Kettle's volume before the wort leaves");
       check(defaultVessel({vessels: (await state()).vessels, stage: "mash"}).id === roles.mash, "Legacy mash default is missing");
     } else if (name === "recipe-and-overrides") {
       const recipe = {basic: {name: "Direct-heated gate"}, steps: [

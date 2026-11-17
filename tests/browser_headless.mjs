@@ -120,12 +120,24 @@ try {
     const report = await evaluate(`({charts:document.querySelectorAll(".vessel").length,scripts:document.scripts.length,filledPaths:[...document.querySelectorAll(".seg svg path")].filter(n=>getComputedStyle(n).fill!=="none").length,invalidCoordinates:[...document.querySelectorAll("svg path,svg rect")].some(n=>["d","x","width"].some(a=>/NaN|Infinity/.test(n.getAttribute(a)||"")))})`);
     check(report.charts && !report.scripts && !report.filledPaths && !report.invalidCoordinates, "Offline report has missing charts, scripts or invalid geometry");
     const layouts = [];
+    // Text is never smaller than .75rem on screen, and nothing scrolls sideways from 334 px up.
+    const smallest = 'Math.min(...[...document.querySelectorAll("main *")].filter(n=>[...n.childNodes].some(c=>c.nodeType===3&&c.textContent.trim())&&n.getClientRects().length).map(n=>parseFloat(getComputedStyle(n).fontSize)))';
     for (const width of [1280, 390, 334]) {
       await viewport(width, 1000);
-      const layout = await evaluate(`(()=>{document.querySelector(".timeline").scrollIntoView({block:"start"});const sizes=[...document.querySelectorAll(".timeline *")].filter(n=>[...n.childNodes].some(c=>c.nodeType===3&&c.textContent.trim())&&n.getClientRects().length).map(n=>parseFloat(getComputedStyle(n).fontSize));return {width:innerWidth,contentWidth:document.documentElement.scrollWidth,smallestAxisFont:Math.min(...sizes)};})()`);
-      check(layout.contentWidth <= width + 1 && layout.smallestAxisFont >= 12, `Offline report overflow/tiny axes at ${width}`);
+      const layout = await evaluate(`(()=>{document.querySelector(".timeline").scrollIntoView({block:"start"});return {width:innerWidth,contentWidth:document.documentElement.scrollWidth,smallestFont:${smallest}};})()`);
+      check(layout.contentWidth <= width + 1 && layout.smallestFont >= 12, `Offline report overflow or text below .75rem at ${width}`);
       layouts.push(layout); await shot(`temperature-report-${width}`);
     }
+    // Printed on Letter with 12 mm margins, each page is about 725 × 965 CSS px: nothing is below 7.5 pt (10 px), and
+    // page 1 holds the header and the Targets box.
+    await viewport(725, 965);
+    await call("Emulation.setEmulatedMedia", {media: "print"});
+    const printed = await evaluate(`(()=>{window.scrollTo(0,0);const t=document.querySelector('[aria-labelledby="h-targets"]');return {smallestFont:${smallest},targetsBottom:t.getBoundingClientRect().bottom+scrollY,cells:t.querySelectorAll(".tc").length};})()`);
+    check(printed.smallestFont >= 10, "Printed report text is below 7.5 pt");
+    check(printed.cells === 10 && printed.targetsBottom <= 965, "Printed page 1 doesn't hold the header and the Targets box");
+    await shot("temperature-report-print-page-1");
+    await call("Emulation.setEmulatedMedia", {media: ""});
+    layouts.push({print: printed});
     check(!requests.some(url => /^https?:/.test(url)), "Offline report accessed the network");
     console.log(JSON.stringify({offlineReport: {passed: true, ...report, layouts}}));
   } else if (reminderOnly) {
@@ -361,6 +373,7 @@ try {
     const downloadedCsv = await readFile(join(output, "downloads", csv.suggestedFilename), "utf8");
     check(downloadedCsv.includes("1970-01-01 00:01:00") && !downloadedCsv.includes("999"), "CSV changed raw clock text or included a post-finish point");
     result = await suite("second-day");
+    result = await suite("leave-out");
     result = await suite("open-second");
     result = await suite("open-first");
     // A genuine failed iframe response must be explicit, not a forever spinner or a forced ZIP.
@@ -996,7 +1009,7 @@ try {
   }
 } catch (error) {
   await shot("failure").catch(() => {});
-  const diagnostic = await evaluate(`(async()=>{const f=document.getElementById("finished-report-frame"),s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);db.close();return {phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents,selected:state.selected,logTitle:document.getElementById("log-title")?.textContent,logChoice:document.getElementById("days")?.value,frame:f?{src:f.src,url:f.contentDocument?.URL,hidden:f.hidden,day:f.contentDocument?.querySelector("main[data-day-id]")?.dataset.dayId,error:document.getElementById("finished-report-error")?.textContent}:null};})()`).catch(() => null);
+  const diagnostic = await evaluate(`(async()=>{const f=document.getElementById("finished-report-frame"),s=await import("/storage.js"),db=await s.openDatabase("brewscribe:/"),state=await s.localState(db);db.close();return {phase:window.brewscribeTestPhase,status:document.getElementById("status")?.textContent,result:document.getElementById("result")?.textContent,error:document.getElementById("error")?.textContent,availability:document.getElementById("recording-availability")?.textContent,ready:document.readyState,nativeTouch:window.brewscribeNativeTouch,nativeEvents:window.brewscribeNativeEvents,selected:state.selected,logTitle:document.getElementById("log-title")?.textContent,pastBrews:document.getElementById("brews-body")?.textContent,frame:f?{src:f.src,url:f.contentDocument?.URL,hidden:f.hidden,day:f.contentDocument?.querySelector("main[data-day-id]")?.dataset.dayId,error:document.getElementById("finished-report-error")?.textContent}:null};})()`).catch(() => null);
   if (diagnostic) diagnostic.reportResponses = responses.filter(response => response.url.includes("/summary/view")).map(({url,status,mimeType}) => ({url,status,mimeType}));
   if (diagnostic) diagnostic.networkFailures = networkFailures;
   if (pageErrors.length) console.error(JSON.stringify({pageErrors}));

@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .beerxml import KILOGRAMS, LITRES, leading, read_recipe, recipe_names
-from .store import superseded_entries
+from .store import HISTORY_KIND, superseded_entries
 
 # Long quiet stretches are left out of the graphs and drawn hatched. False draws the whole log on one scale.
 LEAVE_OUT_QUIET_STRETCHES = True
@@ -310,6 +310,7 @@ class Reading:
         self.vessel_id = text(data.get("vessel_id"))
         self.value = number(data.get("value"))
         self.unit = text(data.get("unit")) if self.kind == "volume" else text(data.get("scale"))
+        self.instrument = text(data.get("instrument"))
         self.sg = None
         self.wort_factor = None
         self.compensation_confirmed = True
@@ -368,7 +369,10 @@ class Sheet:
         self.day_id = text(self.day.get("day_id"))
         self.version = text(self.summary.get("brewscribe_version"))
         raw_entries = self.summary.get("entries")
-        self.entries = [Entry(raw) for raw in raw_entries if isinstance(raw, dict)] if isinstance(raw_entries, list) else []
+        # Leaving a brew out of the BeerSmith figures changes Past brews only, so the sheet never sees those entries.
+        self.entries = [
+            Entry(raw) for raw in raw_entries if isinstance(raw, dict) and raw.get("kind") != HISTORY_KIND
+        ] if isinstance(raw_entries, list) else []
         self.gone = superseded_entries([entry.raw for entry in self.entries])
         self._clock()
         self.steps = self._steps()
@@ -390,6 +394,7 @@ class Sheet:
         self.leave_out_quiet = leave_out_quiet
         self._stretches()
         self.groups = self._groups()
+        self._figures = None
 
     # Clocks ----------------------------------------------------------------------------------------------------
 
@@ -1104,6 +1109,512 @@ class Sheet:
         replaced = sum(how == "replaced" for how, _ in self.gone.values())
         withdrawn = sum(how == "withdrawn" for how, _ in self.gone.values())
         return replaced, withdrawn
+
+    # Brew history figures ----------------------------------------------------------------------------------------
+
+    @property
+    def figures(self) -> "Figures":
+        """Brewhouse efficiency, boil-off per hour and mash efficiency, worked out once for the report's Targets box
+        and for Past brews."""
+        if self._figures is None:
+            self._figures = Figures(self)
+        return self._figures
+
+
+# Brew history figures ----------------------------------------------------------------------------------------------
+
+POUNDS_PER_KILOGRAM = 1 / KILOGRAMS["lb"]
+# Points per pound per gallon of sucrose. A fermentable's YIELD, the percent of sucrose's points it gives, stands in
+# for a missing POTENTIAL.
+SUCROSE_POINTS = 46.21
+BOIL_SUGARS = {"sugar", "extract", "dry extract"}
+# Sugar is counted in wort as it would measure at 68 °F. Boil-off compares volumes as they'd measure at boiling, as
+# BeerSmith does, so the 4 % that wort shrinks as it cools stays out of it.
+REFERENCE_C, BOILING_C = 20.0, 100.0
+# An After boil volume read this long after the boil ended includes steam from a whirlpool or cooling.
+LATE_AFTER_BOIL_MINUTES = 5
+FIGURE_KEYS = ("brewhouse_efficiency", "boil_off", "mash_efficiency")
+
+# What a figure says when it can't be worked out, in the order the checks run: (short, for Past brews' table; long,
+# for the report's source line, where {transfer}, {pre_boil}, {post_boil}, {last_runnings} and any *_stage are stages,
+# drawn bold there; what a brew lacks, singular and plural, for the For BeerSmith note; and what's missing, for "None
+# of the 5 counted brews has … yet").
+MISSING = {
+    "brewhouse_needs_both": (
+        "Needs a volume at Final volume / transfer and a gravity",
+        "Needs a volume at {transfer}, read in the {kettle} before the transfer, and a gravity there or at {post_boil}.",
+        ("has no volume or gravity at Final volume / transfer", "have no volume or gravity at Final volume / transfer"),
+        "a volume at Final volume / transfer"),
+    "fermenter_needs_volume": (
+        "Needs a volume at Final volume / transfer",
+        "Needs a volume at {transfer}, read in the {kettle} before the transfer.",
+        ("has no volume at Final volume / transfer", "have no volume at Final volume / transfer"),
+        "a volume at Final volume / transfer"),
+    "fermenter_elsewhere": (
+        "Needs a volume at Final volume / transfer",
+        "Needs a volume at {transfer}, read in the {kettle} before the transfer. The {volume} there was recorded in "
+        "the {vessel}.",
+        ("has no volume at Final volume / transfer in the {kettle}",
+         "have no volume at Final volume / transfer in the {kettle}"),
+        "a volume at Final volume / transfer"),
+    "brewhouse_needs_gravity": (
+        "Needs an original gravity", "Needs a gravity at {transfer} or {post_boil}.",
+        ("has no original gravity", "have no original gravity"), "an original gravity"),
+    "brewhouse_needs_after_boil_gravity": (
+        "Needs an After boil gravity",
+        "The recipe adds water in the fermenter, so this needs the kettle's gravity, at {post_boil}.",
+        ("has no After boil gravity", "have no After boil gravity"), "an After boil gravity"),
+    "mash_needs_both": (
+        "Needs a Before boil volume and gravity", "Needs a volume and a gravity at {pre_boil}.",
+        ("has no Before boil volume or gravity", "have no Before boil volume or gravity"),
+        "a Before boil volume and gravity"),
+    "mash_needs_gravity": (
+        "Needs a Before boil gravity", "Needs a gravity at {pre_boil}.",
+        ("has no Before boil gravity", "have no Before boil gravity"), "a Before boil gravity"),
+    "mash_needs_volume": (
+        "Needs a Before boil volume", "Needs a volume at {pre_boil}, in the {kettle}.",
+        ("has no Before boil volume", "have no Before boil volume"), "a Before boil volume"),
+    "boil_off_needs_both": (
+        "Needs Before and After boil volumes", "Needs a volume at {pre_boil} and at {post_boil}.",
+        ("has no Before or After boil volume", "have no Before or After boil volumes"),
+        "Before and After boil volumes"),
+    "boil_off_needs_before": (
+        "Needs a Before boil volume", "Needs a volume at {pre_boil}, in the {kettle}.",
+        ("has no Before boil volume", "have no Before boil volume"), "a Before boil volume"),
+    "boil_off_needs_after": (
+        "Needs an After boil volume", "Needs a volume at {post_boil}, in the {kettle}.",
+        ("has no After boil volume", "have no After boil volume"), "an After boil volume"),
+    "no_recipe": (
+        "No recipe file", "No recipe file was kept with this brew.",
+        ("has no recipe file", "have no recipe file"), "a recipe file"),
+    "no_amount": (
+        "No amount for {malt}", "The recipe file gives no amount for {malt}.",
+        ("has no amount for {malt} in its recipe file", "have no amount for {malt} in their recipe files"),
+        "an amount for {malt} in its recipe file"),
+    "no_potential": (
+        "No potential for {malt}", "The recipe file gives no potential for {malt}.",
+        ("has no potential for {malt} in its recipe file", "have no potential for {malt} in their recipe files"),
+        "a potential for {malt} in its recipe file"),
+    "no_malt": (
+        "No malt is mashed", "No malt is mashed in this recipe.",
+        ("mashes no malt", "mash no malt"), "mashed malt in its recipe"),
+    "fermenter_no_loss": (
+        "No trub and chiller loss in the recipe",
+        "The recipe file gives no trub and chiller loss, so BrewScribe can't tell how much of the {volume} in the "
+        "{kettle} at {transfer} went into the fermenter. For later brews, set it in your BeerSmith equipment profile.",
+        ("has no trub and chiller loss in its recipe file", "have no trub and chiller loss in their recipe files"),
+        "a trub and chiller loss in its recipe file"),
+    "fermenter_below_loss": (
+        "Check the volume at Final volume / transfer",
+        "The {volume} in the {kettle} at {transfer} is no more than the {loss} your equipment profile allows for "
+        "trub and chiller loss. One of them is probably mistyped.",
+        ("has a volume at Final volume / transfer to check", "have volumes at Final volume / transfer to check"),
+        "a volume at Final volume / transfer above its trub and chiller loss"),
+    "boil_off_no_boil_step": (
+        "No boil step to time it", "No boil step in the recipe, so the boil's length is unknown.",
+        ("has no boil step", "have no boil step"), "a boil step"),
+    "boil_off_no_length": (
+        "Boil length unknown", "The kettle's log doesn't show the boil, and the boil step has no timer.",
+        ("has no boil length", "have no boil length"), "a boil length"),
+    "brewhouse_over": (
+        "Over 100 %: check the readings",
+        "Works out at {percent} %, which can't be right: check the volume and gravity at {transfer}.",
+        ("works out over 100 %", "work out over 100 %"), "a figure under 100 %"),
+    "brewhouse_over_after_boil": (
+        "Over 100 %: check the readings",
+        "Works out at {percent} %, which can't be right: check the volume at {transfer} and the gravity at "
+        "{post_boil}.", ("works out over 100 %", "work out over 100 %"), "a figure under 100 %"),
+    "brewhouse_under": (
+        "Below 0 %: check the readings",
+        "Works out at {percent} %, which can't be right: check the volume and gravity at {transfer}.",
+        ("works out below 0 %", "work out below 0 %"), "a figure above 0 %"),
+    "brewhouse_under_after_boil": (
+        "Below 0 %: check the readings",
+        "Works out at {percent} %, which can't be right: check the volume at {transfer} and the gravity at "
+        "{post_boil}.", ("works out below 0 %", "work out below 0 %"), "a figure above 0 %"),
+    "mash_over": (
+        "Over 100 %: check the readings",
+        "Works out at {percent} %, which can't be right: check the volume and gravity at {pre_boil}.",
+        ("works out over 100 %", "work out over 100 %"), "a figure under 100 %"),
+    "mash_over_last_runnings": (
+        "Over 100 %: check the readings",
+        "Works out at {percent} %, which can't be right: check the volume at {last_runnings} and the gravity at "
+        "{pre_boil}.", ("works out over 100 %", "work out over 100 %"), "a figure under 100 %"),
+    "mash_under": (
+        "Below 0 %: check the readings",
+        "Works out at {percent} %, which can't be right: check the gravity at {pre_boil}.",
+        ("works out below 0 %", "work out below 0 %"), "a figure above 0 %"),
+    "boil_off_more_after": (
+        "Check the volumes: more after the boil",
+        "The {post_boil} volume ({after}) is no less than the {before_stage} volume ({before}) once both are counted "
+        "at boiling. One of them is probably mistyped.",
+        ("has more wort after the boil than before", "have more wort after the boil than before"),
+        "less wort after the boil than before"),
+}
+STAGE_PLACEHOLDERS = ("transfer", "pre_boil", "post_boil", "last_runnings")
+
+
+def water_density(celsius: float) -> float:
+    """Water's density in kg/m³ (Kell, 1975), 0 to 150 °C. Wort expands almost exactly like water."""
+    t = celsius
+    return ((999.83952 + 16.945176 * t - 7.9870401e-3 * t ** 2 - 46.170461e-6 * t ** 3 + 105.56302e-9 * t ** 4
+             - 280.54253e-12 * t ** 5) / (1 + 16.879850e-3 * t))
+
+
+def volume_at(volume: float, celsius: float, wanted_celsius: float) -> float:
+    """The volume the same wort fills at another temperature."""
+    return volume * water_density(celsius) / water_density(wanted_celsius)
+
+
+def sucrose_sg(degrees: float) -> Optional[float]:
+    """SG from Brix or Plato on the sucrose relation the app uses, 0 to 40."""
+    if not 0 <= degrees <= 40:
+        return None
+    return 1 + degrees / (258.6 - (degrees / 258.2) * 227.1)
+
+
+def points_per_pound(item: dict) -> Optional[float]:
+    """A fermentable's points per pound per gallon: from its POTENTIAL, else its YIELD."""
+    if item.get("potential") is not None:
+        return (item["potential"] - 1) * 1000
+    if item.get("yield_percent") is not None:
+        return item["yield_percent"] * SUCROSE_POINTS / 100
+    return None
+
+
+class Figure:
+    """One figure. value is a percent, or for boil-off US gallons an hour (for the volume into the fermenter, US
+    gallons). When it can't be worked out, value is None and missing is a MISSING key, with details filling in its
+    words. inputs hold what the worked-out figure came from; rough says which of its inputs are rough."""
+
+    def __init__(self, key: str):
+        self.key = key
+        self.value = None
+        self.rough = []
+        self.missing = ""
+        self.details = {}
+        self.inputs = {}
+
+    def lacking(self, code: str, **details) -> "Figure":
+        self.value, self.missing, self.details = None, code, details
+        return self
+
+    def roughly(self, *reasons):
+        for reason in reasons:
+            if reason and reason not in self.rough:
+                self.rough.append(reason)
+
+    def _words(self, part):
+        return MISSING[self.missing][part].format(**self.details) if self.missing else ""
+
+    @property
+    def short(self) -> str:
+        return self._words(0)
+
+    @property
+    def lacks(self) -> list[str]:
+        return [phrase.format(**self.details) for phrase in MISSING[self.missing][2]] if self.missing else []
+
+    @property
+    def thing(self) -> str:
+        return MISSING[self.missing][3].format(**self.details) if self.missing else ""
+
+    def long(self, stage=lambda key: STAGES[key], value=lambda text: text) -> str:
+        """The report's words for a missing figure. stage draws a stage's name and value any other value, so the
+        report can make stage names bold and escape the rest."""
+        if not self.missing:
+            return ""
+        words = {key: stage(key) for key in STAGE_PLACEHOLDERS}
+        for key, detail in self.details.items():
+            words[key] = stage(detail) if key.endswith("_stage") else value(detail)
+        return MISSING[self.missing][1].format(**words)
+
+
+class Figures:
+    """The brew's three figures, and the volume into the fermenter that brewhouse efficiency shares with the report's
+    Volume into the fermenter. Readings are the ones that stand. "The kettle" is the boil step's vessel; with no boil
+    step, or one that names no vessel, any vessel counts."""
+
+    def __init__(self, sheet: "Sheet"):
+        self.sheet = sheet
+        recipe = sheet.recipe or {}
+        equipment = recipe.get("equipment_profile") or {}
+        self.unit = "us_gal" if sheet.us_units else "l"
+        self.nothing_recorded = not any(reading.kind in {"volume", "gravity"} for reading in sheet.readings)
+        self.kettle = self._kettle_name()
+        self.mashed_points, self.sugar_points, self.recipe_problem = self._potential()
+        self.loss_gallons = self.from_litres(equipment.get("trub_chiller_loss_litres"))
+        self.topped_up = (equipment.get("top_up_water_litres") or 0) > 0
+        self.planned_efficiency = recipe.get("efficiency")
+        boil_litres = equipment.get("boil_litres") or recipe.get("boil_litres")
+        evaporation = equipment.get("evaporation_percent")
+        self.planned_boil_off = (None if evaporation is None or boil_litres is None
+                                 else self.from_litres(evaporation / 100 * boil_litres))
+        self.fermenter = self._fermenter()
+        self.mash_efficiency = self._mash_efficiency()
+        self.brewhouse_efficiency = self._brewhouse_efficiency()
+        self.boil_off = self._boil_off()
+
+    def __getitem__(self, key: str) -> Figure:
+        return getattr(self, key)
+
+    # Units -------------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def from_litres(litres) -> Optional[float]:
+        return None if litres is None else litres / LITRES["gal"]
+
+    def shown(self, gallons: float) -> float:
+        """US gallons in the brew's own volume unit."""
+        return gallons if self.unit == "us_gal" else gallons * LITRES["gal"]
+
+    @property
+    def word(self) -> str:
+        return "gal" if self.unit == "us_gal" else "L"
+
+    def volume_text(self, gallons: float, places: int = 1) -> str:
+        return f"{self.shown(gallons):.{places}f} {self.word}"
+
+    # Readings ----------------------------------------------------------------------------------------------------
+
+    def _kettle_name(self) -> str:
+        boil = self.sheet.boil
+        if boil is None:
+            return "boil kettle"
+        return boil.vessel_name or (boil.vessel.label if boil.vessel is not None else "") or "boil kettle"
+
+    def in_kettle(self, reading: Reading) -> bool:
+        boil = self.sheet.boil
+        if boil is None:
+            return True
+        kettle = boil.props.get("Kettle")
+        if isinstance(kettle, str) and kettle and reading.vessel_id:
+            return reading.vessel_id == kettle
+        if boil.vessel_name and reading.vessel:
+            return reading.vessel == boil.vessel_name
+        if boil.vessel is not None and reading.series is not None:
+            return reading.series is boil.vessel
+        return True
+
+    @staticmethod
+    def gallons(reading: Reading) -> Optional[float]:
+        if reading.value is None or reading.value < 0 or reading.unit not in {"us_gal", "l"}:
+            return None
+        return reading.value if reading.unit == "us_gal" else reading.value / LITRES["gal"]
+
+    @staticmethod
+    def celsius(reading: Reading) -> Optional[float]:
+        """The vessel's logged temperature when the reading was saved, in °C, or None."""
+        if reading.temp is None or reading.series is None or reading.series.unit not in {"c", "f"}:
+            return None
+        return convert_temperature(reading.temp, reading.series.unit, "c")
+
+    @staticmethod
+    def gravity(reading: Reading) -> tuple[Optional[float], Optional[str]]:
+        """A gravity reading's SG, with "brix" when it's from a refractometer with no wort correction factor."""
+        if reading.value is None:
+            return None, None
+        if reading.unit == "sg":
+            return (reading.value, None) if 0.9 <= reading.value <= 1.5 else (None, None)
+        if reading.unit not in {"brix", "plato"}:
+            return None, None
+        if reading.sg is not None:
+            return reading.sg, None if reading.wort_factor is not None else "brix"
+        if reading.instrument != "refractometer":
+            return sucrose_sg(reading.value), None
+        if reading.unit == "brix":
+            return None, None
+        factor = number(reading.entry.data.get("wort_correction_factor"))
+        factor = factor if factor is not None and factor > 0 else None
+        return sucrose_sg(reading.value / factor if factor else reading.value), None if factor else "brix"
+
+    def volumes(self, stage: str, kettle: bool = True) -> list[Reading]:
+        return [reading for reading in self.sheet.stage_readings(stage, "volume")
+                if (not kettle or self.in_kettle(reading)) and self.gallons(reading) is not None]
+
+    def gravities(self, stage: str) -> list[Reading]:
+        return [reading for reading in self.sheet.stage_readings(stage, "gravity")
+                if self.gravity(reading)[0] is not None]
+
+    def before_boil_volume(self) -> Optional[Reading]:
+        found = self.volumes("pre_boil") or self.volumes("last_runnings")
+        return found[-1] if found else None
+
+    def kettle_gallons(self, reading: Reading, celsius: float, figure: Figure) -> float:
+        """A kettle volume as it would read at celsius, from the kettle's logged temperature at that reading; as read,
+        and rough, when none was logged."""
+        measured = self.celsius(reading)
+        if measured is None:
+            figure.roughly("no_temperature")
+            return self.gallons(reading)
+        return volume_at(self.gallons(reading), measured, celsius)
+
+    # The malt's potential ----------------------------------------------------------------------------------------
+
+    def _potential(self) -> tuple[Optional[float], float, Optional[tuple]]:
+        """The points the mashed malt can give (pounds × points per pound per gallon), the points of the sugars and
+        extracts boiled with it, which count at 100 %, and what's wrong when the recipe file can't say. Anything added
+        after the boil is in neither reading, so it's left out."""
+        recipe = self.sheet.recipe
+        if recipe is None:
+            return None, 0.0, ("no_recipe", {})
+        mashed = sugar = 0.0
+        for item in recipe.get("fermentables", []):
+            kind = item.get("type", "")
+            if item.get("after_boil") or kind not in MASHED | BOIL_SUGARS:
+                continue
+            name = item.get("name") or "an unnamed fermentable"
+            if item.get("kilograms") is None:
+                return None, 0.0, ("no_amount", {"malt": name})
+            points = points_per_pound(item)
+            if points is None:
+                return None, 0.0, ("no_potential", {"malt": name})
+            if kind in MASHED:
+                mashed += item["kilograms"] * POUNDS_PER_KILOGRAM * points
+            else:
+                sugar += item["kilograms"] * POUNDS_PER_KILOGRAM * points
+        if mashed <= 0:
+            return None, 0.0, ("no_malt", {})
+        return mashed, sugar, None
+
+    # The volume into the fermenter -------------------------------------------------------------------------------
+
+    def _fermenter(self) -> Figure:
+        """BeerSmith's batch volume, from the kettle: the last volume at Final volume / transfer in the kettle, read
+        before the transfer, at 68 °F, less the trub and chiller loss in the recipe file's equipment profile."""
+        figure = Figure("fermenter")
+        found = self.volumes("transfer")
+        if not found:
+            elsewhere = self.volumes("transfer", kettle=False)
+            if elsewhere:
+                figure.inputs = {"elsewhere": elsewhere[-1]}
+                return figure.lacking("fermenter_elsewhere", kettle=self.kettle, vessel=elsewhere[-1].vessel,
+                                      volume=self.volume_text(self.gallons(elsewhere[-1])))
+            return figure.lacking("fermenter_needs_volume", kettle=self.kettle)
+        reading = found[-1]
+        figure.inputs = {"reading": reading}
+        read = self.volume_text(self.gallons(reading))
+        if self.sheet.recipe is None:
+            return figure.lacking("no_recipe")
+        if self.loss_gallons is None:
+            return figure.lacking("fermenter_no_loss", kettle=self.kettle, volume=read)
+        cooled = self.kettle_gallons(reading, REFERENCE_C, figure)
+        figure.inputs.update(cooled=cooled, loss=self.loss_gallons)
+        if cooled - self.loss_gallons <= 0:
+            return figure.lacking("fermenter_below_loss", kettle=self.kettle, volume=read,
+                                  loss=self.volume_text(self.loss_gallons, 2))
+        figure.value = cooled - self.loss_gallons
+        return figure
+
+    # Mash efficiency ---------------------------------------------------------------------------------------------
+
+    def _mash_efficiency(self) -> Figure:
+        """(Before boil SG − 1) × 1000 × Before boil gallons at 68 °F ÷ the malt's potential. Nothing is taken off:
+        the boil's sugars aren't in the kettle yet."""
+        figure = Figure("mash_efficiency")
+        volume = self.before_boil_volume()
+        found = self.gravities("pre_boil")
+        gravity = found[-1] if found else None
+        if volume is None and gravity is None:
+            return figure.lacking("mash_needs_both")
+        if gravity is None:
+            return figure.lacking("mash_needs_gravity")
+        if volume is None:
+            return figure.lacking("mash_needs_volume", kettle=self.kettle)
+        if self.recipe_problem:
+            return figure.lacking(self.recipe_problem[0], **self.recipe_problem[1])
+        sg, rough = self.gravity(gravity)
+        figure.roughly(rough)
+        cooled = self.kettle_gallons(volume, REFERENCE_C, figure)
+        points = (sg - 1) * 1000 * cooled
+        figure.inputs = {"sg": sg, "gravity": gravity, "volume": volume, "cooled": cooled, "points": points,
+                         "potential": self.mashed_points}
+        value = points / self.mashed_points * 100
+        if value > 100:
+            return figure.lacking("mash_over" if volume.stage == "pre_boil" else "mash_over_last_runnings",
+                                  percent=f"{value:.0f}")
+        if value <= 0:
+            return figure.lacking("mash_under", percent=f"{value:.0f}")
+        figure.value = value
+        return figure
+
+    # Brewhouse efficiency ----------------------------------------------------------------------------------------
+
+    def _brewhouse_efficiency(self) -> Figure:
+        """((OG − 1) × 1000 × gallons into the fermenter − the boil's sugar points) ÷ the malt's potential. OG is the
+        last gravity at Final volume / transfer, else After boil. When the recipe adds water in the fermenter, only the
+        After boil gravity goes with the kettle's volume: a transfer gravity may have been read after the water."""
+        figure = Figure("brewhouse_efficiency")
+        fermenter = self.fermenter
+        volume = fermenter.inputs.get("reading")
+        found = self.gravities("post_boil") if self.topped_up else (
+            self.gravities("transfer") or self.gravities("post_boil"))
+        gravity = found[-1] if found else None
+        if volume is None and gravity is None:
+            return figure.lacking("brewhouse_needs_both", kettle=self.kettle)
+        if volume is None:
+            return figure.lacking(fermenter.missing, **fermenter.details)
+        if gravity is None:
+            return figure.lacking("brewhouse_needs_after_boil_gravity" if self.topped_up
+                                  else "brewhouse_needs_gravity")
+        if self.recipe_problem:
+            return figure.lacking(self.recipe_problem[0], **self.recipe_problem[1])
+        if fermenter.value is None:
+            return figure.lacking(fermenter.missing, **fermenter.details)
+        sg, rough = self.gravity(gravity)
+        figure.roughly(rough, *fermenter.rough)
+        points = (sg - 1) * 1000 * fermenter.value
+        figure.inputs = {"sg": sg, "gravity": gravity, "gallons": fermenter.value, "points": points,
+                         "sugar": self.sugar_points, "potential": self.mashed_points}
+        value = (points - self.sugar_points) / self.mashed_points * 100
+        after_boil = gravity.stage != "transfer"
+        if value > 100:
+            return figure.lacking("brewhouse_over_after_boil" if after_boil else "brewhouse_over",
+                                  percent=f"{value:.0f}")
+        if value <= 0:
+            return figure.lacking("brewhouse_under_after_boil" if after_boil else "brewhouse_under",
+                                  percent=f"{value:.0f}")
+        figure.value = value
+        return figure
+
+    # Boil-off ----------------------------------------------------------------------------------------------------
+
+    def _boil_off(self) -> Figure:
+        """(The kettle before the boil − the kettle after it) ÷ the boil's hours, both volumes as they'd read at
+        boiling. The boil lasts as long as the kettle held its boil (the report's hold rule), else the boil step's
+        timer, which makes the figure rough."""
+        figure = Figure("boil_off")
+        before = self.before_boil_volume()
+        after_boil = self.volumes("post_boil")
+        after = after_boil[0] if after_boil else None
+        boil = self.sheet.boil
+        if before is None and after is None:
+            return figure.lacking("boil_off_needs_both")
+        if before is None:
+            return figure.lacking("boil_off_needs_before", kettle=self.kettle)
+        if after is None:
+            return figure.lacking("boil_off_needs_after", kettle=self.kettle)
+        if boil is None:
+            return figure.lacking("boil_off_no_boil_step")
+        held = None if boil.hold is None or boil.hit is None else minutes(boil.hold[2]) - minutes(boil.hit)
+        if held is not None and held > 0:
+            hours, ended = held / 60, boil.hold[2]
+        elif boil.timer:
+            hours, ended = boil.timer / 60, None
+            figure.roughly("timer")
+        else:
+            return figure.lacking("boil_off_no_length")
+        start = self.kettle_gallons(before, BOILING_C, figure)
+        end = self.kettle_gallons(after, BOILING_C, figure)
+        figure.inputs = {"before": before, "after": after, "start": start, "end": end, "hours": hours,
+                         "timer": boil.timer if ended is None else None, "after_count": len(after_boil),
+                         "late": None if ended is None else minutes(after.t) - minutes(ended), "ended": ended}
+        if end >= start:
+            return figure.lacking("boil_off_more_after", before_stage=before.stage,
+                                  before=self.volume_text(self.gallons(before)),
+                                  after=self.volume_text(self.gallons(after)))
+        figure.value = (start - end) / hours
+        return figure
 
 
 def build(summary, zone, temperatures=None, boundaries=None, recipe_xml=None, recipe_origin=None,

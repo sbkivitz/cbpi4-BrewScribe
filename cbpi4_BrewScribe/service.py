@@ -323,6 +323,18 @@ class BrewDayService:
             result = self.store.confirm_recipe_link(day_id, body["entry_id"], actual)
             return {"day": asdict(result["day"]), "recipe_link": result["recipe_link"]}
 
+    def _history(self) -> dict:
+        """Past brews as JSON: each brew's name and start come with its figures."""
+        result = self.summaries.history()
+        brews = []
+        for brew in result["brews"]:
+            day = brew["day"]
+            brews.append({
+                "day_id": day.day_id, "name": day.name, "started_at": day.started_at,
+                **{key: value for key, value in brew.items() if key != "day"},
+            })
+        return {**result, "brews": brews}
+
     def handle(
         self, method: str, target: str, body=None, *,
         recipe_snapshot=_RECIPE_NOT_SUPPLIED,
@@ -403,6 +415,12 @@ class BrewDayService:
             if method != "GET":
                 raise APIError(405, "Method not allowed")
             return 200, self.observe_recipe()
+        if parts == ["api", "history"]:
+            if method != "GET":
+                raise APIError(405, "Method not allowed")
+            if query:
+                raise ValueError("Past brews does not accept query parameters")
+            return 200, self._history()
         if parts == ["api", "clock"] and method == "GET":
             return 200, {
                 **self.store.observe_clock(),
@@ -477,6 +495,16 @@ class BrewDayService:
             if method != "GET":
                 raise APIError(405, "Method not allowed")
             return 200, {"summary": self.summaries.prepare(day_id)}
+        if action == "history":
+            if method != "POST":
+                raise APIError(405, "Method not allowed")
+            # Leave a finished brew out of the BeerSmith figures, or count it again: a new entry, never an edit.
+            _object(body, {"entry_id", "action", "reason"}, {"entry_id", "action"})
+            entry_id = _text(body["entry_id"], "Entry ID")
+            if body.get("reason") is not None and not isinstance(body["reason"], str):
+                raise ValueError("The reason must be text")
+            entry = self.store.append_history(day_id, entry_id, body["action"], body.get("reason"))
+            return 200, {"entry": asdict(entry), "history": self._history()}
         if action not in {"entries", "finish", "resume"}:
             raise APIError(404, "Unknown API route")
         if method != "POST":

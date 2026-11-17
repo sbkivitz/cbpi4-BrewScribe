@@ -33,6 +33,11 @@ ol,ul{padding:0}
 .est{color:var(--ink-2);font-weight:500}
 .ar{margin:0 .25em;font:500 max(.75rem,.75em) var(--body);color:var(--ink-3)}
 .vs{display:block;font:500 .85rem/1.3 var(--body);color:var(--ink-3);letter-spacing:0;text-transform:none}
+/* A real brew's time of day, in brackets after each h:mm: the units' size and grey. The brackets never split; where
+   space is narrow they take their own line */
+.tod{font-size:.75rem;font-weight:500;color:var(--ink-3);letter-spacing:0;text-transform:none;white-space:nowrap}
+.sheet tbody .t{white-space:nowrap}
+.card .tod{display:block}
 main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
 
 /* Header: filled-in form fields, label left of a ruled blank */
@@ -75,10 +80,12 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
 .sheet tbody th{font-weight:500}
 .sheet td.nr{font:500 .875rem/1.25 var(--body);color:var(--ink-3)}
 
-/* Targets: planned and brewed boxes */
+/* Targets: planned and brewed boxes. Ten cells: two rows of four, then Bitterness and After fermentation, each two
+   columns wide */
 .targets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:hidden}
 .tc{display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:.3rem;min-width:0;padding:.55rem .75rem .7rem;
   box-shadow:1px 0 0 var(--rule-2),0 1px 0 var(--rule-2)}
+.tc.wide{grid-column:span 2}
 .tc h3{font:700 .85rem/1.2 var(--cond);letter-spacing:.07em;text-transform:uppercase}
 .tc .pv{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.35rem 1.4rem}
 .tc .pl,.tc .br{display:grid;gap:.15rem}
@@ -214,6 +221,7 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .phase>.box{grid-column:auto;grid-row:auto}
   .row2>.box,.row2>.stack,.phase>.box{margin-bottom:1rem}
   .targets{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tc.wide{grid-column:auto}
   .trow.cards.some .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
   .trow.cards.some .card:nth-child(n+3){margin-top:.5rem}
   .trow.leaders.some{display:none}
@@ -234,6 +242,8 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .tc .pl,.tc .br{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .45rem}
   .tc .br .num{font-size:1.5rem;white-space:normal}
   .tc .pl .num{font-size:1.15rem}
+  .sheet tbody .t{white-space:normal}
+  .sheet .t .tod{display:block}
   .tl{padding:.55rem .5rem .7rem}
   .trow.leaders{display:none}
   .trow.cards .yl{display:none}
@@ -252,6 +262,7 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .sched thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .sched,.sched tbody{display:block}
   .sched tr{display:grid;grid-template-columns:1.9rem 3.1rem minmax(0,1fr);border-bottom:1px solid var(--rule-2)}
+  .sched.days tr{grid-template-columns:1.9rem 5rem minmax(0,1fr)}
   .sched tr:last-child{border-bottom:0}
   .sched td,.sched th,.sched .c,.sched .t,.sched .w,.sched .p{border:0;width:auto}
   .sched .c{grid-row:1/span 3;padding-top:.5rem}
@@ -268,6 +279,7 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .rd thead th{font-size:.75rem;letter-spacing:.04em}
   .rd thead th.sg{display:none}
   .rd .t{flex-basis:3.2rem}.rd .vt{flex-basis:3.6rem}.rd .vol{flex-basis:3.4rem}.rd .ph{flex-basis:2.9rem}
+  .rd.days .t{flex-basis:5rem}
   .rd .g{flex:1 1 4rem}
   .rd tbody{border-bottom:1px solid var(--rule-2)}
   .rd tbody:last-child{border-bottom:0}

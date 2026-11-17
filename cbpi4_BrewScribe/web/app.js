@@ -9,14 +9,20 @@ import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
 import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
 import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, reminderRecorded, shout, stageLink} from "./alarms.js";
+import {beerSmithIntro, brewCounts, brewTime, countWords, countingChange, leaveOutEffect, newestFirst, statusText} from "./history.js";
 
 const $ = id => document.getElementById(id);
 const base = new URL("./", import.meta.url);
 // Where CraftBeerPi serves /ws, and Brew Day unless the page names it; null when BrewScribe runs on its own.
 const craftBeerPi = craftBeerPiRoot(document.querySelector('meta[name="brewscribe-craftbeerpi"]')?.content, base);
 const clockId = uuid();
-let db, device, selected, syncPromise, logChoice;
+let db, device, selected, syncPromise;
 let browsingBrewDays = false;
+/* Past brews: the server's list with each brew's figures (GET api/history), why it couldn't be had ("offline" when
+   BrewScribe's server can't be reached), the finished brews it was asked for, and the open Leave out… form with its
+   typed reason and the entry ID that saving it uses, kept so a retry can't leave a brew out twice. */
+let pastBrews = null, pastBrewsProblem = "", pastBrewsFor = "", pastBrewsLoading = false, pastBrewsSaving = false;
+let pastBrewDays = [], leaveOutOpen = "", leaveOutReason = "", leaveOutEntry = "";
 let temperatureCapture, temperatureCaptureFor = "", temperatureCaptureError = "";
 const offlineMessage = "BrewScribe server: offline or interrupted. Sending will retry automatically.";
 let connectionUnavailable = navigator.onLine === false, waterUnitDefault = "g";
@@ -76,7 +82,8 @@ const draftFields = [...readingFields, "note", "amount", "addition-name", "hop-n
 const draftPreferences = ["instrument", "scale", "volume-unit", "gravity-temperature-unit", "ph-temperature-unit"];
 const kindNames = {ph: "pH", volume: "volume", gravity: "gravity", addition: "addition", note: "note"};
 const activityNames = {lifecycle: "Brew log", step: "Recipe", equipment: "Equipment",
-  volume: "Volume", gravity: "Gravity", ph: "pH", addition: "Addition", note: "Note", withdrawal: "Withdrawn"};
+  volume: "Volume", gravity: "Gravity", ph: "pH", addition: "Addition", note: "Note", withdrawal: "Withdrawn",
+  history: "Past brews"};
 // How long Undo is offered after a save or a Clear.
 const UNDO_MS = 10000;
 const lifecycleLabels = {
@@ -114,17 +121,6 @@ function worksheetKey() {
 function setText(id, content) {
   if ($(id).textContent !== content) $(id).textContent = content;
 }
-function brewDayStart(day) {
-  const time = typeof day.started_at === "string" ? Date.parse(day.started_at) : NaN;
-  return Number.isFinite(time) ? time : undefined;
-}
-function brewDayTime(day) {
-  const time = brewDayStart(day);
-  return time !== undefined
-    ? new Intl.DateTimeFormat(undefined, {year: "numeric", month: "short", day: "numeric",
-      hour: "numeric", minute: "2-digit", timeZoneName: "short"}).format(time)
-    : "Recorded start time unavailable";
-}
 function defaultBrewName(recipe, when = new Date()) {
   return `${recipe?.name?.trim() || "Brew"} · ${new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric"}).format(when)}`;
 }
@@ -133,9 +129,6 @@ function startRecipe(loaded) {
 }
 function renderBrewNameDefault(loaded) {
   setText("brew-name-default", `Leave it blank to call it "${defaultBrewName(startRecipe(loaded))}".`);
-}
-function describeLogChoice(day) {
-  setText("log-choice-detail", day ? `${day.name} · Recorded start: ${brewDayTime(day)} · ${day.status}` : "");
 }
 function renderTemperatureCapture(day) {
   const active = day && day.status !== "finished" ? day.day_id : "";
@@ -1454,6 +1447,11 @@ function describe(entry) {
   if (entry.kind === "addition") return `${data.vessel}: added ${data.amount} ${unit(data.unit, data.amount)} ${data.name}${data.alpha_acid_percent !== undefined ? ` (${data.alpha_acid_percent}% alpha acid)` : ""}`;
   if (entry.kind === "note") return data.text;
   if (entry.kind === "withdrawal") return `Took back ${counted(data.withdraws?.length || 0, "entry", "entries")}. They stay in the log, marked as withdrawn.`;
+  if (entry.kind === "history") {
+    return data.action === "leave_out"
+      ? `Left out of the BeerSmith figures${data.reason ? `: ${data.reason}` : ""}`
+      : "Counted in the BeerSmith figures again";
+  }
   if (entry.kind === "lifecycle") return lifecycleLabels[data.action] || "Brew log updated";
   if (entry.kind === "step") {
     if (data.event === "recipe_observed") return `Recipe snapshot: ${data.recipe.name || "(unnamed recipe)"}`;
@@ -1473,7 +1471,7 @@ function updateFields() {
   $("use-mash-vessel").disabled = !canRecord || saving;
   $("confirm-mash-target").disabled = !canRecord || saving;
   const transfer = (recordingPrompt?.measurement_stage || manualStage?.id) === "transfer";
-  $("vessel-label").textContent = isRunnings() ? "Receiving vessel" : transfer ? "Measured vessel (source or receiver)" : "Vessel";
+  $("vessel-label").textContent = isRunnings() ? "Receiving vessel" : transfer ? "Measured vessel" : "Vessel";
   $("transfer-vessel-help").hidden = !transfer;
   const vesselDescriptions = new Set(($("vessel").getAttribute("aria-describedby") || "").split(" ").filter(Boolean));
   if (transfer) vesselDescriptions.add("transfer-vessel-help");
@@ -2137,8 +2135,7 @@ async function render() {
   $("brew-workspace").hidden = browsingBrewDays || !day || day.status === "finished";
   $("stage-actions").hidden = $("brew-workspace").hidden;
   $("log-history").hidden = !browsingBrewDays;
-  const reviewDays = state.days.filter(item => item.status === "finished");
-  $("brew-days-empty").hidden = !!reviewDays.length;
+  pastBrewDays = state.days.filter(item => item.status === "finished");
   $("open-day-notice").hidden = browsingBrewDays || !openDay || openDay.day_id === selected;
   for (const [id, current] of [
     ["show-current-brew", !browsingBrewDays && day?.status !== "finished"],
@@ -2156,20 +2153,7 @@ async function render() {
     : "You can brew manually or follow a CraftBeerPi recipe.");
   renderRecipeConnection(state, day);
   renderTemperatureCapture(day);
-  paint("days", reviewDays.map(item => [item.day_id, item.name, item.status, item.started_at]), select => {
-    select.add(new Option("Choose a saved brew day", ""));
-    for (const item of [...reviewDays].sort((a, b) =>
-      (brewDayStart(b) ?? -Infinity) - (brewDayStart(a) ?? -Infinity))) {
-      select.add(new Option(`${brewDayTime(item)} · ${item.name} (${item.status})`, item.day_id));
-    }
-  });
-  if (!reviewDays.some(item => item.day_id === logChoice)) {
-    logChoice = reviewDays.some(item => item.day_id === selected) ? selected : "";
-  }
-  if ($("days").value !== logChoice) $("days").value = logChoice;
-  $("days").disabled = !reviewDays.length;
-  $("open-log").disabled = saving || !logChoice;
-  describeLogChoice(reviewDays.find(item => item.day_id === logChoice));
+  renderPastBrews();
   canRecord = !!day && day.status !== "finished";
   $("recording-fields").disabled = !canRecord || saving;
   $("recording-availability").hidden = canRecord;
@@ -2838,7 +2822,7 @@ $("start-form").addEventListener("submit", event => {
     const payload = {day_id: uuid(), started_at: startedAt.toISOString(), name: $("brew-name").value.trim() || defaultBrewName(recipe, startedAt)};
     await startDay(db, payload, recipeLink);
     $("start-notice").hidden = true;
-    selected = logChoice = payload.day_id;
+    selected = payload.day_id;
     activeRecipeLink = recipeLink || null;
     recipeForFollowing = state.recipe;
     followingStep = undefined;
@@ -3217,7 +3201,6 @@ $("close").addEventListener("click", () => run(async () => {
   const finishedId = selected;
   await changeDay(db, finishedId, "finish");
   selected = "";
-  logChoice = finishedId;
   if (location.hash) {
     const url = new URL(location.href);
     url.hash = "";
@@ -3286,7 +3269,8 @@ async function openLog(dayId) {
   if (saving) throw new Error("Wait for the current save before changing logs.");
   stashDraft();
   browsingBrewDays = false;
-  selected = logChoice = dayId;
+  leaveOutOpen = "";
+  selected = dayId;
   await selectDay(db, selected);
   clearAllFormFeedback();
   setText("context-status", "");
@@ -3297,24 +3281,311 @@ async function openLog(dayId) {
   await sync();
 }
 async function openSavedLog(dayId) {
-  const state = await localState(db), day = state.days.find(item => item.day_id === dayId);
+  let state = await localState(db), day = state.days.find(item => item.day_id === dayId);
+  // Past brews lists every finished brew the server has; one this device hasn't seen yet is fetched first.
+  if (!day && !connectionUnavailable && pastBrews?.brews.some(brew => brew.day_id === dayId)) {
+    await mergeSnapshot(db, await api(`api/days/${dayId}`));
+    state = await localState(db);
+    day = state.days.find(item => item.day_id === dayId);
+  }
   if (!day || day.status !== "finished") {
     throw new Error("Past brews shows finished brews only. Use Current brew to continue the brew in progress.");
   }
   await openLog(dayId);
 }
+
+// Past brews -------------------------------------------------------------------------------------------------------
+
+const figureLabels = {brewhouse_efficiency: "Brewhouse efficiency", boil_off: "Boil-off", mash_efficiency: "Mash efficiency"};
+const pastBrewsOffline = "The figures need BrewScribe's server. Your brews are listed from this device; reconnect to see them.";
+
+function checkPastBrews(value) {
+  if (!value || !Array.isArray(value.brews) || typeof value.complete !== "boolean" || !Number.isSafeInteger(value.window) ||
+      !value.brews.every(brew => typeof brew?.day_id === "string" && typeof brew.name === "string" &&
+        typeof brew.status === "string" && (brew.figures === null || Array.isArray(brew.figures))) ||
+      (value.beersmith !== null && (!Array.isArray(value.beersmith?.counted) || !Array.isArray(value.beersmith?.lines)))) {
+    throw new Error("BrewScribe returned an invalid list of past brews.");
+  }
+  return value;
+}
+
+// Asks the server again until every brew is worked out: it works out the ones it hasn't yet a few at a time.
+async function loadPastBrews() {
+  if (pastBrewsLoading || !db) return;
+  pastBrewsLoading = true;
+  const asked = pastBrewDays.map(day => day.day_id).sort().join(" ");
+  try {
+    for (let round = 0; round < 500 && browsingBrewDays; round++) {
+      pastBrews = checkPastBrews(await api("api/history"));
+      pastBrewsProblem = "";
+      pastBrewsFor = asked;
+      renderPastBrews();
+      if (pastBrews.complete) break;
+    }
+  } catch (error) {
+    pastBrewsProblem = error.transport ? "offline" : error.message;
+    renderPastBrews();
+  } finally {
+    pastBrewsLoading = false;
+  }
+}
+
+function pastBrewsWanted() {
+  return browsingBrewDays && !connectionUnavailable && !pastBrewsLoading &&
+    (!pastBrews?.complete || !!pastBrewsProblem || pastBrewsFor !== pastBrewDays.map(day => day.day_id).sort().join(" "));
+}
+
+function figureCell(figure) {
+  const cell = document.createElement("td"), value = document.createElement("span");
+  cell.className = figure.value === null ? "n need" : "n";
+  cell.dataset.l = figureLabels[figure.key];
+  value.className = "v";
+  if (figure.value === null) value.textContent = figure.short;
+  else {
+    if (figure.rough) {
+      const rough = document.createElement("span");
+      rough.className = "rough";
+      rough.textContent = "≈";
+      rough.setAttribute("aria-label", "rough: ");
+      value.append(rough);
+    }
+    const shownUnit = document.createElement("span");
+    shownUnit.className = "u";
+    shownUnit.textContent = figure.unit;
+    value.append(figure.shown, shownUnit);
+  }
+  cell.append(value);
+  return cell;
+}
+
+function brewRow(item, brew, server, offline, window) {
+  const row = document.createElement("tr");
+  row.dataset.dayId = item.day_id;
+  if (brew && server) row.className = brew.status === "counted" ? "yes" : brew.status === "pending" ? "" : "off";
+  const head = document.createElement("th"), open = document.createElement("button"), when = document.createElement("span");
+  head.scope = "row";
+  open.type = "button";
+  open.className = "brew-name";
+  open.dataset.open = item.day_id;
+  open.textContent = item.name;
+  when.className = "brew-when";
+  when.textContent = `${brewTime(item.started_at)}${brew?.simulator ? " · simulator" : ""}`;
+  head.append(open, when);
+  row.append(head);
+  const across = (words, className = "none-row") => {
+    const cell = document.createElement("td");
+    cell.className = className;
+    cell.colSpan = 3;
+    cell.textContent = words;
+    row.append(cell);
+  };
+  if (offline) for (const key of Object.keys(figureLabels)) row.append(figureCell({key, value: null, short: ""}));
+  else if (!server || brew?.state === "pending") {
+    for (const key of Object.keys(figureLabels)) row.append(figureCell({key, value: null, short: "Working out…"}));
+  } else if (!brew) across("Not on BrewScribe's server yet.");
+  else if (brew.state === "error") across("Couldn't work these out.");
+  else if (brew.nothing_recorded) across("No volumes or gravities were recorded.");
+  else for (const figure of brew.figures) row.append(figureCell(figure));
+  const status = document.createElement("td");
+  status.className = "st";
+  status.dataset.l = "In the BeerSmith figures:";
+  if (!offline) status.append(brew && server ? statusText(brew, window) : server ? "" : "Working out…");
+  const action = !offline && server && brew ? {counted: ["leaveOut", "Leave out…", " "], left_out: ["countAgain", "Count it again", ": "]}[brew.status] : null;
+  if (action && leaveOutOpen !== item.day_id) {
+    const button = document.createElement("button"), name = document.createElement("span");
+    button.type = "button";
+    button.className = "quiet";
+    button.dataset[action[0]] = item.day_id;
+    button.disabled = pastBrewsSaving;
+    name.className = "sr-only";
+    name.textContent = `${action[2]}${item.name}`;
+    button.append(action[1], name);
+    status.append(" ", button);
+  }
+  row.append(status);
+  return row;
+}
+
+function leaveOutRow(item, server) {
+  const row = document.createElement("tr"), cell = document.createElement("td"), form = document.createElement("form");
+  const label = document.createElement("label"), optional = document.createElement("span"), reason = document.createElement("input");
+  const save = document.createElement("button"), cancel = document.createElement("button"), effect = document.createElement("p");
+  row.className = "leave";
+  cell.colSpan = 5;
+  form.id = "leave-out-form";
+  label.htmlFor = "leave-out-reason";
+  optional.className = "optional";
+  optional.textContent = "(optional)";
+  label.append(`Why leave ${item.name} out of the BeerSmith figures? `, optional, reason);
+  reason.id = "leave-out-reason";
+  reason.type = "text";
+  reason.maxLength = 120;
+  reason.autocomplete = "off";
+  reason.placeholder = "For example: stuck sparge";
+  reason.value = leaveOutReason;
+  reason.setAttribute("aria-describedby", "leave-out-effect");
+  save.type = "submit";
+  save.textContent = pastBrewsSaving ? "Leaving it out…" : "Leave it out";
+  cancel.type = "button";
+  cancel.className = "secondary";
+  cancel.dataset.cancel = item.day_id;
+  cancel.textContent = "Cancel";
+  save.disabled = cancel.disabled = pastBrewsSaving;
+  effect.id = "leave-out-effect";
+  effect.className = "muted";
+  effect.textContent = leaveOutEffect(server, item.day_id);
+  form.append(label, save, cancel, effect);
+  cell.append(form);
+  row.append(cell);
+  return row;
+}
+
+function renderPastBrews() {
+  const server = pastBrews && !pastBrewsProblem ? pastBrews : null;
+  const offline = connectionUnavailable || !!pastBrewsProblem;
+  const fromServer = new Map((pastBrews?.brews || []).map(brew => [brew.day_id, brew]));
+  const known = new Map(pastBrewDays.map(day => [day.day_id, {day_id: day.day_id, name: day.name, started_at: day.started_at}]));
+  for (const brew of pastBrews?.brews || []) if (!known.has(brew.day_id)) known.set(brew.day_id, brew);
+  const list = newestFirst([...known.values()]);
+  const window = server?.window || 5;
+  if (leaveOutOpen && (offline || fromServer.get(leaveOutOpen)?.status !== "counted")) leaveOutOpen = "";
+  $("brew-days-empty").hidden = !!list.length;
+  $("brew-history").hidden = !list.length;
+  setText("brew-days-count", list.length ? countWords(list.length, "finished brew") : "");
+  $("beersmith").hidden = offline;
+  const intro = server ? beerSmithIntro(server) : "Working out…";
+  setText("beersmith-intro", intro);
+  $("beersmith-intro").classList.toggle("working", intro === "Working out…");
+  const lines = !offline && server?.beersmith?.lines || [];
+  $("beersmith-lines").hidden = !lines.length;
+  paint("beersmith-lines", lines, dl => {
+    for (const line of lines) {
+      const row = document.createElement("div"), name = document.createElement("dt");
+      row.className = `bs-row${line.key === "mash_efficiency" ? " compare" : ""}`;
+      name.textContent = line.label;
+      row.append(name);
+      if (line.empty) {
+        const empty = document.createElement("dd");
+        empty.className = "bs-empty";
+        empty.textContent = line.empty;
+        row.append(empty);
+      } else {
+        const value = document.createElement("dd"), shownUnit = document.createElement("span"), note = document.createElement("dd");
+        value.className = "bs-value";
+        if (line.rough) {
+          const rough = document.createElement("span");
+          rough.className = "rough";
+          rough.textContent = "≈";
+          rough.setAttribute("aria-label", "rough: ");
+          value.append(rough);
+        }
+        shownUnit.className = "u";
+        shownUnit.textContent = line.unit;
+        value.append(line.shown, shownUnit);
+        note.className = "bs-note";
+        note.textContent = line.note;
+        row.append(value, note);
+      }
+      dl.append(row);
+    }
+  });
+  $("brews-count").hidden = !server?.complete || offline;
+  setText("brews-count", server?.complete ? brewCounts(server.brews) : "");
+  $("brews-offline").hidden = !offline;
+  setText("brews-offline", pastBrewsProblem && pastBrewsProblem !== "offline" && !connectionUnavailable
+    ? `The figures couldn't be worked out: ${pastBrewsProblem.replace(/\.$/, "")}. Your brews are listed from this device.`
+    : pastBrewsOffline);
+  const typing = document.activeElement?.id === "leave-out-reason";
+  paint("brews-body", [list, server, offline, leaveOutOpen, pastBrewsSaving], body => {
+    for (const item of list) {
+      const brew = fromServer.get(item.day_id);
+      const row = brewRow(item, brew, server, offline, window);
+      body.append(row);
+      if (leaveOutOpen === item.day_id) {
+        row.classList.add("picked");
+        body.append(leaveOutRow(item, server));
+      }
+    }
+    if (typing && $("leave-out-reason")) $("leave-out-reason").focus({preventScroll: true});
+  });
+  if (pastBrewsWanted()) loadPastBrews();
+}
+
+function openLeaveOut(dayId) {
+  leaveOutOpen = dayId;
+  leaveOutReason = "";
+  leaveOutEntry = uuid();
+  setText("brews-status", "");
+  renderPastBrews();
+  $("leave-out-reason")?.focus();
+}
+
+function closeLeaveOut() {
+  const dayId = leaveOutOpen;
+  leaveOutOpen = "";
+  renderPastBrews();
+  $("brews-body").querySelector(`button[data-leave-out="${CSS.escape(dayId)}"]`)?.focus();
+}
+
+// Leaving a brew out, or counting it again, saves a new entry on it; the server sends Past brews back worked out again.
+async function changeCounting(dayId, action) {
+  if (pastBrewsSaving) return;
+  const before = pastBrews;
+  pastBrewsSaving = true;
+  setText("brews-status", "");
+  renderPastBrews();
+  try {
+    const reason = action === "leave_out" ? leaveOutReason.trim() : "";
+    const result = await api(`api/days/${dayId}/history`, {
+      entry_id: action === "leave_out" ? leaveOutEntry : uuid(), action, ...(reason ? {reason} : {}),
+    });
+    pastBrews = checkPastBrews(result.history);
+    pastBrewsProblem = "";
+    leaveOutOpen = "";
+    leaveOutReason = "";
+    setText("brews-status", countingChange(before, pastBrews, dayId, action));
+  } catch (error) {
+    setText("brews-status", error.transport
+      ? "Nothing changed: BrewScribe's server can't be reached. Try again when it's back."
+      : `Nothing changed: ${error.message}`);
+    if (error.status === 409) loadPastBrews();
+  } finally {
+    pastBrewsSaving = false;
+    renderPastBrews();
+  }
+  const row = $("brews-body").querySelector(`tr[data-day-id="${CSS.escape(dayId)}"]`);
+  (row?.querySelector("button[data-count-again], button[data-leave-out]") || row?.querySelector("button.brew-name"))?.focus();
+}
+
+$("brews-body").addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button || button.disabled) return;
+  if (button.dataset.open) run(() => openSavedLog(button.dataset.open));
+  else if (button.dataset.leaveOut) openLeaveOut(button.dataset.leaveOut);
+  else if (button.dataset.countAgain) changeCounting(button.dataset.countAgain, "count_again");
+  else if (button.dataset.cancel) closeLeaveOut();
+});
+$("brews-body").addEventListener("submit", event => {
+  event.preventDefault();
+  if (leaveOutOpen) changeCounting(leaveOutOpen, "leave_out");
+});
+$("brews-body").addEventListener("input", event => {
+  if (event.target.id === "leave-out-reason") leaveOutReason = event.target.value;
+});
+$("brews-body").addEventListener("keydown", event => {
+  if (event.key === "Escape" && event.target.closest("#leave-out-form")) {
+    event.preventDefault();
+    closeLeaveOut();
+  }
+});
 $("start-use-recipe").addEventListener("change", () => run(async () => renderBrewNameDefault((await localState(db)).recipe)));
-$("days").addEventListener("change", () => run(async () => {
-  logChoice = $("days").value;
-  $("open-log").disabled = saving || !logChoice;
-  const state = await localState(db);
-  describeLogChoice(state.days.find(item => item.day_id === logChoice));
-}));
-$("open-log").addEventListener("click", () => run(() => openSavedLog($("days").value)));
 $("show-brew-days").addEventListener("click", () => run(async () => {
   if (saving) throw new Error("Wait for the current save before changing views.");
   stashDraft();
   browsingBrewDays = true;
+  // Each visit asks the server again: another device may have left a brew out, or a late entry changed one.
+  pastBrewsFor = "";
+  setText("brews-status", "");
   await render();
   $("log-history-title").focus();
   $("log-history-title").scrollIntoView({block: "start"});

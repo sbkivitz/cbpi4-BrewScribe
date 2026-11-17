@@ -151,8 +151,90 @@ p { margin: .75rem 0; }
 #start-panel #start-form { margin-top: 1rem; }
 .finished-day { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 .finished-day > p:first-child { font-weight: 600; }
-#log-history > label { margin-top: 1rem; }
-#log-history > button { margin-top: .75rem; }
+/* Past brews: For BeerSmith, then the brews newest first, each with its figures. Rules and headings divide the card;
+   there are no boxes inside it. Blue is only for what you press: a brew's name, Leave out… and Count it again. */
+#log-history { padding-bottom: 1rem; }
+#log-history > .section-heading { align-items: baseline; }
+#log-history .history-intro { margin: .35rem 0 0; }
+#log-history h3 { margin: 1.6rem 0 .3rem; font: 700 1.2rem/1.25 var(--display-font); letter-spacing: .02em; }
+#log-history h3 + p { margin: 0 0 .65rem; }
+#log-history .working { color: var(--placeholder); }
+#log-history .u { margin-left: .2em; font: 500 .85rem var(--display-font); color: var(--muted); letter-spacing: 0; }
+#log-history .rough { margin-right: .1em; color: var(--muted); font-weight: 500; }
+/* For BeerSmith: the equipment profile's own field names, each figure with what it replaces and where it's from */
+.bs-list { margin: 0; border-top: 1px solid var(--control-line); }
+.bs-row { display: grid; grid-template-columns: minmax(11rem, 15rem) minmax(7.5rem, 9.5rem) minmax(0, 1fr); align-items: baseline; column-gap: 1.25rem; padding: .7rem 0 .75rem; border-bottom: 1px solid var(--line); }
+.bs-row dt { font: 600 1.15rem/1.25 var(--display-font); letter-spacing: .01em; }
+.bs-row dd { margin: 0; }
+.bs-value { font: 700 1.45rem/1.15 var(--display-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bs-note { color: var(--muted); font-size: .9rem; line-height: 1.45; max-width: 90ch; }
+/* Mash efficiency isn't typed into BeerSmith, so it steps back */
+.bs-row.compare dt, .bs-row.compare .bs-value { color: var(--muted); }
+.bs-empty { grid-column: 2 / -1; color: var(--muted); font-size: .95rem; }
+/* The brews: one row each, newest first */
+.brews-status:empty { display: none; }
+.brews-status { margin: 0 0 .65rem; font-weight: 600; font-size: .95rem; }
+.brews { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.brews th, .brews td { padding: .7rem .75rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.brews thead th { padding-block: .45rem; border-bottom: 1px solid var(--control-line); color: var(--muted); font-size: .875rem; font-weight: 600; line-height: 1.25; vertical-align: bottom; }
+.brews th:first-child, .brews td:first-child { padding-left: 0; }
+.brews .n { text-align: right; }
+.brews thead th:first-child { width: 27%; }
+.brews thead .n { width: 15%; }
+.brews thead .st { width: 28%; }
+.brews tbody th { font-weight: 400; overflow-wrap: anywhere; }
+.brews td.n { font-size: 1.15rem; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+.brews td.need, .brews td.none-row { color: var(--muted); font-size: .875rem; font-weight: 500; line-height: 1.35; white-space: normal; }
+.brews td.none-row { text-align: left; }
+button.brew-name { display: inline; flex: none; min-height: 0; margin: -.15rem 0 0; padding: .15rem 0; border: 0; border-radius: 2px; font: 600 1.08rem/1.3 var(--display-font); letter-spacing: .01em; text-align: left; color: var(--accent); background: transparent; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+button.brew-name:hover:not(:disabled) { color: var(--ink); background: transparent; border-color: transparent; text-decoration-thickness: 2px; }
+.brew-when { display: block; margin-top: .1rem; color: var(--muted); font-size: .875rem; }
+.brews td.st { color: var(--muted); font-size: .9rem; line-height: 1.35; }
+.brews tr.yes td.st { color: var(--ink); }
+.brews td.st button.quiet { display: inline; min-height: 44px; margin: -.75rem 0 -.75rem .35rem; padding: 0 .35rem; font-size: .95rem; flex: none; }
+/* Brews not in the BeerSmith figures stay readable but step back */
+.brews tr.off td.n:not(.need), .brews tr.off td.n:not(.need) .u { color: var(--placeholder); }
+#log-history .history-legend { margin: .75rem 0 0; max-width: 90ch; }
+#log-history .history-legend .rough { color: var(--ink); font-weight: 600; }
+/* Leave out…: opens in place, under its row */
+.brews tr.leave td { padding-top: .2rem; background: var(--surface-muted); }
+.brews tr.leave form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem 1rem; padding: .4rem 0 .2rem; }
+.brews tr.leave label { display: grid; gap: .3rem; flex: 1 1 20rem; margin: 0; font-weight: 600; font-size: .95rem; }
+.brews tr.leave input { margin-top: 0; font-weight: 400; }
+.brews tr.leave button { flex: 0 0 auto; }
+.brews tr.leave .muted { flex-basis: 100%; margin: 0; }
+.brews tr.picked th, .brews tr.picked td { border-bottom-color: transparent; background: var(--surface-muted); }
+/* A brew's name keeps its link-sized look, with a hit area as tall as the app's other targets. */
+button.brew-name { position: relative; }
+button.brew-name::after { content: ""; position: absolute; inset: -.55rem -.3rem; }
+@media (max-width: 1000px) {
+  .bs-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: .2rem; }
+  .bs-note, .bs-empty { grid-column: 1 / -1; }
+  .bs-value { text-align: right; }
+  .brews thead th:first-child { width: 24%; }
+  .brews thead .n { width: 16%; }
+}
+/* Phones and tablets on end: each brew is a short block, its three figures side by side under its name. The labels
+   share a row, so the three numbers line up. */
+@media (max-width: 700px) {
+  .brews thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .brews, .brews tbody { display: block; }
+  .brews tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto auto auto; column-gap: .75rem; row-gap: .15rem; padding: .8rem 0; border-bottom: 1px solid var(--line); }
+  .brews th, .brews td { padding: 0; border: 0; }
+  .brews tbody th { grid-column: 1 / -1; margin-bottom: .35rem; }
+  .brews td.n { display: grid; grid-row: 2 / span 2; grid-template-rows: subgrid; align-content: start; text-align: left; white-space: normal; }
+  .brews td[data-l]::before { content: attr(data-l); display: block; align-self: end; color: var(--muted); font: 600 .8rem/1.2 var(--display-font); letter-spacing: .02em; }
+  .brews td.st { grid-column: 1 / -1; grid-row: 4; margin-top: .45rem; }
+  .brews td.st::before { display: inline; margin-right: .35rem; }
+  .brews td.none-row { grid-column: 1 / -1; grid-row: 2; }
+  .brews tr.leave { display: block; padding: .6rem .6rem .75rem; }
+  .brews tr.leave td { display: block; padding: 0; }
+  .brews tr.picked { border-bottom: 0; }
+}
+@media (max-width: 540px), (max-width: 1000px) and (pointer: coarse) {
+  button.brew-name::after { inset: -.9rem -.3rem; }
+  .brews td.st button.quiet { min-height: 3.5rem; margin-block: -1.1rem; }
+}
 .recipe-link-panel { margin: .5rem 0; padding: 0; }
 #start-recipe-panel { margin-top: .75rem; }
 .water-additions { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }

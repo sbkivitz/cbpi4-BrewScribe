@@ -79,13 +79,28 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
 
   </div>
   <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
-    <h2 id="log-history-title" tabindex="-1">Past brews</h2>
+    <div class="section-heading"><h2 id="log-history-title" tabindex="-1">Past brews</h2><span id="brew-days-count" class="muted"></span></div>
     <p id="brew-days-empty" class="muted" hidden>No finished brews yet. A brew still in progress stays under Current brew.</p>
-    <label for="days">Choose a finished brew to review</label>
-    <select id="days" disabled aria-describedby="log-choice-detail log-choice-help"><option value="">Choose a past brew</option></select>
-    <p id="log-choice-detail" class="muted" role="status"></p>
-    <button id="open-log" class="secondary" type="button" disabled>Open log</button>
-    <p id="log-choice-help" class="muted">Recorded start times are shown in your device's time zone, newest first. Reviewing a finished brew day does not reopen it or start another one.</p>
+    <div id="brew-history" hidden>
+      <p class="history-intro muted">Open a brew to see its report; that doesn't reopen it. Start times are in your device's time zone.</p>
+      <section id="beersmith" aria-labelledby="beersmith-title">
+        <h3 id="beersmith-title">For BeerSmith</h3>
+        <p id="beersmith-intro" class="muted"></p>
+        <dl id="beersmith-lines" class="bs-list" hidden></dl>
+      </section>
+      <section aria-labelledby="brews-title">
+        <h3 id="brews-title">Brews, newest first</h3>
+        <p id="brews-count" class="muted" hidden></p>
+        <p id="brews-offline" class="muted" hidden></p>
+        <p id="brews-status" class="brews-status" role="status" aria-live="polite"></p>
+        <table id="brews" class="brews">
+          <caption class="sr-only">Finished brews, newest first: brewhouse efficiency, boil-off per hour, mash efficiency, and whether each brew is in the BeerSmith figures</caption>
+          <thead><tr><th scope="col">Brew</th><th scope="col" class="n">Brewhouse efficiency</th><th scope="col" class="n">Boil-off</th><th scope="col" class="n">Mash efficiency</th><th scope="col" class="st">In the BeerSmith figures</th></tr></thead>
+          <tbody id="brews-body"></tbody>
+        </table>
+        <p class="history-legend muted"><span class="rough" aria-hidden="true">≈</span> Rough: worked out from refractometer Brix with no wort correction factor (for later brews, set it in Tools &amp; setup, Refractometer setup), from a kettle volume with no logged temperature, or with the boil timed by the recipe's timer instead of the kettle's log. The brew's report says which.</p>
+      </section>
+    </div>
   </section>
 
   <section id="start-panel" class="card" aria-labelledby="start-heading">
@@ -267,7 +282,7 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
             <fieldset id="volume-group" class="reading-group">
               <legend>Total volume</legend>
               <p id="volume-vessel" class="vessel-row"><span class="vessel-row-text">In <strong>the stage's vessel</strong></span> <button id="change-vessel" class="quiet vessel-change" type="button" aria-expanded="false" aria-controls="vessel-field">Change<span class="sr-only"> vessel</span></button></p>
-              <p id="transfer-vessel-help" class="muted" hidden>For final transfer, a suggested Boil Kettle is the source, not a received volume. If you measured another vessel, such as the one the wort went into, change it. BrewScribe doesn't guess where the wort went.</p>
+              <p id="transfer-vessel-help" class="muted" hidden>For final transfer, read the volume in the Boil Kettle before the wort leaves. BrewScribe takes off the trub and chiller loss in your recipe file to work out the volume into the fermenter.</p>
               <div id="vessel-field" class="vessel-field" hidden>
                 <label id="vessel-label" for="vessel">Vessel</label>
                 <select id="vessel" disabled aria-describedby="vessel-status"><option value="">Loading configured vessels...</option></select>

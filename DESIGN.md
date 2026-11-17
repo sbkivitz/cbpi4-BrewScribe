@@ -412,9 +412,10 @@ kettle, or two vessels with one name), the list is already open under Total
 volume and additions say "No vessel chosen yet". Once a vessel is picked from
 the list, the list stays open for the rest of that stage, so the arrow keys
 can move through it; on another stage it closes if that stage's vessel is
-known. At transfer, the suggestion is the vessel the wort came from, and the
-note under Total volume says to change it if you measured the one it went
-into: BrewScribe doesn't guess where the wort went.
+known. At Final volume / transfer the suggestion is the Boil Kettle, and the
+note under Total volume says to read its volume before the wort leaves.
+BrewScribe has no fermenter vessel: it works out the volume into the fermenter
+from the kettle's volume, less the trub and chiller loss in the recipe file.
 
 ### Step navigation
 
@@ -540,6 +541,26 @@ For 10 seconds after a clear, **Undo clear** takes its place: there's nothing
 left to clear, and typing again brings Clear back. Short phone layouts keep
 these states whole rather than breaking inside a word.
 
+### Past brews
+
+Past brews compares finished brews. Each brew shows its brewhouse efficiency,
+boil-off per hour and mash efficiency, worked out on the server by the
+report's own code, so the two never disagree.
+
+- The For BeerSmith lines and the table of brews, newest first, inside the
+  Past brews card. No boxes inside the card, and no big-number dashboard.
+- For BeerSmith gives Brewhouse Efficiency and Boil Off, the two numbers to
+  type into BeerSmith's equipment profile, each with a note: the value it
+  replaces, how many brews and their range, and which are rough. Mash
+  efficiency is greyed below them, for comparison only.
+- Figures not counted are in `placeholder` grey.
+- ≈ marks a rough figure, explained once under the table.
+- At 700px and narrower each brew becomes a block whose three figures line up.
+- Leave out… opens in place, never a dialog: a row under the brew with an
+  optional note and what leaving it out changes. Count it again puts the brew
+  back. A status line under the table says what changed.
+- Blue is only for the brew names and the two buttons.
+
 ### Finished-brew report
 
 The report is a brew log sheet, filled in: planned beside brewed, a timeline
@@ -557,12 +578,14 @@ CraftBeerPi's clock ran more than 5 % faster or slower than real time);
 boil**, **Knock out**; **Notes**; **About this record**, ending with the
 collapsed entry log; the footer "BrewScribe <version> · brew log". Wider than
 1100px, malt, liquor, the mash schedule and mash readings interlock in two
-columns, and so do the boil schedule, kettle boil and knock out. At 1100px and
-narrower everything is one column, and the targets go 2 across. At 760px and
-narrower the header goes 2 across and step names leave the ribbon. At 640px
-and narrower (phones) the targets stack Planned above Brewed, cards go two
-across without leaders, schedules become short lines, graphs are 6.5rem tall
-and the axis shows every other tick. Nothing scrolls sideways from 334px up.
+columns, and so do the boil schedule, kettle boil and knock out. Targets has
+ten cells: wider than 1100px, two rows of four, then Bitterness and After
+fermentation, each two columns wide. At 1100px and narrower everything is one
+column, and the targets go 2 across. At 760px and narrower the header goes 2
+across and step names leave the ribbon. At 640px and narrower (phones) the
+targets stack Planned above Brewed, cards go two across without leaders,
+schedules become short lines, graphs are 6.5rem tall and the axis shows every
+other tick. Nothing scrolls sideways from 334px up.
 
 **Colours.** The paper colours are the defaults; the dark ones replace them
 only inside `@media screen`, so a printout never sees them. The seven palette
@@ -573,7 +596,7 @@ colours from `faint-line` to `hatch-light` exist for the report.
 | Page | `paper` #0f161d | #ffffff |
 | Text | `ink` #e8eef3 | #14202b |
 | Secondary text | `muted` #b6c3cf | #3d4a57 |
-| Grey text: units, "Not recorded" | `placeholder` #8b9cad | #5a6774 |
+| Grey text: units, the time of day, "Not recorded" | `placeholder` #8b9cad | #5a6774 |
 | Box rules (1.5px) and card edges | `control-line` #6f8194 | #2b3a48 |
 | Table rules | `line` #2a3b4b | #b4bec8 |
 | Faint rules | `faint-line` #223140 | #dfe5ea |
@@ -615,7 +638,21 @@ brew-day screen uses for measured and set temperatures.
 - **Hatched** means "Left out": a quiet stretch taken out of the graphs.
   **Grey** means "No log": no log rows there.
 - **≈** marks an SG worked out from refractometer Brix, explained once under
-  the graphs.
+  the graphs. In Targets it marks a rough figure, and the cell's last sentence
+  says why.
+- **Times** are h:mm since the start of the log, on CraftBeerPi's clock,
+  rounded down to the minute, and time columns are headed "Since start". On a
+  real brew every point in time printed, sentences included, is followed by
+  the time of day in brackets, in the units' small grey: "1:23 (3:30 PM)". A
+  later day leads with the weekday, "17:05 (Sat 7:12 AM)", and a range shares
+  one bracket, "1:23–1:41 (3:30–3:48 PM)". Nothing breaks inside the brackets;
+  in cards, and in time columns at 640px and narrower, they take their own
+  line. A simulator's clock runs fast, so a simulator brew has no time of day
+  anywhere. The axis ticks, the axis's Close label and the step ribbon are
+  h:mm alone. Because the timeline starts its own page in print, its aside
+  says where 0:00 is, "h:mm since the start at 2:07 PM · °F", or how fast a
+  simulator's clock ran, "h:mm since the start · CraftBeerPi's clock ran 60×
+  faster · °F". The entry log gives Since start and Your clock on every brew.
 - **"Nothing recorded"** stands in place, in grey, wherever a stage or step
   has nothing saved, so the gap shows where it happened.
 - **Type:** Barlow for text, Barlow Condensed for labels, headings and
@@ -644,6 +681,25 @@ These rules keep the numbers the same from build to build:
   each side. One setting shows the whole log instead.
 - Times are rounded down to the minute, and durations are differences of those
   times.
+- A time of day is the log's start, rounded down to the minute, plus the
+  printed h:mm, added to the start's instant and shown in the viewer's time
+  zone. So 0:00 matches Log open, each pair adds up, and a change to or from
+  daylight saving time is handled.
+- The malt's potential is pounds × (POTENTIAL − 1) × 1000 for each mashed
+  fermentable in the recipe file, or YIELD % × 46.21 ÷ 100 points a pound
+  without a POTENTIAL. Sugars and extracts in the boil count at 100 % and come
+  off the wort's points; anything added after the boil is left out.
+- Only the boil step's kettle's readings count: Before boil (or else Last
+  runnings) for mash efficiency, the first After boil volume for boil-off, and
+  Final volume / transfer (or else After boil) for the original gravity.
+- The volume into the fermenter is the Boil Kettle's volume at Final volume /
+  transfer, at 68 °F, less the recipe file's trub and chiller loss.
+- Sugar is counted at 68 °F and boil-off at boiling, from water's density at
+  the kettle temperature logged with each volume.
+- A figure is rough (≈) when it rests on Brix with no wort correction factor, a
+  volume with no logged kettle temperature, or a boil timed by the recipe's
+  timer.
+- A figure over 100 %, or at 0 % or below, is never shown as a number.
 
 ## Do's and don'ts
 

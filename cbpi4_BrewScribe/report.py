@@ -16,9 +16,9 @@ from importlib.resources import files
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .report_data import (
-    BOIL_STAGES, KNOCK_OUT_STAGES, LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES, MASHED, NO_STAGE,
-    OLD_STAGES, STAGES, STEP_GAP_SECONDS, Sheet, build, clock_text, date_text, degrees, hm, minutes, number, span,
-    text, trim, weekday_text,
+    BOIL_STAGES, KNOCK_OUT_STAGES, LATE_AFTER_BOIL_MINUTES, LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES,
+    MASHED, NO_STAGE, OLD_STAGES, STAGES, STEP_GAP_SECONDS, Sheet, build, clock_text, date_text, degrees, duration, hm,
+    minutes, number, span, text, trim, weekday_text,
 )
 
 FONT_FACES = (
@@ -144,6 +144,8 @@ class Page:
         self.deg = degrees(sheet.temperature_unit)
         self.planned = sheet.planned_additions()
         self.unmatched = sheet.match_additions(self.planned)
+        # Time columns on a real brew carry the time of day, and need more room on a phone.
+        self.days = "" if sheet.simulator else " days"
 
     @staticmethod
     def temp(value, places, vessel) -> str:
@@ -156,6 +158,51 @@ class Page:
 
     def volume(self, value, reading_unit) -> tuple[float, str]:
         return value, VOLUME_UNITS.get(reading_unit, reading_unit or self.sheet.volume_word)
+
+    # Times -----------------------------------------------------------------------------------------------------
+
+    def clock_at(self, t):
+        """The time of day printed with t: the log's start, rounded down to the minute, plus the h:mm printed for t.
+        The minutes are added to the start's instant, so a change to or from daylight saving time is handled, 0:00
+        matches Log open, and every pair adds up."""
+        sheet = self.sheet
+        return sheet.local(math.floor(sheet.start_wall / 60) * 60 + minutes(t) * 60)
+
+    def day_clock(self, moment) -> str:
+        """"3:30 PM", led by the weekday when it isn't the day the log opened, as Log open is."""
+        start = self.sheet.local(self.sheet.start_wall)
+        shown = clock_text(moment)
+        if moment is not None and start is not None and moment.date() != start.date():
+            shown = f"{weekday_text(moment)} {shown}"
+        return shown
+
+    def time_of_day(self, first, last=None) -> str:
+        """What goes in the brackets: "3:30 PM", "Sat 7:12 AM", or a range sharing what it can, "3:30–3:48 PM",
+        "11:50 AM–12:08 PM", "11:50 PM–Sat 12:08 AM". Its spaces don't break, so the brackets never split."""
+        begin = self.clock_at(first)
+        end = begin if last is None else self.clock_at(last)
+        if begin is None or end is None:
+            return ""
+        opened, closed = self.day_clock(begin), self.day_clock(end)
+        if opened == closed:
+            day = opened
+        elif begin.date() == end.date() and opened[-2:] == closed[-2:]:
+            day = f"{opened[:-3]}–{clock_text(end)}"
+        else:
+            day = f"{opened}–{closed}"
+        return day.replace(" ", "\u00a0")
+
+    def since(self, first, last=None, markup=True) -> str:
+        """A point in time, or a range, as the sheet prints it everywhere but the time axis and the step ribbon: h:mm
+        since the start, on CraftBeerPi's clock, then on a real brew the time of day in brackets, small and grey:
+        "1:23 (3:30 PM)". A simulator's clock runs fast, so its times don't match the day and get none. markup=False
+        gives plain text, for a graph's description."""
+        single = last is None or minutes(first) == minutes(last)
+        elapsed = hm(first) if single else f"{hm(first)}–{hm(last)}"
+        day = "" if self.sheet.simulator else self.time_of_day(first, None if single else last)
+        if not day:
+            return elapsed
+        return f'{elapsed} <span class="tod">({esc(day)})</span>' if markup else f"{elapsed} ({day})"
 
     # Header ----------------------------------------------------------------------------------------------------
 
@@ -194,8 +241,8 @@ class Page:
             real = max(sheet.close_wall - sheet.start_wall, 0)
             note = (f'<p class="simnote">Simulator: CraftBeerPi\'s clock ran {factor}× {"faster" if faster else "slower"} '
                     f'than real time, so this {span(0, real)} session reads as {span(0, sheet.close)}, and your own '
-                    f'waits look {factor}× {"longer" if faster else "shorter"}. Times on this sheet are h:mm from the '
-                    f'start of the log (0:00 is {esc(clock_text(start))}).</p>')
+                    f'waits look {factor}× {"longer" if faster else "shorter"}. Times on this sheet are h:mm since the '
+                    f'start of the log (0:00 is {esc(clock_text(start))}), with no time of day.</p>')
         return f'<header class="sheet-head">{head}</header>{note}'
 
     # Targets ---------------------------------------------------------------------------------------------------
@@ -230,36 +277,19 @@ class Page:
         before = sheet.stage_readings("pre_boil", "volume") or sheet.stage_readings("last_runnings", "volume")
         reading = before[-1] if before else None
         if reading is not None:
-            source = f'{esc(reading.vessel)} at {stage(STAGES[reading.stage])}, {hm(reading.t)}.'
+            source = f'{esc(reading.vessel)} at {stage(STAGES[reading.stage])}, {self.since(reading.t)}.'
             if reading.stage != "pre_boil":
                 source += f' Nothing saved at {stage("Before boil")}.'
         else:
             source = f'Nothing saved at {stage("Before boil")} or {stage("Last runnings")}.'
         cells.append(self.volume_cell("Volume before the boil", recipe.get("boil_litres"), reading, source))
-
-        into = sheet.stage_readings("transfer", "volume")
-        after = sheet.stage_readings("post_boil", "volume")
-        if into:
-            source = f'{esc(into[-1].vessel)} at {stage(STAGES["transfer"])}, {hm(into[-1].t)}.'
-        elif after:
-            value, shown = self.volume(after[-1].value, after[-1].unit)
-            source = (f'Last volume: {value:.1f} {esc(shown)} in the {esc(after[-1].vessel)} at {stage("After boil")}, '
-                      f'{hm(after[-1].t)}.')
-        else:
-            source = f'Nothing saved at {stage(STAGES["transfer"])}.'
-        cells.append(self.volume_cell("Volume into the fermenter", recipe.get("batch_litres"),
-                                      into[-1] if into else None, source))
-        cells += [self.gravity_cell(), self.ph_cell(), self.boil_cell()]
+        cells += [self.fermenter_cell(), self.gravity_cell(), self.ph_cell(), self.mash_efficiency_cell(),
+                  self.brewhouse_efficiency_cell(), self.boil_cell(), self.boil_off_cell()]
 
         planned = unit(recipe["ibu"], 1, "IBU") if recipe.get("ibu") is not None else none("Not in the recipe file")
         hops = any(entry.data.get("addition_type") == "hops" for entry in sheet.additions)
         cells.append(self.cell("Bitterness", planned, none("Not worked out"), "",
-                               "BrewScribe doesn't work out IBU." if hops else "No hop additions were recorded."))
-        planned = (unit(recipe["efficiency"], 0, "%") if recipe.get("efficiency") is not None
-                   else none("Not in the recipe file"))
-        source = ("BrewScribe doesn't work out brewhouse efficiency." if into
-                  else f'Needs a volume at {stage(STAGES["transfer"])}.')
-        cells.append(self.cell("Brewhouse efficiency", planned, none("Not worked out"), "", source))
+                               "BrewScribe doesn't work out IBU." if hops else "No hop additions were recorded.", "wide"))
         expected = [part for part in (
             f'FG {recipe["fg"]:.3f}' if recipe.get("fg") is not None else "",
             f'ABV {recipe["abv_text"]}' if recipe.get("abv_text") else "",
@@ -267,11 +297,174 @@ class Page:
         ) if part]
         planned = ('<span class="trio">' + "".join(f"<span>{esc(part)}</span>" for part in expected) + "</span>"
                    if expected else none("Not in the recipe file"))
-        cells.append(f'<div class="tc after"><h3>After fermentation</h3><div class="pv"><div class="pl"><span '
+        cells.append(f'<div class="tc after wide"><h3>After fermentation</h3><div class="pv"><div class="pl"><span '
                      f'class="lab">Planned</span><span class="num">{planned}</span></div></div><p class="df"></p>'
                      f'<p class="src">BrewScribe doesn\'t record fermentation.</p></div>')
         return box("Targets", f'<div class="targets">{"".join(cells)}</div>',
                    "planned in the recipe · brewed from your readings")
+
+    # The brew history figures: the volume into the fermenter, mash and brewhouse efficiency, and boil-off ------------
+
+    @staticmethod
+    def brewed_only(title, brewed, source) -> str:
+        """A target the recipe file doesn't plan: only what was brewed."""
+        brewed = brewed or none("Not worked out")
+        return (f'<div class="tc"><h3>{title}</h3><div class="pv"><div class="br"><span class="lab">Brewed</span>'
+                f'<span class="num">{brewed}</span></div></div><p class="df"></p><p class="src">{source}</p></div>')
+
+    def missing_words(self, figure) -> str:
+        return figure.long(lambda key: stage(STAGES[key]), esc)
+
+    def rough_words(self, figure) -> str:
+        """Why a figure is rough, one sentence for each reason; the first starts "Rough:"."""
+        figures = self.sheet.figures
+        timer = figure.inputs.get("timer")
+        clauses = {
+            "brix": "no wort correction factor was set",
+            "no_temperature": f"no {esc(figures.kettle)} temperature was logged, so the volume is used as read",
+            "timer": f"the boil is timed by the recipe's {trim(timer or 0)} min timer; the kettle's log doesn't show it",
+        }
+        sentences = [clauses[reason] for reason in figure.rough if reason in clauses]
+        if not sentences:
+            return ""
+        return " " + " ".join(("Rough: " + clause if index == 0 else clause[0].upper() + clause[1:]) + "."
+                              for index, clause in enumerate(sentences))
+
+    def reference_temperature(self, vessel) -> str:
+        return self.temp(20 if vessel is not None and vessel.unit == "c" else 68, 0, vessel)
+
+    def fermenter_cell(self) -> str:
+        """Volume into the fermenter, worked out as brewhouse efficiency uses it: the kettle's volume at Final volume
+        / transfer, at 68 °F, less the trub and chiller loss in the recipe file."""
+        sheet, figures = self.sheet, self.sheet.figures
+        recipe, fermenter = sheet.recipe or {}, figures.fermenter
+        word = figures.word
+        litres = recipe.get("batch_litres")
+        planned = None if litres is None else figures.shown(figures.from_litres(litres))
+        planned_html = unit(planned, 1, word) if planned is not None else none("Not in the recipe file")
+        at = f'at {stage(STAGES["transfer"])}'
+        kettle = esc(figures.kettle)
+        reading = fermenter.inputs.get("reading") or fermenter.inputs.get("elsewhere")
+        if reading is None:
+            after = sheet.stage_readings("post_boil", "volume")
+            if after:
+                value, shown = self.volume(after[-1].value, after[-1].unit)
+                source = (f'Last volume: {value:.1f} {esc(shown)} in the {esc(after[-1].vessel)} at '
+                          f'{stage("After boil")}, {self.since(after[-1].t)}.')
+            else:
+                source = f'Nothing saved {at}.'
+            return self.cell("Volume into the fermenter", planned_html, "", "", source)
+        read = figures.shown(figures.gallons(reading))
+        if fermenter.missing == "fermenter_elsewhere":
+            source = (f'{read:.1f} {word} in the {esc(reading.vessel)} {at}, {self.since(reading.t)}. This needs the '
+                      f'volume in the {kettle}, read before the transfer.')
+            return self.cell("Volume into the fermenter", planned_html, none("Not worked out"), "", source)
+        source = f'{read:.1f} {word} in the {kettle} {at}, {self.since(reading.t)}'
+        if fermenter.value is None:
+            loss = figures.shown(figures.loss_gallons) if figures.loss_gallons is not None else 0
+            source += {
+                "no_recipe": ". No recipe file was kept with this brew, so the volume into the fermenter can't be "
+                             "worked out.",
+                "fermenter_no_loss": ". The recipe file gives no trub and chiller loss, so the volume into the fermenter "
+                                     "can't be worked out.",
+                "fermenter_below_loss": f": no more than the {loss:.2f} {word} your equipment profile allows for trub "
+                                        "and chiller loss. One of them is probably mistyped.",
+            }.get(fermenter.missing, ".")
+            return self.cell("Volume into the fermenter", planned_html, none("Not worked out"), "", source)
+        cooled = figures.shown(fermenter.inputs["cooled"])
+        if "no_temperature" not in fermenter.rough and f"{cooled:.1f}" != f"{read:.1f}":
+            source += (f', at {self.temp(reading.temp, 0, reading.series)} ({cooled:.1f} {word} at '
+                       f'{self.reference_temperature(reading.series)})')
+        loss = figures.shown(figures.loss_gallons)
+        if round(loss, 2) > 0:
+            source += f', less the {loss:.2f} {word} your equipment profile allows for trub and chiller loss.'
+        else:
+            source += (". Your equipment profile's trub and chiller loss is 0, so all of it counts as going into the "
+                       "fermenter.")
+        value = figures.shown(fermenter.value)
+        brewed = ("≈" if fermenter.rough else "") + unit(value, 1, word)
+        diff = difference(value - planned, word) if planned is not None else ""
+        return self.cell("Volume into the fermenter", planned_html, brewed, diff, source + self.rough_words(fermenter))
+
+    def mash_efficiency_cell(self) -> str:
+        figures = self.sheet.figures
+        figure = figures.mash_efficiency
+        if figure.value is None:
+            return self.brewed_only("Mash efficiency", "", self.missing_words(figure))
+        inputs, word = figure.inputs, figures.word
+        volume = inputs["volume"]
+        read = figures.shown(figures.gallons(volume))
+        before = stage(STAGES["pre_boil"])
+        if volume.stage == "pre_boil":
+            source = f'{inputs["sg"]:.3f} and {read:.1f} {word} at {before}'
+        else:
+            source = f'{inputs["sg"]:.3f} at {before} and {read:.1f} {word} at {stage(STAGES[volume.stage])}'
+        if "no_temperature" not in figure.rough:
+            source += (f', {self.temp(volume.temp, 0, volume.series)} ({figures.shown(inputs["cooled"]):.1f} {word} at '
+                       f'{self.reference_temperature(volume.series)})')
+        source += f': {inputs["points"]:.0f} of the malt\'s {inputs["potential"]:.0f} points.'
+        brewed = ("≈" if figure.rough else "") + unit(figure.value, 0, "%")
+        return self.brewed_only("Mash efficiency", brewed, source + self.rough_words(figure))
+
+    def brewhouse_efficiency_cell(self) -> str:
+        sheet, figures = self.sheet, self.sheet.figures
+        figure, recipe = figures.brewhouse_efficiency, sheet.recipe or {}
+        target = recipe.get("efficiency")
+        planned = unit(target, 0, "%") if target is not None else none("Not in the recipe file")
+        if figure.value is None:
+            return self.cell("Brewhouse efficiency", planned, none("Not worked out"), "", self.missing_words(figure))
+        inputs = figure.inputs
+        gravity = f'{inputs["sg"]:.3f}'
+        if inputs["gravity"].stage != "transfer":
+            gravity += f' at {stage(STAGES[inputs["gravity"].stage])}'
+        source = f'{gravity} and {figures.shown(inputs["gallons"]):.1f} {figures.word} into the fermenter: '
+        if round(inputs["sugar"]) > 0:
+            source += (f'{inputs["points"]:.0f} points. Taking off the {inputs["sugar"]:.0f} from sugar in the boil '
+                       f'leaves {inputs["points"] - inputs["sugar"]:.0f} of the malt\'s {inputs["potential"]:.0f} points.')
+        else:
+            source += f'{inputs["points"] - inputs["sugar"]:.0f} of the malt\'s {inputs["potential"]:.0f} points.'
+        diff = ""
+        if target is not None:
+            change = round(figure.value) - round(target)
+            diff = f'{abs(change)} % {"over" if change > 0 else "under"}' if change else ""
+        brewed = ("≈" if figure.rough else "") + unit(figure.value, 0, "%")
+        return self.cell("Brewhouse efficiency", planned, brewed, diff, source + self.rough_words(figure))
+
+    def boil_off_cell(self) -> str:
+        figures = self.sheet.figures
+        figure, word = figures.boil_off, figures.word
+        rate, places = f"{word}/hr", 2 if figures.unit == "us_gal" else 1
+        planned_value = None if figures.planned_boil_off is None else figures.shown(figures.planned_boil_off)
+        planned = unit(planned_value, places, rate) if planned_value is not None else none("Not in the recipe file")
+        if figure.value is None:
+            return self.cell("Boil-off", planned, none("Not worked out"), "", self.missing_words(figure))
+        inputs = figure.inputs
+        before, after = inputs["before"], inputs["after"]
+        after_stage = stage(STAGES["post_boil"])
+
+        def side(reading, extra=""):
+            parts = [self.temp(reading.temp, 0, reading.series)] if figures.celsius(reading) is not None else []
+            parts += [extra] if extra else []
+            return f' ({", ".join(parts)})' if parts else ""
+
+        which = f'the first of {inputs["after_count"]} {after_stage} volumes' if inputs["after_count"] > 1 else ""
+        source = (f'{figures.shown(figures.gallons(before)):.1f} {word} at {stage(STAGES[before.stage])}{side(before)} '
+                  f'to {figures.shown(figures.gallons(after)):.1f} {word} at {after_stage}{side(after, which)}: '
+                  f'{figures.shown(inputs["start"] - inputs["end"]):.{places}f} {word} boiled off over the '
+                  f'{duration(round(inputs["hours"] * 60))} boil')
+        logged = [reading for reading in (before, after) if figures.celsius(reading) is not None]
+        if len(logged) == 2:
+            source += ", with both volumes corrected to boiling temperature."
+        elif logged:
+            source += f', with the {stage(STAGES[logged[0].stage])} volume corrected to boiling temperature.'
+        else:
+            source += "."
+        if inputs["late"] is not None and inputs["late"] >= LATE_AFTER_BOIL_MINUTES:
+            source += f' {after_stage} was read {duration(inputs["late"])} after the boil ended.'
+        value = figures.shown(figure.value)
+        diff = difference(value - planned_value, rate, places) if planned_value is not None else ""
+        brewed = ("≈" if figure.rough else "") + unit(value, places, rate)
+        return self.cell("Boil-off", planned, brewed, diff, source + self.rough_words(figure))
 
     def gravity_cell(self) -> str:
         sheet, recipe = self.sheet, self.sheet.recipe or {}
@@ -282,7 +475,7 @@ class Page:
             source = f'Nothing saved at {stage(STAGES["transfer"])} or {stage("After boil")}.'
             return self.cell("Original gravity", planned, "", "", source)
         reading = readings[-1]
-        where = f'{stage(STAGES[reading.stage])}, {hm(reading.t)}'
+        where = f'{stage(STAGES[reading.stage])}, {self.since(reading.t)}'
         about = False
         if reading.unit == "brix" and reading.sg is not None:
             brewed, value, about = f"≈{reading.sg:.3f}", reading.sg, True
@@ -325,10 +518,10 @@ class Page:
                     else difference(first.value - target, "", 2))
         count = f'{len(readings)} reading{"" if len(readings) == 1 else "s"}'
         if len(readings) > 1:
-            source = (f'{stage(STAGES[first.stage])} {hm(first.t)} to {stage(STAGES[last.stage])} {hm(last.t)}; '
-                      f'{count}.')
+            source = (f'{stage(STAGES[first.stage])} {self.since(first.t)} to {stage(STAGES[last.stage])} '
+                      f'{self.since(last.t)}; {count}.')
         else:
-            source = f'{stage(STAGES[first.stage])} {hm(first.t)}; {count}.'
+            source = f'{stage(STAGES[first.stage])} {self.since(first.t)}; {count}.'
         return self.cell("Mash pH", planned, brewed, diff, source)
 
     def boil_cell(self) -> str:
@@ -350,8 +543,8 @@ class Page:
         took = minutes(until) - minutes(boil.hit)
         diff = difference(took - planned_minutes, "min", 0) if planned_minutes is not None and took != planned_minutes \
             else ""
-        source = (f'From {hm(boil.hit)}, when the kettle reached {self.target(boil.target, boil.vessel)}, to '
-                  f'{hm(until)}. Kettle {low:.1f}–{high:.1f} {degrees(boil.vessel.unit)}.')
+        source = (f'From {self.since(boil.hit)}, when the kettle reached {self.target(boil.target, boil.vessel)}, to '
+                  f'{self.since(until)}. Kettle {low:.1f}–{high:.1f} {degrees(boil.vessel.unit)}.')
         return self.cell("Boil", planned, unit(took, 0, "min"), diff, source)
 
     # Timeline cards --------------------------------------------------------------------------------------------
@@ -360,7 +553,7 @@ class Page:
         sheet = self.sheet
         readings = sorted(group["readings"], key=lambda reading: reading.t)
         first_t, last_t = readings[0].t, readings[-1].t
-        when = hm(first_t) if minutes(first_t) == minutes(last_t) else f"{hm(first_t)}–{hm(last_t)}"
+        when = self.since(first_t, last_t)
         vessels = ", ".join(group["vessels"]) + (" · no stage chosen" if group["no_stage"] else "")
         ph = [reading for reading in readings if reading.kind == "ph"]
         gravity = [reading for reading in readings if reading.kind == "gravity"]
@@ -430,11 +623,12 @@ class Page:
 
     @staticmethod
     def cards_html(row, label) -> str:
+        """The cards of one row. A card's time is markup already, from since()."""
         items = []
         for card in row:
             more = "".join(f"<span>{line}</span>" for line in card["more"])
             items.append(f'<li class="card{" empty" if card["empty"] else ""}"><span class="ct">{esc(card["title"])}'
-                         f'</span><span class="cw">{esc(card["when"])}</span><span class="cv">{esc(card["vessel"])}'
+                         f'</span><span class="cw">{card["when"]}</span><span class="cv">{esc(card["vessel"])}'
                          f'</span><span class="hero">{card["hero"]}</span><span class="more">{more}</span></li>')
         return f'<ol class="cards" style="--n:{len(row)}" aria-label="{label}">{"".join(items)}</ol>'
 
@@ -561,13 +755,15 @@ class Page:
                 f'style="grid-template-columns:{columns}">{"".join(cells)}</div></div></div></div>')
 
     def description(self, vessel, start, end) -> str:
+        """A graph's description for screen readers, as plain text."""
         values = vessel.range(start, end)
+        stretch = f"{vessel.label}, {self.since(start, markup=False)} to {self.since(end, markup=False)}"
         if values is None:
-            return f"{vessel.label}, {hm(start)} to {hm(end)}: no temperatures logged."
+            return f"{stretch}: no temperatures logged."
         held = [f"{step.name} {self.target(step.target, vessel)}" for step in self.sheet.steps
                 if step.vessel is vessel and step.hold]
-        return (f"{vessel.label}, {hm(start)} to {hm(end)}: between {values[0]:.0f} and {values[1]:.0f} "
-                f"{degrees(vessel.unit)}." + (f" Reached {', '.join(held)}." if held else ""))
+        return (f"{stretch}: between {values[0]:.0f} and {values[1]:.0f} {degrees(vessel.unit)}."
+                + (f" Reached {', '.join(held)}." if held else ""))
 
     def axis(self) -> str:
         sheet = self.sheet
@@ -609,9 +805,10 @@ class Page:
                 "" if everything else f" for {esc(joined([vessel.label for vessel in lost]))}"
             ) + ": CraftBeerPi had already deleted its oldest log files.")
             if len(lost) == 1 and starts:
-                sentence += f" Its log starts at {hm(starts[0][0])}."
+                sentence += f" Its log starts at {self.since(starts[0][0])}."
             elif starts:
-                listed = joined([f"{hm(t)} ({esc(label)})" for t, label in starts])
+                # Each vessel follows its time with "for", since a real brew's time of day is in brackets.
+                listed = joined([f"{self.since(t)} for {esc(label)}" for t, label in starts])
                 sentence += f" {'The' if everything else 'Their'} logs start at {listed}."
             parts.append(f'<p>{sentence} To keep more next time, raise "Old log files kept" (SENSOR_LOG_BACKUP_COUNT) '
                          "in CraftBeerPi's settings.</p>")
@@ -641,14 +838,14 @@ class Page:
         sheet = self.sheet
         start, end = segment.start, segment.end
         running = [step for step in sheet.steps if step.start < end and step.end > start]
-        finish = f"Close at {hm(end)}" if end >= sheet.axis_end - 1 else hm(end)
+        finish = f"Close at {self.since(end)}" if end >= sheet.axis_end - 1 else self.since(end)
         if running:
             readings = [(vessel, vessel.at(end - 30)) for vessel in sheet.vessels]
             temps = "; ".join(f"{esc(vessel.label)} {self.temp(value, 0, vessel)}" for vessel, value in readings
                               if value is not None)
             what = f"step {running[0].n}, {esc(running[0].name)}, was running and nothing was recorded."
             if temps:
-                what += f" From when each log starts until {hm(end)}: {temps}."
+                what += f" From when each log starts until {self.since(end)}: {temps}."
         else:
             done = sheet.recipe_done
             what = ("the recipe had finished and nothing was recorded." if done is not None and start >= done
@@ -661,7 +858,7 @@ class Page:
                 listed = "; ".join(f"{esc(vessel.label)} {before:.0f} → {after:.0f} {degrees(vessel.unit)}"
                                    for vessel, before, after in changes)
                 what += f" The vessels {'cooled' if cooled else 'changed'}: {listed}."
-        return f"<b>{hm(start)} to {finish}</b> ({span(start, end)}): {what}"
+        return f"<b>{self.since(start)} to {finish}</b> ({span(start, end)}): {what}"
 
     def timeline(self) -> str:
         cards = self.cards()
@@ -681,9 +878,20 @@ class Page:
             rows += [self.trow("dots", self.dots(bottom), hidden=True),
                      self.trow("leaders" + crowded, self.leaders(bottom, False), hidden=True),
                      self.trow("cards" + crowded, self.cards_html(bottom, "Volumes and the transfer"))]
-        aside = "h:mm on CraftBeerPi's clock" + (f" · {self.deg}" if self.deg != "°" else "")
         figure = f'<figure class="tl"><div class="tl-body">{"".join(rows)}</div>{self.caption()}</figure>'
-        return box("Timeline and temperatures", figure, aside, cls="timeline")
+        return box("Timeline and temperatures", figure, self.timeline_aside(), cls="timeline")
+
+    def timeline_aside(self) -> str:
+        """Where 0:00 is, or how fast a simulator's clock ran: printed, the timeline starts its own page, away from the
+        header."""
+        sheet = self.sheet
+        if sheet.simulator:
+            faster = sheet.rate >= 1
+            factor = trim(sheet.rate if faster else 1 / sheet.rate, 1)
+            label = f"h:mm since the start · CraftBeerPi's clock ran {factor}× {'faster' if faster else 'slower'}"
+        else:
+            label = f"h:mm since the start at {esc(clock_text(sheet.local(sheet.start_wall)).replace(' ', chr(160)))}"
+        return label + (f" · {self.deg}" if self.deg != "°" else "")
 
     # Malt and liquor -------------------------------------------------------------------------------------------
 
@@ -778,7 +986,8 @@ class Page:
             if planned_volume is not None and shown == word:
                 change = value - planned_volume
                 more = f' · {abs(change):.1f} {esc(shown)} {"more" if change > 0 else "less"} than planned'
-            volume_html = f'{value:.1f} {esc(shown)}<span class="vs">{esc(measured.vessel)}, {hm(measured.t)}{more}</span>'
+            volume_html = (f'{value:.1f} {esc(shown)}<span class="vs">{esc(measured.vessel)}, '
+                           f'{self.since(measured.t)}{more}</span>')
         else:
             temp, volume_html = none("Not logged"), none("Not recorded")
         sparge_planned_temp = missing
@@ -826,14 +1035,14 @@ class Page:
             reading = filled[0]
             value, shown = self.volume(reading.value, reading.unit)
             sentence = (f'{esc(reading.vessel)} filled with {value:.1f} {esc(shown)} at {stage("HLT water prep")}, '
-                        f'{hm(reading.t)}')
+                        f'{self.since(reading.t)}')
             sentence += (f", at {self.temp(reading.temp, 0, reading.series)}." if reading.temp is not None
                          else "; its temperature wasn't logged then.")
             parts.append(sentence)
         recorded = [
             f'{esc(self.amount(entry))} {esc(text(entry.data.get("name")))} at '
             + (f'{stage(STAGES[entry.data["measurement_stage"]])}, ' if entry.data.get("measurement_stage") in STAGES
-               else "") + hm(entry.t)
+               else "") + self.since(entry.t)
             for entry in sheet.additions if entry.data.get("addition_type") == "water"
         ]
         if recipe is None:
@@ -889,20 +1098,20 @@ class Page:
             if goal:
                 value = float(goal.group(1))
                 words += (f": {'still above' if step.last > value else 'down to'} {self.target(value, vessel)} when the "
-                          f"step ended, at {hm(step.end)}")
+                          f"step ended, at {self.since(step.end)}")
             return words + "."
         if target is None:
             return f"No temperature target. {ran}."
         if step.hit is None:
             if not step.covered:
-                return (f"Not reached in the kept log: {name} {step.first:.0f} {symbol} from {hm(vessel.starts)}, when "
-                        "its log starts, to the end of the step.")
+                return (f"Not reached in the kept log: {name} {step.first:.0f} {symbol} from {self.since(vessel.starts)}, "
+                        "when its log starts, to the end of the step.")
             return f"Not reached: {ran}."
         low, high, until = step.hold
         reached = self.target(target, vessel)
         if step.is_boil:
-            return (f"Reached {reached} after {span(step.start, step.hit)}, at {hm(step.hit)}; {low:.1f}–{high:.1f} "
-                    f"{symbol} for {span(step.hit, until)}, to {hm(until)}.")
+            return (f"Reached {reached} after {span(step.start, step.hit)}, at {self.since(step.hit)}; "
+                    f"{low:.1f}–{high:.1f} {symbol} for {span(step.hit, until)}, to {self.since(until)}.")
         words = (f"Reached {reached} after {span(step.start, step.hit)}; held {low:.1f}–{high:.1f} {symbol} for "
                  f"{span(step.hit, until)}")
         if step.end - until > 60:
@@ -915,7 +1124,7 @@ class Page:
         took = (f"Still running at Close, after {span(step.start, step.end)}." if step.status == "A"
                 else f"Took {span(step.start, step.end)}.")
         vessel = f'<span class="vs">{esc(step.vessel_name)}</span>' if step.vessel_name else ""
-        return (f'<tr class="stp"><td class="c">{mark}</td><th scope="row" class="t">{hm(step.start)}</th>'
+        return (f'<tr class="stp"><td class="c">{mark}</td><th scope="row" class="t">{self.since(step.start)}</th>'
                 f'<td class="w"><b>{step.n} {esc(step.name)}</b>{vessel}</td><td class="p">'
                 f'{esc(self.recipe_text(step))}</td><td class="nt"><span class="took">{took}</span> {self.result(step)}'
                 '</td></tr>')
@@ -928,25 +1137,24 @@ class Page:
             what = f'<td class="nt">Added {joined([self.added(entry) for entry in item["recorded"]])}</td>'
         else:
             mark, what = unchecked(), '<td class="nt none">Not recorded</td>'
-        time = hm(item["due"]) if item["due"] is not None else ""
+        time = self.since(item["due"]) if item["due"] is not None else ""
         return (f'<tr class="add"><td class="c">{mark}</td><th scope="row" class="t">{time}</th><td class="w">'
                 f'<b>{esc(item["name"])}</b>{form}</td><td class="p">{esc(item["plan"])}{when}</td>{what}</tr>')
 
     def added(self, entry) -> str:
-        return f"{esc(self.amount(entry))} at {hm(entry.t)}"
+        return f"{esc(self.amount(entry))} at {self.since(entry.t)}"
 
     def unmatched_row(self, entry) -> str:
         note = "Not in the recipe" if self.sheet.recipe is not None else "Not in the recipe file"
-        return (f'<tr class="add"><td class="c">{check("Recorded")}</td><th scope="row" class="t">{hm(entry.t)}</th>'
+        return (f'<tr class="add"><td class="c">{check("Recorded")}</td><th scope="row" class="t">{self.since(entry.t)}</th>'
                 f'<td class="w"><b>{esc(text(entry.data.get("name")))}</b></td><td class="p none">{note}</td>'
                 f'<td class="nt">Added {self.added(entry)}</td></tr>')
 
-    @staticmethod
-    def schedule(rows, foot) -> str:
+    def schedule(self, rows, foot) -> str:
         head = ('<thead><tr><th scope="col" class="c"><span class="sr">Done or recorded</span>✓</th><th scope="col" '
-                'class="t">Time</th><th scope="col">Step or addition</th><th scope="col">Recipe</th><th scope="col">'
+                'class="t">Since start</th><th scope="col">Step or addition</th><th scope="col">Recipe</th><th scope="col">'
                 'What happened</th></tr></thead>')
-        return (f'<table class="sheet sched">{head}<tbody>{"".join(rows)}</tbody></table>'
+        return (f'<table class="sheet sched{self.days}">{head}<tbody>{"".join(rows)}</tbody></table>'
                 + (f'<p class="foot">{foot}</p>' if foot else ""))
 
     def in_boil(self, t) -> bool:
@@ -964,7 +1172,8 @@ class Page:
         if boil is not None and steps:
             stopped = max(step.end for step in steps)
             if boil.start - stopped > STEP_GAP_SECONDS:
-                foot = f"No step ran from {hm(stopped)} to {hm(boil.start)} ({span(stopped, boil.start)}), before the boil."
+                foot = (f"No step ran from {self.since(stopped)} to {self.since(boil.start)} "
+                        f"({span(stopped, boil.start)}), before the boil.")
         return box("Mash and sparge schedule", self.schedule(cells, foot), "✓ = CraftBeerPi marked it done",
                    cls="mash-sched")
 
@@ -983,7 +1192,7 @@ class Page:
             cells.append('<tr><td colspan="5" class="nr">No boil step ran and no additions were planned.</td></tr>')
         parts = []
         if sheet.recipe_done is not None:
-            parts.append(f"Recipe finished at {hm(sheet.recipe_done)}.")
+            parts.append(f"Recipe finished at {self.since(sheet.recipe_done)}.")
         if recipe is not None and recipe["ibu"] is not None:
             method = f" ({esc(recipe['ibu_method'])})" if recipe["ibu_method"] else ""
             parts.append(f"Bitterness planned: {trim(recipe['ibu'])} IBU{method}.")
@@ -1005,11 +1214,11 @@ class Page:
                     body.append(f'<tbody class="empty"><tr><th scope="rowgroup" class="sg">{esc(STAGES[key])}</th>'
                                 '<td colspan="5" class="nr">Nothing recorded</td></tr></tbody>')
             body.extend(self.group_rows(group) for group in groups)
-        head = ('<thead><tr><th scope="col" class="sg">Stage</th><th scope="col" class="t">Time</th><th scope="col" '
+        head = ('<thead><tr><th scope="col" class="sg">Stage</th><th scope="col" class="t">Since start</th><th scope="col" '
                 'class="n vt">Vessel temp</th><th scope="col" class="n vol">Volume <span class="u">'
                 f'{esc(sheet.volume_word)}</span></th><th scope="col" class="n g">Gravity</th><th scope="col" '
                 'class="n ph">pH</th></tr></thead>')
-        return f'<table class="sheet rd">{head}{"".join(body)}</table>'
+        return f'<table class="sheet rd{self.days}">{head}{"".join(body)}</table>'
 
     def group_rows(self, group) -> str:
         sheet, moments = self.sheet, group["moments"]
@@ -1036,7 +1245,7 @@ class Page:
             first = moment[0]
             temp = (f'{first.temp:.0f}<span class="u">{degrees(first.series.unit)}</span>' if first.temp is not None
                     else none("not logged"))
-            lines.append(f'<tr>{head if index == 0 else ""}<th scope="row" class="t">{hm(first.t)}</th><td class="n vt">'
+            lines.append(f'<tr>{head if index == 0 else ""}<th scope="row" class="t">{self.since(first.t)}</th><td class="n vt">'
                          f'{temp}</td><td class="n vol">{cells["volume"]}</td><td class="n g">{cells["gravity"]}</td>'
                          f'<td class="n ph">{cells["ph"]}</td></tr>')
         return f'<tbody>{"".join(lines)}</tbody>'
@@ -1054,19 +1263,26 @@ class Page:
                 step = sheet.step_at(entry.t)
                 where = f"At step {step.n}, {step.name}" if step else ""
             label = f"{stage(where)} · " if where else ""
-            items.append(f'<p class="note">{label}{hm(entry.t)} · <span class="nx">'
+            items.append(f'<p class="note">{label}{self.since(entry.t)} · <span class="nx">'
                          f'{esc(text(entry.data.get("text")).strip())}</span></p>')
         return box("Notes", f'<div class="pad">{"".join(items)}</div>', cls="notes")
 
     def about(self) -> str:
         sheet = self.sheet
         start = esc(clock_text(sheet.local(sheet.start_wall)))
-        if sheet.anchor_count:
-            times = (f"CraftBeerPi's clock, as h:mm from the start of the log (0:00 is {start}). BrewScribe lines your "
-                     "entries up with it using the moments both saw each step change.")
+        if sheet.simulator:
+            faster = sheet.rate >= 1
+            factor = trim(sheet.rate if faster else 1 / sheet.rate, 1)
+            times = (f"CraftBeerPi's clock, as h:mm since the start of the log (0:00 is {start}). It ran {factor}× "
+                     f"{'faster' if faster else 'slower'} than real time, so no time of day is shown. BrewScribe lines "
+                     "your entries up with it using the moments both saw each step change.")
+        elif sheet.anchor_count:
+            times = (f"h:mm since the start of the log, on CraftBeerPi's clock, with the time of day in brackets; 0:00 "
+                     f"is {start}. BrewScribe lines your entries up with that clock using the moments both saw each "
+                     "step change.")
         else:
-            times = (f"h:mm from the start of the log (0:00 is {start}). BrewScribe saw no step change, so it takes "
-                     "CraftBeerPi's clock to be its own.")
+            times = (f"h:mm since the start of the log, with the time of day in brackets; 0:00 is {start}. BrewScribe "
+                     "saw no step change, so it takes CraftBeerPi's clock to be its own.")
         replaced, withdrawn = sheet.corrections()
         if not replaced and not withdrawn:
             corrections = "None."
@@ -1103,7 +1319,7 @@ class Page:
             if isinstance(manifest, dict) and manifest.get("temperature_status") == "not_configured":
                 return "None: no temperature logs were chosen for this brew."
             return "None: no temperature logs were copied for this brew."
-        starts = ", ".join(f"{esc(vessel.label)} from {hm(vessel.starts)}" if vessel.starts is not None
+        starts = ", ".join(f"{esc(vessel.label)} from {self.since(vessel.starts)}" if vessel.starts is not None
                            else f"{esc(vessel.label)}, none" for vessel in sheet.vessels)
         return (f"CraftBeerPi's own sensor logs, copied when the brew was closed: {starts}. Each line passes through "
                 "every logged reading; where one screen column holds several, its first, lowest, highest and last are "
@@ -1155,7 +1371,7 @@ class Page:
         return ('<details class="entries"><summary>Entry log: all '
                 f'{count} {"entry" if count == 1 else "entries"} in the order they were saved</summary>'
                 '<table class="sheet log"><thead><tr><th scope="col" class="n">Entry</th><th scope="col" class="n">'
-                'Time</th><th scope="col" class="n">Your clock</th><th scope="col">What</th></tr></thead>'
+                'Since start</th><th scope="col" class="n">Your clock</th><th scope="col">What</th></tr></thead>'
                 f'<tbody>{"".join(rows)}</tbody></table></details>')
 
     def entry_text(self, entry, numbered) -> str:

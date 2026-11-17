@@ -95,6 +95,21 @@ class HTTPTests(unittest.TestCase):
         status, _, _ = self.request("GET", "/api/health", headers={"Host": "unrelated.invalid"})
         self.assertEqual(status, 403)
 
+    def test_past_brews_and_leaving_a_brew_out_are_refused_to_other_websites(self):
+        status, result, _ = self.request("GET", "/api/history")
+        self.assertEqual((status, result["brews"], result["complete"]), (200, [], True))
+        summaries = self.server.service.summaries
+        day = summaries.start_day(name="Pale ale")
+        summaries.finish_day(day.day_id, "manual")
+        path = f"/api/days/{day.day_id}/history"
+        body = {"entry_id": str(uuid4()), "action": "leave_out", "reason": "Stuck sparge"}
+        status, _, _ = self.request("POST", path, body, headers={"Origin": "https://unrelated.invalid"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.server.service.store.left_out(), {})
+        status, result, headers = self.request("POST", path, body)
+        self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
+        self.assertEqual(result["history"]["brews"][0]["status"], "left_out")
+
     def test_invalid_json_and_duplicate_keys_are_rejected(self):
         for raw in ('{"day_id":NaN}', '{"day_id":1,"day_id":2}', '{'):
             with self.subTest(raw=raw):

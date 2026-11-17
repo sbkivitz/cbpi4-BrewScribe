@@ -98,6 +98,41 @@ def _volume(recipe, tag, display_tag) -> Optional[float]:
     return litres if litres is not None and litres >= 0 else None
 
 
+def _within(value, low, high) -> Optional[float]:
+    return value if value is not None and low <= value <= high else None
+
+
+def _fermentable(item) -> dict:
+    """One fermentable. POTENTIAL is the specific gravity a pound gives in a gallon (1.037), YIELD the percent of
+    sucrose's; either may be missing or odd, and then it's None."""
+    kilograms = _number(_text(item, "AMOUNT"))
+    return {
+        "name": _text(item, "NAME"),
+        "type": _text(item, "TYPE").lower(),
+        "kilograms": kilograms if kilograms is not None and kilograms >= 0 else None,
+        "amount_text": _text(item, "DISPLAY_AMOUNT"),
+        "colour_text": _text(item, "DISPLAY_COLOR"),
+        "colour_lovibond": _number(_text(item, "COLOR")),
+        "potential": _within(_number(_text(item, "POTENTIAL")), 1.0, 1.2),
+        "yield_percent": _within(_number(_text(item, "YIELD")), 0.0, 100.0),
+        "after_boil": _text(item, "ADD_AFTER_BOIL").upper() == "TRUE",
+    }
+
+
+def _equipment(recipe) -> dict:
+    """The equipment profile's losses and boil-off, in litres. EVAP_RATE is a percent of the boil size per hour."""
+    equipment = recipe.find("EQUIPMENT")
+    if equipment is None:
+        return {"boil_litres": None, "evaporation_percent": None, "trub_chiller_loss_litres": None,
+                "top_up_water_litres": None}
+    return {
+        "boil_litres": _volume(equipment, "BOIL_SIZE", "DISPLAY_BOIL_SIZE"),
+        "evaporation_percent": _within(_number(_text(equipment, "EVAP_RATE")), 0.0, 100.0),
+        "trub_chiller_loss_litres": _volume(equipment, "TRUB_CHILLER_LOSS", "DISPLAY_TRUB_CHILLER_LOSS"),
+        "top_up_water_litres": _volume(equipment, "TOP_UP_WATER", "DISPLAY_TOP_UP_WATER"),
+    }
+
+
 def _step(step) -> dict:
     infuse_text = _text(step, "DISPLAY_INFUSE_AMT")
     infuse_litres = _litres(*leading(infuse_text))
@@ -127,17 +162,10 @@ def _facts(recipe) -> dict:
             leading(_text(recipe, "DISPLAY_BATCH_SIZE"))[1], leading(_text(recipe, "DISPLAY_BOIL_SIZE"))[1],
         ) if unit
     ).lower()
-    fermentables = []
-    for item in [] if recipe.find("FERMENTABLES") is None else recipe.find("FERMENTABLES").findall("FERMENTABLE"):
-        kilograms = _number(_text(item, "AMOUNT"))
-        fermentables.append({
-            "name": _text(item, "NAME"),
-            "type": _text(item, "TYPE").lower(),
-            "kilograms": kilograms if kilograms is not None and kilograms >= 0 else None,
-            "amount_text": _text(item, "DISPLAY_AMOUNT"),
-            "colour_text": _text(item, "DISPLAY_COLOR"),
-            "colour_lovibond": _number(_text(item, "COLOR")),
-        })
+    fermentables = [
+        _fermentable(item)
+        for item in ([] if recipe.find("FERMENTABLES") is None else recipe.find("FERMENTABLES").findall("FERMENTABLE"))
+    ]
     hops = []
     for item in [] if recipe.find("HOPS") is None else recipe.find("HOPS").findall("HOP"):
         hops.append({
@@ -184,4 +212,5 @@ def _facts(recipe) -> dict:
         "fermentables": fermentables,
         "hops": hops,
         "miscs": miscs,
+        "equipment_profile": _equipment(recipe),
     }

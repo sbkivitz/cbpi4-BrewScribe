@@ -18,11 +18,12 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
-from cbpi4_BrewScribe.report import display_timestamp, display_zone, render_report
+from cbpi4_BrewScribe.report import Page, display_timestamp, display_zone, render_report
 from cbpi4_BrewScribe.report_data import Sheet, build
 from cbpi4_BrewScribe.store import BrewDayStore, Entry
 from cbpi4_BrewScribe.summary import SummaryError, SummaryManager
 from cbpi4_BrewScribe.temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
+from zoneinfo import ZoneInfo
 
 BASE = datetime(2026, 10, 30, 19, 0, tzinfo=timezone.utc)
 BASE_SECONDS = BASE.timestamp()
@@ -41,11 +42,13 @@ def log_time(seconds, milliseconds=True):
 
 
 INLINE = re.compile(r"</?(?:a|b|i)(?:\s[^>]*)?>")
+TIME_OF_DAY = re.compile(r'<span class="tod">([^<]*)</span>')
 
 
 def words(page):
-    """The page's text as one line. Bold, italic and link tags join their words; every other tag separates them."""
-    body = INLINE.sub("", page.split("<body>", 1)[-1])
+    """The page's text as one line. Bold, italic and link tags, and a time of day's brackets, join their words; every
+    other tag separates them."""
+    body = INLINE.sub("", TIME_OF_DAY.sub(r"\1", page.split("<body>", 1)[-1]))
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()
 
 
@@ -225,8 +228,8 @@ class ClockTests(SheetTestCase):
         self.assertAlmostEqual(sheet.close, 10800, places=3)
         self.assertIn(
             "Simulator: CraftBeerPi's clock ran 60× faster than real time, so this 3 min session reads as 3 h 00 min, "
-            "and your own waits look 60× longer. Times on this sheet are h:mm from the start of the log (0:00 is "
-            "7:00 PM).", words(self.page(brew)))
+            "and your own waits look 60× longer. Times on this sheet are h:mm since the start of the log (0:00 is "
+            "7:00 PM), with no time of day.", words(self.page(brew)))
 
     def test_one_step_change_gives_the_offset_and_none_leaves_the_server_clock(self):
         brew = Brew()
@@ -257,6 +260,136 @@ class ClockTests(SheetTestCase):
                 self.assertEqual("Simulator: CraftBeerPi's clock ran 1.2× faster" in words(self.page(brew)), shown)
 
 
+class TimeOfDayTests(SheetTestCase):
+    """Times are h:mm since the start, on CraftBeerPi's clock. On a real brew every point in time printed, sentences
+    included, is followed by the time of day in brackets: the start, rounded down to the minute, plus the printed h:mm,
+    so each pair adds up. A simulator's clock runs fast, so a simulator brew gets no time of day."""
+
+    def brew(self, rate=1.0):
+        # The log opens at 19:00 UTC on a Friday: 3:00 PM in New York, 4:00 AM on Saturday in Tokyo.
+        brew = Brew(rate=rate)
+        brew.step("mash", "Rest", "MashStep", 600, 3600, Temp="150", Kettle="mt")
+        brew.step("boil", "Boil", "BoilStep", 4 * 3600, 5 * 3600, Temp="210", Timer="60", Kettle="bk",
+                  Sensor="probe-bk")
+        brew.reading("volume", 20, 300, vessel="HLT", stage="strike_water")
+        brew.reading("ph", 5.4, 83 * 60, stage="mash_start", vessel_id="mt")
+        brew.add("note", {"text": "Smells right"}, 2 * 3600)
+        brew.reading("volume", 13, 3 * 3600 + 50 * 60, vessel="Boil Kettle", vessel_id="bk", stage="pre_boil")
+        for minute in (8 * 60 + 10, 8 * 60 + 20):
+            brew.reading("volume", 6.5, minute * 60, vessel="Boil Kettle", vessel_id="bk", stage="post_boil")
+        for minute in (8 * 60 + 50, 9 * 60 + 5):
+            brew.reading("volume", 6.0, minute * 60, vessel="Boil Kettle", vessel_id="bk", stage="transfer")
+        brew.close(10 * 3600)
+        brew.probe("probe-bk", "Boil Kettle", ramp(4 * 3600, 4 * 3600 + 1140, 60, lambda t: 190 + (t - 4 * 3600) / 60)
+                   + ramp(4 * 3600 + 1200, 5 * 3600, 60, lambda t: 211))
+        return brew
+
+    @staticmethod
+    def opening(seconds, *readings, close=5 * 3600):
+        """A brew whose log opens seconds after 19:00 UTC, with pH readings at (seconds after it opens, stage)."""
+        brew = Brew()
+        brew.entries[0]["occurred_at"] = brew.entries[0]["received_at"] = instant(seconds)
+        for after, stage in readings:
+            brew.reading("ph", 5.4, seconds + after, stage=stage)
+        brew.close(seconds + close)
+        return brew
+
+    def page_in(self, brew, zone="America/New_York"):
+        summary, _, temperatures = self.inputs(brew)
+        return render_report(summary, ZoneInfo(zone), temperatures, None, beer_xml(), "snapshot")
+
+    @staticmethod
+    def when(elapsed, day):
+        return f'{elapsed} <span class="tod">({day.replace(" ", chr(160))})</span>'
+
+    def test_a_real_brew_gives_the_time_of_day_in_brackets_in_every_time_cell_and_card(self):
+        page = self.page_in(self.brew())
+        for elapsed, day in (("0:10", "3:10 PM"), ("1:23", "4:23 PM"), ("4:00", "7:00 PM"), ("4:20", "7:20 PM"),
+                             ("5:05", "8:05 PM"), ("8:10", "11:10 PM"), ("8:50", "11:50 PM"), ("9:05", "Sat 12:05 AM")):
+            self.assertIn(f'<th scope="row" class="t">{self.when(elapsed, day)}</th>', page)
+        self.assertIn(f'<span class="cw">{self.when("8:10–8:20", "11:10–11:20 PM")}</span>', page)
+        self.assertIn(f'<span class="cw">{self.when("8:50–9:05", "11:50 PM–Sat 12:05 AM")}</span>', page)
+        self.assertIn(f'<span class="cw">{self.when("1:23", "4:23 PM")}</span>', page)
+
+    def test_sentences_get_the_time_of_day_too_but_the_axis_and_ribbon_keep_h_mm_alone(self):
+        brew = self.brew()
+        page = self.page_in(brew)
+        text = words(page)
+        for sentence in (
+            "Boil Kettle at Before boil, 3:50 (6:50 PM).",
+            "Early mash 1:23 (4:23 PM); 1 reading.",
+            "From 4:20 (7:20 PM), when the kettle reached 210 °F, to 5:00 (8:00 PM).",
+            "6.0 gal in the Boil Kettle at Final volume / transfer, 9:05 (Sat 12:05 AM). The recipe file gives",
+            "Reached 210 °F after 20 min, at 4:20 (7:20 PM); 211.0–211.0 °F for 40 min, to 5:00 (8:00 PM).",
+            "HLT filled with 20.0 gal at HLT water prep, 0:05 (3:05 PM); its temperature wasn't logged then.",
+            "No step ran from 1:00 (4:00 PM) to 4:00 (7:00 PM) (3 h 00 min), before the boil.",
+            "Recipe finished at 5:00 (8:00 PM).",
+            "2:00 (5:00 PM) · Smells right",
+            "5:15 (8:15 PM) to 7:55 (10:55 PM) (2 h 40 min): the recipe had finished and nothing was recorded.",
+            "Boil Kettle from 4:00 (7:00 PM).",
+        ):
+            self.assertIn(sentence, text)
+        self.assertIn("<desc id=\"g1-d\">Boil Kettle, 0:00 (3:00\u00a0PM) to 5:15 (8:15\u00a0PM): between 190 and "
+                      "211 °F. Reached Boil 210 °F.</desc>", page)
+        drawn = Page(self.sheet(brew))
+        self.assertNotIn("tod", drawn.axis() + drawn.ribbon())
+        self.assertIn('<span class="r" style="left:100%">Close 10:00</span>', drawn.axis())
+        self.assertIn('<span class="l" style="left:0%">0:00</span>', drawn.axis())
+
+    def test_each_pair_adds_up_from_the_start_rounded_down_to_the_minute(self):
+        # The log opens at 7:07:40 PM; a reading 1 h 22 min 50 s later reads 1:22, so its time of day is 8:29 PM,
+        # not the 8:30 PM the unrounded times would give.
+        page = self.page_in(self.opening(460, (50, "mash_start"), (82 * 60 + 50, "mash_end")), "UTC")
+        self.assertIn("Log open 7:07 PM to", words(page))
+        for elapsed, day in (("0:00", "7:07 PM"), ("1:22", "8:29 PM")):
+            self.assertIn(f'<th scope="row" class="t">{self.when(elapsed, day)}</th>', page)
+        self.assertIn("h:mm since the start of the log, with the time of day in brackets; 0:00 is 7:07 PM.", words(page))
+
+    def test_minutes_are_added_to_the_start_so_the_end_of_daylight_saving_time_is_right(self):
+        # The log opens at 11:00 PM on Saturday in New York; clocks go back from 2:00 to 1:00 AM during the brew.
+        page = self.page_in(self.opening(32 * 3600, (2 * 3600 + 30 * 60, "boil"), (3 * 3600 + 30 * 60, "post_boil")))
+        for elapsed in ("2:30", "3:30"):
+            self.assertIn(f'<th scope="row" class="t">{self.when(elapsed, "Sun 1:30 AM")}</th>', page)
+
+    def test_the_time_of_day_follows_the_display_zone_and_its_day(self):
+        page = self.page_in(self.brew(), "Asia/Tokyo")
+        for elapsed, day in (("1:23", "5:23 AM"), ("9:05", "1:05 PM")):
+            self.assertIn(f'<th scope="row" class="t">{self.when(elapsed, day)}</th>', page)
+
+    def test_the_timeline_says_where_0_00_is_or_how_fast_a_simulators_clock_ran(self):
+        self.assertIn("Timeline and temperatures h:mm since the start at 3:00 PM · °F", words(self.page_in(self.brew())))
+        simulated = words(self.page_in(self.brew(rate=60)))
+        self.assertIn("Timeline and temperatures h:mm since the start · CraftBeerPi's clock ran 60× faster · °F",
+                      simulated)
+        slow = Brew(rate=.5)
+        slow.step("mash", "Rest", "MashStep", 600, 6000, Temp="150")
+        slow.close(7200)
+        self.assertIn("Timeline and temperatures h:mm since the start · CraftBeerPi's clock ran 2× slower",
+                      words(self.page_in(slow)))
+
+    def test_a_simulator_brew_gives_the_time_since_the_start_only_and_says_so(self):
+        page = self.page_in(self.brew(rate=60))
+        self.assertNotIn('class="tod"', page)
+        self.assertNotIn(" days", re.search(r'<table class="sheet sched[^"]*"', page).group(0))
+        for elapsed in ("1:23", "8:50", "9:05"):
+            self.assertIn(f'<th scope="row" class="t">{elapsed}</th>', page)
+        self.assertIn('<span class="cw">8:50–9:05</span>', page)
+        text = words(page)
+        self.assertIn("Times on this sheet are h:mm since the start of the log (0:00 is 3:00 PM), with no time of day.",
+                      text)
+        self.assertIn("CraftBeerPi's clock, as h:mm since the start of the log (0:00 is 3:00 PM). It ran 60× faster than "
+                      "real time, so no time of day is shown.", text)
+        self.assertIn("Boil Kettle at Before boil, 3:50.", text)
+
+    def test_time_columns_are_headed_since_start_and_the_entry_log_keeps_its_own_clock(self):
+        for rate in (1.0, 60):
+            with self.subTest(rate=rate):
+                page = self.page_in(self.brew(rate))
+                self.assertEqual(page.count('<th scope="col" class="t">Since start</th>'), 5)
+                self.assertIn('<th scope="col" class="n">Since start</th><th scope="col" class="n">Your clock</th>', page)
+                self.assertNotRegex(page, r">Time</th>")
+
+
 class StepTests(SheetTestCase):
     def brew(self):
         brew = Brew()
@@ -284,15 +417,16 @@ class StepTests(SheetTestCase):
         self.assertIn("Took 50 min. Reached 150 °F after 5 min; held 149.5–151.5 °F for 25 min, then fell to 147 °F by "
                       "the end of the step.", page)
         # A boil only ends its hold by falling 2 °F below the target; boiling hard above it doesn't.
-        self.assertIn("Took 1 h 30 min. Reached 210 °F after 20 min, at 1:20; 210.0–216.0 °F for 51 min, to 2:11.", page)
-        self.assertIn("Planned Not in the recipe file Brewed 51 min From 1:20, when the kettle reached 210 °F, to 2:11. "
-                      "Kettle 210.0–216.0 °F.", page)
+        self.assertIn("Took 1 h 30 min. Reached 210 °F after 20 min, at 1:20 (8:20 PM); 210.0–216.0 °F for 51 min, to "
+                      "2:11 (9:11 PM).", page)
+        self.assertIn("Planned Not in the recipe file Brewed 51 min From 1:20 (8:20 PM), when the kettle reached 210 °F, "
+                      "to 2:11 (9:11 PM). Kettle 210.0–216.0 °F.", page)
 
     def test_each_kind_of_step_gets_its_own_account_of_what_happened(self):
         page = words(self.page(self.brew()))
         self.assertIn("Cool to 170 °F, then add 1.00 oz Citra Took 10 min. CraftBeerPi only showed a message; it doesn't "
                       "hold a temperature. Boil Kettle 205 → 175 °F while it ran: still above 170 °F when the step "
-                      "ended, at 2:40.", page)
+                      "ended, at 2:40 (9:40 PM).", page)
         self.assertIn("170 °F · 10 min Took 10 min. Not reached: Boil Kettle 175 → 174 °F while it ran.", page)
         self.assertIn("Took 10 min. No temperature target. Mash Tun 120 → 120 °F while it ran.", page)
         self.assertIn("6 Chill Fermenter 70 °F Took 10 min. No temperatures logged.", page)
@@ -303,8 +437,8 @@ class StepTests(SheetTestCase):
         brew.step("sparge", "Sparge", "SpargeStep", 0, 3000, Temp="168", Timer="40", Kettle="hlt", Sensor="probe-hlt")
         brew.close(3600)
         brew.probe("probe-hlt", "HLT", ramp(1800, 3600, 60, lambda t: 120))
-        self.assertIn("Not reached in the kept log: HLT 120 °F from 0:30, when its log starts, to the end of the step.",
-                      words(self.page(brew)))
+        self.assertIn("Not reached in the kept log: HLT 120 °F from 0:30 (7:30 PM), when its log starts, to the end of "
+                      "the step.", words(self.page(brew)))
 
 
 class VesselOrderTests(SheetTestCase):
@@ -371,9 +505,9 @@ class TimeAxisTests(SheetTestCase):
         self.assertIn('<span class="dot" style="left:9.500%"></span>', page)
         self.assertIn('<span class="bx" style="left:26.250%">left out</span>', page)
         self.assertIn('<span class="bl" style="left:26.250%">6 h<br>20 min</span>', page)
-        self.assertIn("Left out of the graphs to keep the steps readable (hatched): 0:25 to 6:45 (6 h 20 min): step 1, "
-                      "MashIn, was running and nothing was recorded. From when each log starts until 6:45: Mash Tun "
-                      "150 °F.", words(page))
+        self.assertIn("Left out of the graphs to keep the steps readable (hatched): 0:25 (7:25 PM) to 6:45 (Sat 1:45 AM) "
+                      "(6 h 20 min): step 1, MashIn, was running and nothing was recorded. From when each log starts "
+                      "until 6:45 (Sat 1:45 AM): Mash Tun 150 °F.", words(page))
 
     def test_a_running_step_whose_temperature_moved_is_never_left_out(self):
         sheet = self.sheet(self.quiet_brew(moving=True))
@@ -389,8 +523,8 @@ class TimeAxisTests(SheetTestCase):
         self.assertEqual([(segment.kind, segment.start, segment.end) for segment in sheet.segments],
                          [("visible", 0, 4500), ("left_out", 4500, 21600)])
         page = self.page(brew)
-        self.assertIn("1:15 to Close at 6:00 (4 h 45 min): the recipe had finished and nothing was recorded. The "
-                      "vessels cooled: Boil Kettle 205 → 100 °F.", words(page))
+        self.assertIn("1:15 (8:15 PM) to Close at 6:00 (Sat 1:00 AM) (4 h 45 min): the recipe had finished and nothing "
+                      "was recorded. The vessels cooled: Boil Kettle 205 → 100 °F.", words(page))
         self.assertNotIn('class="bx"', page)
 
     def test_the_whole_log_setting_leaves_nothing_out_and_spaces_its_ticks(self):
@@ -447,30 +581,30 @@ class ReadingTests(SheetTestCase):
         page = self.page(self.brew())
         self.assertEqual(
             self.section(page, "Mash readings"),
-            "Stage Time Vessel temp Volume gal Gravity pH "
-            "HLT water prep HLT 0:05 not logged 20.0 "
-            "At step 1, Mash Mash Tun · no stage chosen 0:20 150 °F 12.0 °Bx ≈1.048 5.40 0:20 150 °F 9.0 "
-            "Early mash Nothing recorded End of mash Mash Tun 0:40 150 °F 5.30 First runnings Nothing recorded "
-            "Last runnings Nothing recorded")
+            "Stage Since start Vessel temp Volume gal Gravity pH "
+            "HLT water prep HLT 0:05 (7:05 PM) not logged 20.0 "
+            "At step 1, Mash Mash Tun · no stage chosen 0:20 (7:20 PM) 150 °F 12.0 °Bx ≈1.048 5.40 0:20 (7:20 PM) "
+            "150 °F 9.0 Early mash Nothing recorded End of mash Mash Tun 0:40 (7:40 PM) 150 °F 5.30 First runnings "
+            "Nothing recorded Last runnings Nothing recorded")
         self.assertEqual(self.section(page, "Kettle boil"),
-                         "Stage Time Vessel temp Volume gal Gravity pH Before boil Nothing recorded "
-                         "Boil Boil Kettle 1:06 not logged 14.0 At step 2, Boil Boil Kettle · no stage chosen 1:11 "
-                         "not logged 5.20")
+                         "Stage Since start Vessel temp Volume gal Gravity pH Before boil Nothing recorded "
+                         "Boil Boil Kettle 1:06 (8:06 PM) not logged 14.0 At step 2, Boil Boil Kettle · no stage "
+                         "chosen 1:11 (8:11 PM) not logged 5.20")
         self.assertEqual(self.section(page, "Knock out"),
-                         "Stage Time Vessel temp Volume gal Gravity pH "
-                         "After boil Boil Kettle 2:05 not logged 12.0 Final volume / transfer Nothing recorded "
-                         "No stage chosen Boil Kettle · no stage chosen 2:10 not logged 5.10")
+                         "Stage Since start Vessel temp Volume gal Gravity pH "
+                         "After boil Boil Kettle 2:05 (9:05 PM) not logged 12.0 Final volume / transfer Nothing "
+                         "recorded No stage chosen Boil Kettle · no stage chosen 2:10 (9:10 PM) not logged 5.10")
 
     def test_cards_put_ph_stages_on_top_and_draw_an_empty_transfer_card(self):
         page = self.page(self.brew())
         self.assertEqual(self.cards(page, "Readings with pH"),
-                         "At step 1, Mash 0:20 Mash Tun · no stage chosen pH 5.40 12.0 °Bx ≈1.048 9.0 gal "
-                         "End of mash 0:40 Mash Tun pH 5.30 At step 2, Boil 1:11 Boil Kettle · no stage chosen "
-                         "pH 5.20 No stage chosen 2:10 Boil Kettle · no stage chosen pH 5.10")
+                         "At step 1, Mash 0:20 (7:20 PM) Mash Tun · no stage chosen pH 5.40 12.0 °Bx ≈1.048 9.0 gal "
+                         "End of mash 0:40 (7:40 PM) Mash Tun pH 5.30 At step 2, Boil 1:11 (8:11 PM) Boil Kettle · no "
+                         "stage chosen pH 5.20 No stage chosen 2:10 (9:10 PM) Boil Kettle · no stage chosen pH 5.10")
         self.assertEqual(self.cards(page, "Volumes and the transfer"),
-                         "HLT water prep 0:05 HLT 20.0 gal Boil 1:06 Boil Kettle 14.0 gal After boil 2:05 Boil Kettle "
-                         "12.0 gal Final volume / transfer Into the fermenter Nothing recorded No volume, gravity or pH "
-                         "was saved.")
+                         "HLT water prep 0:05 (7:05 PM) HLT 20.0 gal Boil 1:06 (8:06 PM) Boil Kettle 14.0 gal After "
+                         "boil 2:05 (9:05 PM) Boil Kettle 12.0 gal Final volume / transfer Into the fermenter Nothing "
+                         "recorded No volume, gravity or pH was saved.")
         self.assertIn('<span class="dot hollow" style="left:100.000%"></span>', page)
         self.assertIn('<path class="none" d="M1000.0 0C', page)
 
@@ -478,10 +612,11 @@ class ReadingTests(SheetTestCase):
         cases = (
             (None, "needs_temperature", "≈ marks an SG worked out from refractometer Brix. It's rough: no wort correction "
                                         "factor was set, and the refractometer's temperature compensation wasn't "
-                                        "confirmed.", "From 15.3 °Bx at After boil, 0:10. Rough: no wort correction "
-                                                      "factor was set."),
+                                        "confirmed.", "From 15.3 °Bx at After boil, 0:10 (7:10 PM). Rough: no wort "
+                                                      "correction factor was set."),
             (1.04, "atc_confirmed", "≈ marks an SG worked out from refractometer Brix with your wort correction factor, "
-                                    "1.04.", "From 15.3 °Bx at After boil, 0:10, with your wort correction factor, 1.04."),
+                                    "1.04.", "From 15.3 °Bx at After boil, 0:10 (7:10 PM), with your wort correction "
+                                             "factor, 1.04."),
             (None, "atc_confirmed", "≈ marks an SG worked out from refractometer Brix. It's rough: no wort correction "
                                     "factor was set.", "Rough: no wort correction factor was set."),
         )
@@ -526,9 +661,10 @@ class LostStartTests(SheetTestCase):
                 "settings.")
         cases = (
             ((False, True), "Temperatures from the start of this brew are gone for Mash Tun: CraftBeerPi had already "
-                            f"deleted its oldest log files. Its log starts at 0:30. {keep}"),
+                            f"deleted its oldest log files. Its log starts at 0:30 (7:30 PM). {keep}"),
             ((False, False), "Temperatures from the start of this brew are gone: CraftBeerPi had already deleted its "
-                             f"oldest log files. The logs start at 0:30 (Mash Tun) and 0:40 (HLT). {keep}"),
+                             "oldest log files. The logs start at 0:30 (7:30 PM) for Mash Tun and 0:40 (7:40 PM) for "
+                             f"HLT. {keep}"),
             ((True, True), None),
         )
         for kept, sentence in cases:
@@ -571,19 +707,19 @@ class RecipeTests(SheetTestCase):
     def test_additions_are_due_from_when_the_kettle_reached_the_boil_and_tick_by_slot_or_name(self):
         page = self.section(self.page(self.brew(), recipe=beer_xml()), "Boil schedule")
         self.assertEqual(page, (
-            "Done or recorded ✓ Time Step or addition Recipe What happened "
-            "✓ 1:00 1 Boil Boil Kettle Boil, 210 °F · 60 min Took 1 h 30 min. Reached 210 °F after 20 min, at 1:20; "
-            "211.0–211.0 °F for 1 h 10 min, to 2:30. "
-            "✓ 1:20 Magnum pellet 1.00 oz · 12.0 % AA 60 min left in the boil Added 1.00 oz at 1:21 "
-            "✓ 2:05 Cascade pellet 2.00 oz · 5.5 % AA 15 min left in the boil Added 2 oz at 2:06 "
-            "2:05 Whirlfloc Tablet 1 tablet 15 min left in the boil Not recorded "
-            "✓ 2:06 Irish moss Not in the recipe Added 1 tsp at 2:06 "
-            "✓ 2:30 2 Whirlpool Hop Boil Kettle Cool to 170 °F, then add 1.00 oz Citra Took 10 min. CraftBeerPi only "
-            "showed a message; it doesn't hold a temperature. Boil Kettle 211 → 211 °F while it ran: still above "
-            "170 °F when the step ended, at 2:40. "
-            "2:30 Citra pellet 1.00 oz · 13.0 % AA In step 2, Whirlpool Hop Not recorded "
-            "Recipe finished at 2:40. Bitterness planned: 40 IBU (Tinseth). Addition times count down from when the "
-            "kettle reached its boil temperature."))
+            "Done or recorded ✓ Since start Step or addition Recipe What happened "
+            "✓ 1:00 (8:00 PM) 1 Boil Boil Kettle Boil, 210 °F · 60 min Took 1 h 30 min. Reached 210 °F after 20 min, "
+            "at 1:20 (8:20 PM); 211.0–211.0 °F for 1 h 10 min, to 2:30 (9:30 PM). "
+            "✓ 1:20 (8:20 PM) Magnum pellet 1.00 oz · 12.0 % AA 60 min left in the boil Added 1.00 oz at 1:21 (8:21 PM) "
+            "✓ 2:05 (9:05 PM) Cascade pellet 2.00 oz · 5.5 % AA 15 min left in the boil Added 2 oz at 2:06 (9:06 PM) "
+            "2:05 (9:05 PM) Whirlfloc Tablet 1 tablet 15 min left in the boil Not recorded "
+            "✓ 2:06 (9:06 PM) Irish moss Not in the recipe Added 1 tsp at 2:06 (9:06 PM) "
+            "✓ 2:30 (9:30 PM) 2 Whirlpool Hop Boil Kettle Cool to 170 °F, then add 1.00 oz Citra Took 10 min. "
+            "CraftBeerPi only showed a message; it doesn't hold a temperature. Boil Kettle 211 → 211 °F while it ran: "
+            "still above 170 °F when the step ended, at 2:40 (9:40 PM). "
+            "2:30 (9:30 PM) Citra pellet 1.00 oz · 13.0 % AA In step 2, Whirlpool Hop Not recorded "
+            "Recipe finished at 2:40 (9:40 PM). Bitterness planned: 40 IBU (Tinseth). Addition times count down from "
+            "when the kettle reached its boil temperature."))
 
     def test_targets_come_from_the_kept_copy_or_a_current_file_for_the_same_recipe(self):
         cases = (
@@ -604,7 +740,7 @@ class RecipeTests(SheetTestCase):
                 self.assertIn("Sparge liquor Planned 168 °F 2.5 gal 10.00 qt in the recipe's Sparge step; the file gives "
                               "no other sparge volume", page)
                 self.assertIn("Water treatment: none planned in the recipe, recorded, 5 g Gypsum at HLT water prep, "
-                              "0:05.", page)
+                              "0:05 (7:05 PM).", page)
                 self.assertIn("Total 10 lb (4.54 kg), from the recipe.", page)
                 self.assertNotIn("Hidden Brewer Name", page)
 
@@ -620,7 +756,7 @@ class RecipeTests(SheetTestCase):
                 text = words(page)
                 self.assertIn(why, text)
                 targets = self.section(page, "Targets")
-                self.assertEqual(targets.count("Planned Not in the recipe file"), 8)
+                self.assertEqual(targets.count("Planned Not in the recipe file"), 9)
                 self.assertIn("Brewed 21.5 gal", targets)
                 self.assertIn("Malt or adjunct Colour Not in the recipe file", text)
                 self.assertIn("Planned additions: not in the recipe file", text)
@@ -712,7 +848,7 @@ class MissingDataTests(SheetTestCase):
         page = self.page(brew)
         text = words(page)
         self.assertIn("Recipe target, °C", page)
-        self.assertIn("h:mm on CraftBeerPi's clock · °C", text)
+        self.assertIn("h:mm since the start at 7:00 PM · °C", text)
         self.assertIn("65 °C · 40 min Took 1 h 00 min. Reached 65 °C after 1 min; held 64.0–66.0 °C for 30 min, then "
                       "rose to 67 °C by the end of the step.", text)
 

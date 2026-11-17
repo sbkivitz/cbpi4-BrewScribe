@@ -44,6 +44,10 @@ version you have installed.
   a timeline of the readings over each vessel's temperature graph, the
   recipe's schedules, and every entry. It prints on Letter paper and downloads
   as a ZIP with the data behind it.
+- **Brew history.** Past brews lists every finished brew with its brewhouse
+  efficiency, boil-off per hour and mash efficiency, and gives the two numbers
+  to type into BeerSmith's equipment profile, averaged over your latest real
+  brews.
 
 ## Requirements
 
@@ -265,8 +269,10 @@ stage, BrewScribe suggests it in this order:
    water prep, Mash Tun for the mash, Boil Kettle from first runnings on.
 
 If none of these settles it, the vessel list is open for you to choose. At
-transfer, the suggestion is the vessel the wort came from; change it if you
-measured the one it went into.
+Final volume / transfer, the suggestion is the Boil Kettle: read the volume
+there before the wort leaves. BrewScribe has no fermenter vessel; it works out
+the volume into the fermenter from the kettle's volume (see
+[Calculations and assumptions](#calculations-and-assumptions)).
 
 ### Following the recipe
 
@@ -351,8 +357,10 @@ page as `summary.html` in the ZIP. From top to bottom:
 - **Header:** the brew's name, date, recipe, style, method and equipment, and
   how long the log was open.
 - **Targets:** planned beside brewed for the volume before the boil, the volume
-  into the fermenter, original gravity, mash pH, the boil, bitterness,
-  brewhouse efficiency and fermentation.
+  into the fermenter, original gravity, mash pH, mash efficiency, brewhouse
+  efficiency, the boil, boil-off, bitterness and fermentation. Mash
+  efficiency, brewhouse efficiency and boil-off each end with the arithmetic
+  behind them, or say what's missing.
 - **Timeline and temperatures:** cards for the key readings, the recipe's
   steps, and one temperature graph per vessel, all on one time axis. The
   measured temperature is red, the recipe's targets green, and the boil point
@@ -366,6 +374,15 @@ page as `summary.html` in the ZIP. From top to bottom:
   the planned values came from, and what the ZIP holds. The **Entry log** at
   the end lists every entry in the order it was saved; it doesn't print.
 
+Times are h:mm since the log opened, on CraftBeerPi's clock, so they line up
+with the timeline; time columns are headed "Since start". On a real brew each
+time is followed by the time of day in brackets, for example "1:23 (3:30 PM)",
+led by the weekday on a later day. It's worked out from the start, rounded down
+to the minute, so 0:00 matches Log open and each pair adds up. On a simulator
+brew, whose clock runs fast, only the h:mm is shown; the note under the header
+and the timeline's heading say how fast the clock ran. The timeline's axis and
+step boxes always show h:mm alone.
+
 On screen the report uses BrewScribe's dark colours. Printed, it's a white
 paper sheet on Letter pages, with the timeline on a page of its own; its
 shading prints even when the browser's "Background graphics" option is off.
@@ -376,6 +393,46 @@ Planned values come from the recipe file BrewScribe copied when the brew
 started (see [The recipe file](#the-recipe-file)). If CraftBeerPi's clock ran
 more than 5 % faster or slower than real time, as in a speeded-up simulation,
 a note under the header says by how much.
+
+### Past brews
+
+**Past brews** lists every finished brew, newest first, with three figures
+worked out from its readings: brewhouse efficiency, boil-off per hour and mash
+efficiency. A brew's name opens its report. A figure that can't be worked out
+says what's missing instead, for example "Needs a Before boil gravity", and ≈
+marks a rough one.
+
+**For BeerSmith**, at the top, gives the two numbers to type into BeerSmith's
+equipment profile: Brewhouse Efficiency and Boil Off. Each is the average of
+your 5 latest real brews that aren't left out. Its note says which value in
+your latest recipe file it replaces, how many brews it comes from and their
+range, and which of them are rough. Mash efficiency is greyed: it isn't in the
+equipment profile, but you can compare it with BeerSmith's Est Mash
+Efficiency. BrewScribe never writes a BeerSmith file; you type the numbers in.
+
+Brews on a simulator, where CraftBeerPi's clock ran more than 5 % fast or slow,
+are listed but never counted. The table's last column says whether each brew
+counts, and why not.
+
+**Leave out…** takes a counted brew out of the BeerSmith figures, with an
+optional note on why, such as a stuck sparge; the next older brew takes its
+place. **Count it again** puts it back. Both are saved as new entries on the
+finished brew, so nothing is edited or deleted, and neither changes the brew's
+report.
+
+The figures come from BrewScribe's server. Without a connection, Past brews
+still lists the brews this device has saved and opens them from the device.
+
+To get all three figures from a brew, record in the Boil Kettle:
+
+- at **Before boil**, the volume and the gravity (if you don't read a volume
+  there, the last volume at Last runnings is used);
+- at **After boil**, the volume, as soon as the boil ends;
+- at **Final volume / transfer**, once the wort is chilled and before it
+  leaves the kettle, the volume and the original gravity.
+
+Brewhouse efficiency also needs the trub and chiller loss from your BeerSmith
+equipment profile, which BeerSmith saves in the recipe file.
 
 ### Downloads
 
@@ -501,7 +558,8 @@ Everything BrewScribe saves stays on the machine that runs CraftBeerPi, in a
   every brew, entry, recipe step change, reminder and clock check;
 - `brewday.archives/<brew ID>/`: each finished brew's copied temperatures
   (`temperatures.csv`, with a manifest and checksum in `temperatures.json`),
-  its `recipe.xml`, and the ZIPs made for it;
+  its `recipe.xml`, its figures for Past brews (`figures.json`, worked out
+  again whenever the brew changes), and the ZIPs made for it;
 - `native-checkpoints.json`: which of BrewScribe's reminders in CraftBeerPi
   have been dismissed (only with the optional capabilities above).
 
@@ -560,6 +618,55 @@ the internet.
   `cbpi4_BrewScribe/report_data.py` to `False` to show the whole log instead.
   Times are rounded down to the minute. A saved addition matches a planned one
   through its recipe link, or else by name, ignoring case.
+
+The report's Targets box and Past brews share three figures, worked out on
+BrewScribe's server from the brew's readings, its temperature logs and the
+recipe file kept with it:
+
+- **The malt's potential** is the sum, over the recipe file's mashed
+  fermentables (grain and adjuncts), of pounds × (POTENTIAL − 1) × 1000. A
+  fermentable with no POTENTIAL uses its YIELD instead: YIELD % × 46.21 ÷ 100
+  points per pound per gallon, 46.21 being sucrose's. Sugars and extracts
+  boiled with the wort count at 100 %; their points are taken off the wort's
+  before brewhouse efficiency is worked out. Anything added after the boil
+  (ADD_AFTER_BOIL) is in neither reading, so it's left out.
+- **The kettle** is the vessel of the recipe's boil step, and only its
+  volumes count. Each volume is corrected with water's density at the kettle
+  temperature BrewScribe logged when the volume was saved: wort shrinks about
+  4 % from boiling to 68 °F. With no logged temperature, the volume is used as
+  read.
+- **Mash efficiency** = (Before boil SG − 1) × 1000 × the Before boil volume
+  in gallons at 68 °F ÷ the malt's potential. The volume is the last one at
+  Before boil, or else the last at Last runnings; the gravity is the last at
+  Before boil.
+- **The volume into the fermenter** is the Boil Kettle's last volume at Final
+  volume / transfer, at 68 °F, less the trub and chiller loss in the recipe
+  file's equipment profile (TRUB_CHILLER_LOSS), as BeerSmith works out its
+  batch volume. BrewScribe has no fermenter vessel. With no trub and chiller
+  loss in the recipe file, neither this nor brewhouse efficiency is worked
+  out; a loss of 0 counts the whole kettle.
+- **Brewhouse efficiency** = ((OG − 1) × 1000 × the volume into the fermenter
+  − the boil's sugar points) ÷ the malt's potential. OG is the last gravity at
+  Final volume / transfer, or else the last at After boil. If the recipe adds
+  water in the fermenter (TOP_UP_WATER), only the After boil gravity is used,
+  since it goes with the kettle's volume.
+- **Boil-off per hour** = (the kettle's volume before the boil − its first
+  volume at After boil) ÷ the boil's hours, with both volumes as they'd read
+  at boiling, which is how BeerSmith defines boil-off. The boil lasts as long
+  as the kettle held its boil (the hold rule above), or else as long as the
+  boil step's timer. The equipment profile's EVAP_RATE (a percent of the boil
+  size an hour) gives the planned figure. An After boil volume read 5 minutes
+  or more after the boil ended is named, since it may include steam from
+  cooling.
+- **Rough (≈)** figures rest on a Brix reading with no wort correction factor,
+  a volume with no logged kettle temperature, or a boil timed by the recipe's
+  timer. Each says why.
+- A figure that works out over 100 %, or at 0 % or below, is never shown as a
+  number: the report says which readings to check.
+- **For BeerSmith** averages each figure over the 5 latest real brews that
+  aren't left out; a brew without the figure says so in the note. A brew
+  whose clock ran more than 5 % fast or slow is a simulator brew and is never
+  counted. An average is marked ≈ only when every brew behind it is rough.
 
 ## Power loss and incorrect clocks
 
@@ -659,8 +766,8 @@ the simulated-time clock (`cbpi.api.clock`);
 ### Node tests
 
 The browser-side logic (unit conversions, vessel suggestions, recipe following,
-the alarm line and the offline cache) has tests for Node's built-in test
-runner:
+the alarm line, the offline cache and Past brews' wording) has tests for Node's
+built-in test runner:
 
 ```sh
 node --test tests/*.test.mjs
@@ -750,6 +857,18 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
 - `GET /api/days/{day_id}/summary`, and `/summary/view`, `/summary/download`
   and `/summary/temperatures.csv` with an optional `time_zone` such as
   `America/Los_Angeles` (UTC otherwise).
+- `GET /api/history`: Past brews. Every finished brew, newest first, with its
+  three figures, whether it counts in the BeerSmith figures, and the BeerSmith
+  figures. BrewScribe works out a few brews' figures at each request and keeps
+  them; until every brew is done, `complete` is `false` and the rest are
+  `pending`, so ask again.
+- `POST /api/days/{day_id}/history`: leave a finished brew out of the
+  BeerSmith figures, or count it again, with `entry_id` (a UUID chosen by the
+  client), `action` (`leave_out` or `count_again`) and, for `leave_out`, an
+  optional `reason` of up to 200 characters. It answers with the saved entry
+  and Past brews worked out again. Sending the same `entry_id` again is safe;
+  a brew that isn't finished, or is already in that state, returns 409
+  Conflict.
 - `GET /api/vessels`, `/api/recipe`, `/api/settings`, `/api/clock`,
   `/api/reminder` and `/api/temperature-status`: what BrewScribe knows about
   CraftBeerPi and the server.
@@ -761,7 +880,9 @@ Each entry has an `entry_id` (a UUID chosen by the client), a `kind` (`volume`,
 a `source_id` and `data`. A correction carries `data.replaces`, the ID of the
 entry it corrects; a withdrawal carries `data.withdraws`, a list of 1 to 100
 entry IDs. A batch is saved whole or not at all. Sending the same entry again
-is safe; reusing an ID with different content returns 409 Conflict.
+is safe; reusing an ID with different content returns 409 Conflict. Leaving a
+brew out and counting it again are `history` entries, which only
+`/api/days/{day_id}/history` adds.
 
 ## Fonts
 

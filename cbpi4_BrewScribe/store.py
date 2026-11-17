@@ -29,6 +29,12 @@ ENTRY_KINDS = frozenset(
 )
 # What the brewer records by hand, and so what a correction or a withdrawal may refer to.
 MANUAL_KINDS = frozenset({"volume", "gravity", "ph", "addition", "note"})
+# Leaving a finished brew out of Past brews' BeerSmith figures, or counting it again: a new entry each time, never an
+# edit. The latest one says which way the brew stands. Only a finished brew takes them, and only through
+# append_history, so a brew-day sync can't add one.
+HISTORY_KIND = "history"
+HISTORY_ACTIONS = ("leave_out", "count_again")
+HISTORY_REASON_LIMIT = 200
 
 
 def superseded_entries(entries) -> dict:
@@ -416,7 +422,7 @@ class BrewDayStore:
         source_clock_trusted: bool = False,
     ) -> StoredEntry:
         entry_id = _identifier(entry.entry_id)
-        if entry.kind not in ENTRY_KINDS | {"lifecycle"}:
+        if entry.kind not in ENTRY_KINDS | {"lifecycle", HISTORY_KIND}:
             raise ValueError("Unknown brew-day entry kind")
         values = (
             day_id,
@@ -650,6 +656,8 @@ class BrewDayStore:
             for entry in entries:
                 if entry.kind == "lifecycle":
                     raise ValueError("Lifecycle entries are owned by the server")
+                if entry.kind == HISTORY_KIND:
+                    raise ValueError("Leave a brew out of the BeerSmith figures, or count it again, from Past brews")
                 if isinstance(entry.data, dict) and "recipe_link_id" in entry.data:
                     link_id = _identifier(_text(entry.data["recipe_link_id"], "Recipe link ID"))
                     linked = db.execute("SELECT * FROM entries WHERE entry_id=?", (link_id,)).fetchone()
@@ -758,6 +766,71 @@ class BrewDayStore:
                 ),
                 reading, source_clock_trusted=True,
             )
+
+    def append_history(self, day_id: str, entry_id: str, action: str, reason: Optional[str] = None) -> StoredEntry:
+        """Leave a finished brew out of the BeerSmith figures, with an optional reason, or count it again: a new entry
+        on the brew, stamped by the server. Sending the same entry ID again returns the entry already saved."""
+        day_id, entry_id = _identifier(day_id), _identifier(entry_id)
+        if action not in HISTORY_ACTIONS:
+            raise ValueError("The action must be leave_out or count_again")
+        data = {"action": action}
+        if reason is not None:
+            if action != "leave_out":
+                raise ValueError("Only leaving a brew out takes a reason")
+            if not isinstance(reason, str) or len(reason) > HISTORY_REASON_LIMIT:
+                raise ValueError(f"The reason must be text of at most {HISTORY_REASON_LIMIT} characters")
+            if reason.strip():
+                data["reason"] = reason.strip()
+        reading = self.time_source.capture()
+        with self._connection(write=True) as db:
+            day = self._require_day(db, day_id)
+            previous = db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
+            if previous is not None:
+                if previous["day_id"] != day_id or previous["kind"] != HISTORY_KIND \
+                        or not _same_json(json.loads(previous["data"]), data):
+                    raise ConflictError("An entry ID was reused with different content")
+                return self._entry(db, previous)
+            if day["status"] != "finished":
+                raise ConflictError("Only a finished brew can be left out of the BeerSmith figures or counted again")
+            if self._left_out(db, day_id) == (action == "leave_out"):
+                raise ConflictError("This brew is already left out of the BeerSmith figures" if action == "leave_out"
+                                    else "This brew is already in the BeerSmith figures")
+            reading = self._record_clock(db, reading)
+            return self._insert_entry(
+                db, day_id, Entry(entry_id, HISTORY_KIND, reading.wall_time, "server", data, reading.context()),
+                reading, source_clock_trusted=True,
+            )
+
+    @staticmethod
+    def _left_out(db, day_id: str) -> bool:
+        latest = db.execute(
+            "SELECT data FROM entries WHERE day_id=? AND kind=? ORDER BY sequence DESC LIMIT 1", (day_id, HISTORY_KIND),
+        ).fetchone()
+        return latest is not None and json.loads(latest["data"]).get("action") == "leave_out"
+
+    def left_out(self) -> dict:
+        """The brews left out of the BeerSmith figures: {day_id: {"reason": text or "", "entry_id", "occurred_at"}},
+        from each brew's latest leave-out or count-again entry."""
+        latest = {}
+        with self._connection() as db:
+            for row in db.execute(
+                "SELECT day_id, entry_id, occurred_at, data FROM entries WHERE kind=? ORDER BY sequence", (HISTORY_KIND,),
+            ):
+                latest[row["day_id"]] = (json.loads(row["data"]), row["entry_id"], row["occurred_at"])
+        return {
+            day_id: {"reason": data.get("reason", ""), "entry_id": entry_id, "occurred_at": occurred_at}
+            for day_id, (data, entry_id, occurred_at) in latest.items() if data.get("action") == "leave_out"
+        }
+
+    def figure_sequences(self) -> dict:
+        """Each brew's latest entry, leaving out leave-outs and count-agains: {day_id: sequence}. Past brews works a
+        brew's figures out again when it changes."""
+        with self._connection() as db:
+            return {
+                row[0]: row[1] for row in db.execute(
+                    "SELECT day_id, MAX(sequence) FROM entries WHERE kind != ? GROUP BY day_id", (HISTORY_KIND,),
+                )
+            }
 
     def observe_recipe(self, recipe: dict, *, native_observation=None):
         """Atomically save observed states, activity, and shared checkpoints."""

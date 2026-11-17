@@ -56,7 +56,7 @@ try {
     $("additions-area").querySelector("summary").textContent === "Treatments & additions",
     "Water and Other still offer two conflicting routes");
   for (const control of document.querySelectorAll("input,select,textarea")) check(control.labels?.length || control.getAttribute("aria-label"), `Unlabelled ${control.id}`);
-  check(["start", "close", "days", "open-log", "download"].every(id => !$(id).closest("details")) && $("sync").hidden,
+  check(["start", "close", "show-brew-days", "brews", "download"].every(id => !$(id).closest("details")) && $("sync").hidden,
     "Lifecycle actions are buried or routine sync is exposed");
   check(!$("start-panel").hidden && $("selected-log").hidden && $("brew-workspace").hidden &&
     $("log-history").hidden && !$("show-brew-days").hidden,
@@ -633,14 +633,14 @@ try {
       actions: ["volume", "note"], step_name: "Earlier boil", phase: "A", measurement_stage: "last_runnings"}],
     entries: [{entry_id: storage.uuid(), kind: "step", sequence: 1, occurred_at: "2020-01-01T00:00:00Z",
       data: {event: "recipe_observed", recipe: {name: "Old recipe", steps: [], reference_values: {water_grist_ratio: {l_per_kg: 3, us_qt_per_lb: 1.44}}}}}]});
-  refresh(); await wait(() => [...$("days").options].some(o => o.value === oldId), "Old log did not render");
-  input("days", oldId);
-  check($("log-title").textContent === "Private round two" && !$("open-log").disabled,
-    "Choosing a log unexpectedly opens it before the explicit action");
-  refresh(); await wait(synced, "Refresh while choosing a log failed");
-  check($("days").value === oldId && $("log-title").textContent === "Private round two",
-    "Automatic sync lost the candidate log or opened it");
-  $("open-log").click();
+  const oldLog = () => $("brews-body").querySelector(`button.brew-name[data-open="${oldId}"]`);
+  $("show-brew-days").click();
+  await wait(() => !$("log-history").hidden && oldLog(), "Old log did not render in Past brews");
+  check($("log-title").textContent === "Private round two", "Showing Past brews unexpectedly opened a log");
+  refresh(); await wait(synced, "Refresh while browsing Past brews failed");
+  check(!$("log-history").hidden && oldLog() && $("log-title").textContent === "Private round two",
+    "Automatic sync left Past brews or opened a log");
+  oldLog().click();
   await wait(() => $("log-title").textContent === "Private old log", "Historical log did not select");
   check(!$("return-open").hidden && $("recording-fields").disabled &&
     $("recipe-status").textContent.includes("Old recipe") && $("recipe-reference-values").textContent.includes("3 L/kg") &&

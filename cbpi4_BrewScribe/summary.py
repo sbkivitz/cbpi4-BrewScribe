@@ -11,6 +11,7 @@ import math
 import os
 import tempfile
 import threading
+import time
 import re
 import unicodedata
 import zipfile
@@ -27,7 +28,9 @@ from .assets import Asset
 from .beerxml import MAX_BYTES as MAX_RECIPE_BYTES
 from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
+from .history import history as past_brews, record as history_record
 from .report import display_zone, render_plain_report, render_report
+from .report_data import build
 from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 
@@ -36,6 +39,11 @@ REPORT_CONTENT_SECURITY_POLICY = (
     "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'self'"
 )
+# A finished brew's figures for Past brews are kept in its archive folder, so its temperatures aren't read again.
+FIGURES_FILE = "figures.json"
+# Past brews works out brews it hasn't yet for about this long per request, newest first, so no request waits on every
+# brew's temperatures; the page asks again until they're all done.
+HISTORY_WORK_SECONDS = 2.0
 
 
 class SummaryError(RuntimeError):
@@ -466,40 +474,7 @@ class SummaryManager:
         except RuntimeError as error:
             raise SummaryError(str(error)) from error
         with self._lock:
-            temperature_manifest = self.prepare(day_id)
-            snapshot = self.store.snapshot(day_id, include_clock_observations=True)
-            calculations, warnings = self._calculations(snapshot["entries"])
-            pending = sum(
-                prompt["kind"] == "step" and prompt["status"] == "pending"
-                and not prompt.get("superseded_by") and not prompt.get("recorded_entries")
-                for prompt in snapshot["recipe_prompts"]
-            )
-            if pending:
-                checkpoints = "recipe checkpoint remains" if pending == 1 else "recipe checkpoints remain"
-                warnings.append(f"{pending} {checkpoints} unconfirmed. No missing manual readings have been invented.")
-            if any(
-                entry.timing is None
-                or entry.timing["occurred_time_quality"] != "synchronized"
-                for entry in snapshot["entries"]
-            ):
-                warnings.append("Some event times are client-reported, uncertain, or estimated; original timestamps are preserved.")
-            summary = {
-                "format_version": 1, "brewscribe_version": __version__,
-                "display_time_zone": time_zone,
-                "day": asdict(snapshot["day"]),
-                "last_sequence": snapshot["last_sequence"],
-                "clock_revision": snapshot["clock_revision"],
-                "entries": [asdict(entry) for entry in snapshot["entries"]],
-                "recipe_prompts": snapshot["recipe_prompts"],
-                "temperatures": temperature_manifest,
-                "calculations": calculations,
-                "warnings": list(dict.fromkeys(temperature_manifest["warnings"] + warnings)),
-                "scope": (
-                    f"Includes {len(snapshot['entries'])} entries received through receipt sequence "
-                    f"#{snapshot['last_sequence']}. Disconnected clients may still hold pending entries; "
-                    "download again after synchronization."
-                ),
-            }
+            summary, snapshot = self._summary(day_id, time_zone)
             folder = self._folder(day_id)
             zone_suffix = "" if time_zone == "UTC" else (
                 "-tz-" + hashlib.sha256(time_zone.encode("utf-8")).hexdigest()
@@ -538,22 +513,132 @@ class SummaryManager:
                 temporary.unlink(missing_ok=True)
             return Download(final, "application/zip", filename)
 
+    def _summary(self, day_id: str, time_zone: str = "UTC") -> tuple[dict, dict]:
+        """What the report, the ZIP and Past brews are made from: the brew, every entry, the calculations and the
+        archived temperatures' manifest. Returns it with the snapshot it came from."""
+        temperature_manifest = self.prepare(day_id)
+        snapshot = self.store.snapshot(day_id, include_clock_observations=True)
+        calculations, warnings = self._calculations(snapshot["entries"])
+        pending = sum(
+            prompt["kind"] == "step" and prompt["status"] == "pending"
+            and not prompt.get("superseded_by") and not prompt.get("recorded_entries")
+            for prompt in snapshot["recipe_prompts"]
+        )
+        if pending:
+            checkpoints = "recipe checkpoint remains" if pending == 1 else "recipe checkpoints remain"
+            warnings.append(f"{pending} {checkpoints} unconfirmed. No missing manual readings have been invented.")
+        if any(
+            entry.timing is None
+            or entry.timing["occurred_time_quality"] != "synchronized"
+            for entry in snapshot["entries"]
+        ):
+            warnings.append("Some event times are client-reported, uncertain, or estimated; original timestamps are preserved.")
+        summary = {
+            "format_version": 1, "brewscribe_version": __version__,
+            "display_time_zone": time_zone,
+            "day": asdict(snapshot["day"]),
+            "last_sequence": snapshot["last_sequence"],
+            "clock_revision": snapshot["clock_revision"],
+            "entries": [asdict(entry) for entry in snapshot["entries"]],
+            "recipe_prompts": snapshot["recipe_prompts"],
+            "temperatures": temperature_manifest,
+            "calculations": calculations,
+            "warnings": list(dict.fromkeys(temperature_manifest["warnings"] + warnings)),
+            "scope": (
+                f"Includes {len(snapshot['entries'])} entries received through receipt sequence "
+                f"#{snapshot['last_sequence']}. Disconnected clients may still hold pending entries; "
+                "download again after synchronization."
+            ),
+        }
+        return summary, snapshot
+
+    def _recipe(self, folder: Path) -> tuple[Optional[bytes], Optional[str]]:
+        """The recipe file a brew's report uses, and where it's from: the copy kept when the brew started
+        ("snapshot"), else CraftBeerPi's file as it is now ("current")."""
+        recipe = _read_recipe(folder / "recipe.xml")
+        if recipe is not None:
+            return recipe, "snapshot"
+        recipe = _read_recipe(self.recipe_file)
+        return recipe, "current" if recipe is not None else None
+
     def _report(self, day_id: str, summary: dict, zone, folder: Path) -> tuple[str, bool]:
         """The log sheet, and whether it could be drawn. Odd data never stops the ZIP: a sheet that fails to draw
         is replaced by a plain page, and the failure is logged."""
         boundaries = self.store.temperature_boundaries(day_id)
-        recipe, origin = _read_recipe(folder / "recipe.xml"), "snapshot"
-        if recipe is None:
-            recipe, origin = _read_recipe(self.recipe_file), "current"
+        recipe, origin = self._recipe(folder)
         try:
-            return render_report(
-                summary, zone, folder / "temperatures.csv", boundaries, recipe, origin if recipe else None,
-            ), True
+            return render_report(summary, zone, folder / "temperatures.csv", boundaries, recipe, origin), True
         except OSError:
             raise
         except Exception:
             logger.exception("Could not draw the log sheet for a brew; its report is a plain page instead")
             return render_plain_report(summary), False
+
+    # Past brews --------------------------------------------------------------------------------------------------
+
+    def history(self, work_seconds: float = HISTORY_WORK_SECONDS) -> dict:
+        """Past brews: every finished brew, newest first, with its figures, and the BeerSmith figures. A brew's figures
+        are kept beside its archive until it changes. Brews not yet worked out are worked out newest first for about
+        work_seconds, at least one each time; the rest wait for the next request."""
+        days = sorted((day for day in self.store.list_days(1000) if day.status == "finished"),
+                      key=lambda day: day.started_at, reverse=True)
+        sequences = self.store.figure_sequences()
+        left_out = self.store.left_out()
+        current = _read_recipe(self.recipe_file)
+        deadline = time.monotonic() + work_seconds
+        records, worked = {}, False
+        for day in days:
+            sequence = sequences.get(day.day_id, 0)
+            record = self._kept_figures(day.day_id, self._figures_key(day.day_id, sequence, current))
+            if record is None and (not worked or time.monotonic() < deadline):
+                record = self._work_out(day.day_id, sequence, current)
+                worked = True
+            records[day.day_id] = record
+        return past_brews(days, records, left_out)
+
+    def _figures_key(self, day_id: str, sequence: int, current: Optional[bytes]) -> Optional[str]:
+        """What a brew's figures depend on: BrewScribe's version, its latest entry other than a leave-out, its archived
+        temperatures and the recipe file its report uses. None until its temperatures are archived."""
+        folder = self._folder(day_id)
+        try:
+            manifest = json.loads((folder / "temperatures.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None
+        kept = _read_recipe(folder / "recipe.xml")
+        recipe = kept if kept is not None else current
+        digest = "none" if recipe is None else hashlib.sha256(recipe).hexdigest()
+        checksum = manifest.get("sha256") if isinstance(manifest, dict) else None
+        return f"{__version__}|{sequence}|{checksum}|{'kept' if kept is not None else 'current'}|{digest}"
+
+    def _kept_figures(self, day_id: str, key: Optional[str]) -> Optional[dict]:
+        if key is None:
+            return None
+        try:
+            kept = json.loads((self._folder(day_id) / FIGURES_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None
+        if not isinstance(kept, dict) or kept.get("key") != key or not isinstance(kept.get("record"), dict):
+            return None
+        return kept["record"]
+
+    def _work_out(self, day_id: str, sequence: int, current: Optional[bytes]) -> dict:
+        """One brew's figures, from the report's own sheet, kept for next time. A brew whose figures can't be worked
+        out gets {"error": True}, the reason goes to the log, and it's tried again next time."""
+        try:
+            with self._lock:
+                summary, _ = self._summary(day_id)
+                folder = self._folder(day_id)
+                recipe, origin = self._recipe(folder)
+                sheet = build(summary, timezone.utc, folder / "temperatures.csv",
+                              self.store.temperature_boundaries(day_id), recipe, origin)
+                record = history_record(sheet)
+                key = self._figures_key(day_id, sequence, current)
+                if key is not None:
+                    _atomic_json(folder / FIGURES_FILE, {"key": key, "record": record})
+                return record
+        except Exception:  # One brew's odd data or unreadable archive never stops Past brews.
+            logger.exception("Could not work out a finished brew's figures for Past brews")
+            return {"error": True}
 
     def view(self, day_id: str, time_zone: str = "UTC") -> Asset:
         download = self.download(day_id, time_zone)

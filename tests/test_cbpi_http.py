@@ -119,7 +119,7 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/brewscribe/alarms.js")).status, 200)
         # No CraftBeerPi login, as its own pages never sign in; other websites are refused instead.
         for path in ("/brewscribe/api/days", "/brewscribe/api/vessels", "/brewscribe/api/recipe",
-                     "/brewscribe/api/settings", "/brewscribe/api/reminder"):
+                     "/brewscribe/api/settings", "/brewscribe/api/reminder", "/brewscribe/api/history"):
             self.assertEqual((await self.client.get(path)).status, 200, path)
             for site in ("same-origin", "none"):
                 self.assertEqual((await self.client.get(path, headers={"Sec-Fetch-Site": site})).status, 200, (path, site))
@@ -298,6 +298,10 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         for headers in ({"Origin": "https://unrelated.invalid"}, {"Sec-Fetch-Site": "cross-site"}):
             response = await self.client.post("/brewscribe/api/days", json={
                 "day_id": str(uuid4()), "started_at": "2026-10-27T23:00:00Z",
+            }, headers=headers)
+            self.assertEqual(response.status, 403, headers)
+            response = await self.client.post(f"/brewscribe/api/days/{uuid4()}/history", json={
+                "entry_id": str(uuid4()), "action": "leave_out",
             }, headers=headers)
             self.assertEqual(response.status, 403, headers)
         self.assertIsNone(self.extension.bridge.service.store.open_day())
