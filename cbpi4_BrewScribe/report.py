@@ -242,7 +242,7 @@ class Page:
             note = (f'<p class="simnote">Simulator: CraftBeerPi\'s clock ran {factor}× {"faster" if faster else "slower"} '
                     f'than real time, so this {span(0, real)} session reads as {span(0, sheet.close)}, and your own '
                     f'waits look {factor}× {"longer" if faster else "shorter"}. Times on this sheet are h:mm since the '
-                    f'start of the log (0:00 is {esc(clock_text(start))}), with no time of day.</p>')
+                    f'start of the log (0:00 is {esc(clock_text(start))}).</p>')
         return f'<header class="sheet-head">{head}</header>{note}'
 
     # Targets ---------------------------------------------------------------------------------------------------
@@ -858,7 +858,7 @@ class Page:
                 listed = "; ".join(f"{esc(vessel.label)} {before:.0f} → {after:.0f} {degrees(vessel.unit)}"
                                    for vessel, before, after in changes)
                 what += f" The vessels {'cooled' if cooled else 'changed'}: {listed}."
-        return f"<b>{self.since(start)} to {finish}</b> ({span(start, end)}): {what}"
+        return f"<b>{self.since(start)} to {finish}</b>, {span(start, end)}: {what}"
 
     def timeline(self) -> str:
         cards = self.cards()
@@ -1172,8 +1172,8 @@ class Page:
         if boil is not None and steps:
             stopped = max(step.end for step in steps)
             if boil.start - stopped > STEP_GAP_SECONDS:
-                foot = (f"No step ran from {self.since(stopped)} to {self.since(boil.start)} "
-                        f"({span(stopped, boil.start)}), before the boil.")
+                foot = (f"No step ran for {span(stopped, boil.start)}, from {self.since(stopped)} to "
+                        f"{self.since(boil.start)}, before the boil.")
         return box("Mash and sparge schedule", self.schedule(cells, foot), "✓ = CraftBeerPi marked it done",
                    cls="mash-sched")
 

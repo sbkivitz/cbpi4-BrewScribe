@@ -229,7 +229,7 @@ class ClockTests(SheetTestCase):
         self.assertIn(
             "Simulator: CraftBeerPi's clock ran 60× faster than real time, so this 3 min session reads as 3 h 00 min, "
             "and your own waits look 60× longer. Times on this sheet are h:mm since the start of the log (0:00 is "
-            "7:00 PM), with no time of day.", words(self.page(brew)))
+            "7:00 PM).", words(self.page(brew)))
 
     def test_one_step_change_gives_the_offset_and_none_leaves_the_server_clock(self):
         brew = Brew()
@@ -322,10 +322,10 @@ class TimeOfDayTests(SheetTestCase):
             "6.0 gal in the Boil Kettle at Final volume / transfer, 9:05 (Sat 12:05 AM). The recipe file gives",
             "Reached 210 °F after 20 min, at 4:20 (7:20 PM); 211.0–211.0 °F for 40 min, to 5:00 (8:00 PM).",
             "HLT filled with 20.0 gal at HLT water prep, 0:05 (3:05 PM); its temperature wasn't logged then.",
-            "No step ran from 1:00 (4:00 PM) to 4:00 (7:00 PM) (3 h 00 min), before the boil.",
+            "No step ran for 3 h 00 min, from 1:00 (4:00 PM) to 4:00 (7:00 PM), before the boil.",
             "Recipe finished at 5:00 (8:00 PM).",
             "2:00 (5:00 PM) · Smells right",
-            "5:15 (8:15 PM) to 7:55 (10:55 PM) (2 h 40 min): the recipe had finished and nothing was recorded.",
+            "5:15 (8:15 PM) to 7:55 (10:55 PM), 2 h 40 min: the recipe had finished and nothing was recorded.",
             "Boil Kettle from 4:00 (7:00 PM).",
         ):
             self.assertIn(sentence, text)
@@ -375,7 +375,7 @@ class TimeOfDayTests(SheetTestCase):
             self.assertIn(f'<th scope="row" class="t">{elapsed}</th>', page)
         self.assertIn('<span class="cw">8:50–9:05</span>', page)
         text = words(page)
-        self.assertIn("Times on this sheet are h:mm since the start of the log (0:00 is 3:00 PM), with no time of day.",
+        self.assertIn("Times on this sheet are h:mm since the start of the log (0:00 is 3:00 PM).",
                       text)
         self.assertIn("CraftBeerPi's clock, as h:mm since the start of the log (0:00 is 3:00 PM). It ran 60× faster than "
                       "real time, so no time of day is shown.", text)
@@ -505,8 +505,8 @@ class TimeAxisTests(SheetTestCase):
         self.assertIn('<span class="dot" style="left:9.500%"></span>', page)
         self.assertIn('<span class="bx" style="left:26.250%">left out</span>', page)
         self.assertIn('<span class="bl" style="left:26.250%">6 h<br>20 min</span>', page)
-        self.assertIn("Left out of the graphs to keep the steps readable (hatched): 0:25 (7:25 PM) to 6:45 (Sat 1:45 AM) "
-                      "(6 h 20 min): step 1, MashIn, was running and nothing was recorded. From when each log starts "
+        self.assertIn("Left out of the graphs to keep the steps readable (hatched): 0:25 (7:25 PM) to 6:45 (Sat 1:45 AM), "
+                      "6 h 20 min: step 1, MashIn, was running and nothing was recorded. From when each log starts "
                       "until 6:45 (Sat 1:45 AM): Mash Tun 150 °F.", words(page))
 
     def test_a_running_step_whose_temperature_moved_is_never_left_out(self):
@@ -523,7 +523,7 @@ class TimeAxisTests(SheetTestCase):
         self.assertEqual([(segment.kind, segment.start, segment.end) for segment in sheet.segments],
                          [("visible", 0, 4500), ("left_out", 4500, 21600)])
         page = self.page(brew)
-        self.assertIn("1:15 (8:15 PM) to Close at 6:00 (Sat 1:00 AM) (4 h 45 min): the recipe had finished and nothing "
+        self.assertIn("1:15 (8:15 PM) to Close at 6:00 (Sat 1:00 AM), 4 h 45 min: the recipe had finished and nothing "
                       "was recorded. The vessels cooled: Boil Kettle 205 → 100 °F.", words(page))
         self.assertNotIn('class="bx"', page)
 
