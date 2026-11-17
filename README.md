@@ -373,16 +373,18 @@ page as `summary.html` in the ZIP. From top to bottom:
 - **Malt and adjuncts, Liquor, the mash and boil schedules, Mash readings,
   Kettle boil, Knock out and Notes.** The Liquor box opens with the recipe
   file's water profile: its amount, its calcium, magnesium, sodium, sulfate,
-  chloride and bicarbonate in ppm, and its pH. Each recipe step says when it
-  reached its target and how long it held it. Each planned addition shows when
-  it was due, ticked when a saved addition matches it. A stage with nothing
-  saved says "Nothing recorded".
+  chloride and bicarbonate in ppm, and its pH. A printout leaves that line out
+  when the file has no water profile. Each recipe step says when it reached its
+  target and how long it held it. Each planned addition shows when it was due,
+  ticked when a saved addition matches it. A stage with nothing saved says
+  "Nothing recorded".
 - **About this record:** which clock the times use, where the temperatures
   came from, which recipe file the report used and what it gave, the equipment
   profile's numbers (mash tun, lauter dead space, boil-off, cooling shrinkage,
   trub and chiller loss, top-up water), BeerSmith's measured values, and what
-  the ZIP holds. The **Entry log** at the end lists every entry in the order
-  it was saved; it doesn't print.
+  the ZIP holds. Its heading shows the BrewScribe version that made the
+  report. The **Entry log** at the end lists every entry in the order it was
+  saved. Neither the entry log nor the line about the ZIP prints.
 
 Times are h:mm since the log opened, on CraftBeerPi's clock, so they line up
 with the timeline; time columns are headed "Since start". On a real brew each
@@ -829,7 +831,8 @@ node tests/browser_headless.mjs [--kettle-defaults|--recipe-follow|--additions|-
 
 With no option it runs the main page and layout checks; each option runs one
 focused suite, each needing a fresh runner and profile. `--report` checks a
-saved report file instead, given by its full path in place of the URL.
+saved report file instead, given by its full path in place of the URL, and
+records how many Letter pages it prints on.
 Screenshots, downloads and a JSON record of the results go in the output
 folder.
 

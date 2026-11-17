@@ -382,13 +382,14 @@ class Page:
         sheet, recipe = self.sheet, self.sheet.recipe
         if recipe is None and not sheet.recipe_names:
             return ""
-        if recipe is None:
-            shown = f'<span class="val">{none(NO_RECIPE_FILE + ".")}</span>'
-        elif not recipe["waters"]:
-            shown = f'<span class="val">{none("Not in the recipe file")}</span>'
-        else:
-            shown = f'<span class="rfv">{"".join(self.water_item(water) for water in recipe["waters"])}</span>'
-        return f'<div class="band water"><span class="lab">Water</span>{shown}</div>'
+        if recipe is not None and recipe["waters"]:
+            items = "".join(self.water_item(water) for water in recipe["waters"])
+            return f'<div class="band water"><span class="lab">Water</span><span class="rfv">{items}</span></div>'
+        missing = NO_RECIPE_FILE + "." if recipe is None else "Not in the recipe file"
+        # With no water profile to list, the line tells nothing on paper, and its height can push the whole Liquor
+        # box onto the next page, so it shows on screen only.
+        return (f'<div class="band water screen-only"><span class="lab">Water</span><span class="val">{none(missing)}'
+                '</span></div>')
 
     def measured_values(self) -> list[str]:
         """BeerSmith's measured values, from the copy kept when the brew started only: a current file's may belong
@@ -1496,11 +1497,15 @@ class Page:
         facts += [
             ("Corrections", corrections),
             ("Included", included),
-            ("Download", 'The ZIP holds summary.json, events.csv, <a href="temperatures.csv">temperatures.csv</a> '
-                         "(every logged temperature, as CraftBeerPi wrote it) and clock-observations.json."),
         ]
         listed = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in facts)
-        return box("About this record", f'<dl class="facts">{listed}</dl>{self.entry_log()}', cls="about")
+        # What the ZIP holds is no use on paper, so like the entry log this line shows on screen only.
+        listed += ('<div class="screen-only"><dt>Download</dt><dd>The ZIP holds summary.json, events.csv, '
+                   '<a href="temperatures.csv">temperatures.csv</a> (every logged temperature, as CraftBeerPi wrote it) '
+                   "and clock-observations.json.</dd></div>")
+        # The version sits in the heading bar, so it never takes a printed line, or a page, of its own.
+        version = f"BrewScribe {esc(sheet.version)}" if sheet.version else ""
+        return box("About this record", f'<dl class="facts">{listed}</dl>{self.entry_log()}', version, cls="about")
 
     def temperature_source(self) -> str:
         sheet = self.sheet
@@ -1661,15 +1666,14 @@ def fonts() -> str:
     return "\n".join(faces)
 
 
-def document(name: str, day_id: str, version: str, body: str) -> str:
+def document(name: str, day_id: str, body: str) -> str:
     css = files(__package__).joinpath("report.css").read_text(encoding="utf-8")
     return (
         '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}">\n'
         f'<title>{esc(name)} · brew log · BrewScribe</title>\n<style>\n{fonts()}\n{css}</style></head>\n'
-        f'<body>\n<main data-brewscribe-report="1" data-day-id="{esc(day_id)}">\n{body}\n'
-        f'<footer class="sheet-foot">BrewScribe {esc(version)} · brew log</footer>\n</main>\n</body></html>\n'
+        f'<body>\n<main data-brewscribe-report="1" data-day-id="{esc(day_id)}">\n{body}\n</main>\n</body></html>\n'
     )
 
 
@@ -1679,15 +1683,17 @@ def render_report(summary, zone, temperatures=None, boundaries=None, recipe_xml=
     temperature-log boundaries, and recipe_xml the recipe file's bytes; recipe_origin says whether that file is
     the copy kept when the brew started ("snapshot") or CraftBeerPi's file as it is now ("current")."""
     sheet = build(summary, zone, temperatures, boundaries, recipe_xml, recipe_origin, leave_out_quiet)
-    return document(sheet.name, sheet.day_id, sheet.version, Page(sheet).body())
+    return document(sheet.name, sheet.day_id, Page(sheet).body())
 
 
 def render_plain_report(summary) -> str:
-    """A page that always renders, for a brew whose log sheet can't be drawn, so its ZIP still downloads."""
+    """A page that always renders, for a brew whose log sheet can't be drawn, so its ZIP still downloads. It names
+    the BrewScribe version that tried."""
     day = summary.get("day") if isinstance(summary, dict) and isinstance(summary.get("day"), dict) else {}
     name = text(day.get("name")) or "Brew day"
-    body = (f'<header class="sheet-head"><div class="fl big"><span class="lab">Name</span><h1 class="val">{esc(name)}'
-            '</h1></div></header><p class="simnote">This log sheet couldn\'t be drawn. The ZIP download holds every '
-            'entry and logged temperature.</p>')
     version = text(summary.get("brewscribe_version")) if isinstance(summary, dict) else ""
-    return document(name, text(day.get("day_id")), version, body)
+    by = f" by BrewScribe {esc(version)}" if version else ""
+    body = (f'<header class="sheet-head"><div class="fl big"><span class="lab">Name</span><h1 class="val">{esc(name)}'
+            f'</h1></div></header><p class="simnote">This log sheet couldn\'t be drawn{by}. The ZIP download holds '
+            'every entry and logged temperature.</p>')
+    return document(name, text(day.get("day_id")), body)

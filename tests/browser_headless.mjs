@@ -128,6 +128,11 @@ try {
       check(layout.contentWidth <= width + 1 && layout.smallestFont >= 12, `Offline report overflow or text below .75rem at ${width}`);
       layouts.push(layout); await shot(`temperature-report-${width}`);
     }
+    // Lines kept off paper, and the version: the Water line prints only when it lists a water profile, About's
+    // Download line never prints, and the version is About's heading aside, with no footer line.
+    const paperLines = `(()=>{const shown=n=>!!n&&getComputedStyle(n).display!=="none",band=document.querySelector(".band.water"),download=[...document.querySelectorAll(".facts>div")].find(n=>n.querySelector("dt")?.textContent==="Download");return {water:band?{shown:shown(band),listsProfile:!!band.querySelector(".rfv")}:null,download:shown(download),version:document.querySelector("#h-aboutthisrecord .aside")?.textContent||"",footer:!!document.querySelector("main footer")};})()`;
+    const onScreen = await evaluate(paperLines);
+    check((!onScreen.water || onScreen.water.shown) && onScreen.download, "The Water or Download line is missing on screen");
     // Printed on Letter with 12 mm margins, each page is about 725 × 965 CSS px: nothing is below 7.5 pt (10 px), and
     // page 1 holds the header and the Targets box. Yeast and Equipment share a header row there, which keeps it so.
     await viewport(725, 965);
@@ -136,9 +141,18 @@ try {
     check(printed.smallestFont >= 10, "Printed report text is below 7.5 pt");
     check(printed.pairsShareARow, "Printed header doesn't give Yeast and Equipment one row");
     check(printed.cells === 10 && printed.targetsBottom <= 965, "Printed page 1 doesn't hold the header and the Targets box");
+    const onPaper = await evaluate(paperLines);
+    check(!onPaper.water || onPaper.water.shown === onPaper.water.listsProfile, "The printed Water line doesn't follow its water profile");
+    check(!onPaper.download, "About's Download line prints");
+    check(/^BrewScribe \S/.test(onPaper.version) && !onPaper.footer, "The version isn't About's heading aside, or a footer line prints");
     await shot("temperature-report-print-page-1");
+    // The whole printout's page count, to compare after any change to the sheet: a box that doesn't split moves whole
+    // to the next page, so a line added anywhere can add a page.
+    const pdf = Buffer.from((await call("Page.printToPDF", {preferCSSPageSize: true, printBackground: true})).data, "base64");
+    const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page(?![s\w])/g) || []).length;
+    if (output) await writeFile(join(output, "temperature-report.pdf"), pdf);
     await call("Emulation.setEmulatedMedia", {media: ""});
-    layouts.push({print: printed});
+    layouts.push({print: {...printed, pages}});
     check(!requests.some(url => /^https?:/.test(url)), "Offline report accessed the network");
     console.log(JSON.stringify({offlineReport: {passed: true, ...report, layouts}}));
   } else if (reminderOnly) {

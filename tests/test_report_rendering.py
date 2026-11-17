@@ -18,7 +18,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
-from cbpi4_BrewScribe.report import Page, display_timestamp, display_zone, render_report
+from cbpi4_BrewScribe.report import Page, display_timestamp, display_zone, render_plain_report, render_report
 from cbpi4_BrewScribe.report_data import Sheet, build
 from cbpi4_BrewScribe.store import BrewDayStore, Entry
 from cbpi4_BrewScribe.summary import SummaryError, SummaryManager
@@ -853,6 +853,38 @@ class MissingDataTests(SheetTestCase):
         self.assertIn("h:mm since the start at 7:00 PM · °C", text)
         self.assertIn("65 °C · 40 min Took 1 h 00 min. Reached 65 °C after 1 min; held 64.0–66.0 °C for 30 min, then "
                       "rose to 67 °C by the end of the step.", text)
+
+
+class PrintTests(SheetTestCase):
+    """A line added on screen must never add a printed page, so lines that are no use on paper show on screen only,
+    and the version is About this record's heading aside rather than a line of its own."""
+
+    def brew(self):
+        brew = Brew()
+        brew.reading("ph", 5.4, 600, stage="mash_start")
+        brew.close(3600)
+        return brew
+
+    def test_abouts_download_line_shows_on_screen_only(self):
+        # It describes the ZIP, which is no use on paper, like the entry log.
+        page = self.page(self.brew())
+        about = page[page.index('aria-labelledby="h-aboutthisrecord"'):]
+        rows = re.findall(r'<div(?: class="([^"]*)")?><dt>([^<]+)</dt>', about)
+        self.assertEqual(rows[-1], ("screen-only", "Download"))
+        self.assertEqual([label for cls, label in rows if cls], ["Download"])
+        self.assertIn("Download The ZIP holds summary.json, events.csv, temperatures.csv", words(page))
+
+    def test_the_version_is_in_about_this_records_heading_and_there_is_no_footer_line(self):
+        page = self.page(self.brew())
+        self.assertIn('<h2 id="h-aboutthisrecord"><span>About this record</span><span class="aside">BrewScribe test'
+                      '</span></h2>', page)
+        # About this record, with its entry log, ends the sheet: no line follows it.
+        self.assertTrue(page.endswith("</details></section>\n</main>\n</body></html>\n"), page[-300:])
+        self.assertNotIn("<footer", page)
+        # The plain page drawn when a sheet can't be names the BrewScribe that tried, in its own sentence.
+        plain = render_plain_report({"brewscribe_version": "9.8.7", "day": {"name": "Plain", "day_id": DAY}})
+        self.assertIn("This log sheet couldn't be drawn by BrewScribe 9.8.7.", words(plain))
+        self.assertNotIn("<footer", plain)
 
 
 class ReportDownloadTests(unittest.TestCase):

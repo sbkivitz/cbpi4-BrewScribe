@@ -110,11 +110,12 @@ class RecipeDetailsTestCase(SheetTestCase):
     def about(page):
         """About this record's lines, in order: (label, text)."""
         box = page[page.index('aria-labelledby="h-aboutthisrecord"'):]
-        return [(words(label), words(value)) for label, value in re.findall(r"<div><dt>(.*?)</dt><dd>(.*?)</dd></div>", box)]
+        return [(words(label), words(value))
+                for label, value in re.findall(r'<div(?: class="[^"]*")?><dt>(.*?)</dt><dd>(.*?)</dd></div>', box)]
 
     @staticmethod
     def water(page):
-        band = re.search(r'<div class="band water">(.*?)</div>', page)
+        band = re.search(r'<div class="band water(?: screen-only)?">(.*?)</div>', page)
         return words(band.group(1)) if band else None
 
     @staticmethod
@@ -283,6 +284,19 @@ class LiquorTests(RecipeDetailsTestCase):
                 page = self.show(recipe_xml(waters=waters))
                 self.assertEqual(self.water(page), shown)
                 self.assertTrue(self.section(page, "Liquor").startswith(shown + " Liquor Planned or brewed"))
+
+    def test_in_print_the_water_line_appears_only_when_it_lists_a_water_profile(self):
+        # On paper a line that lists no profile tells nothing, and its height can push the Liquor box, which doesn't
+        # split, onto the next page.
+        for recipe, origin, listed in (
+            (recipe_xml(), "snapshot", True),
+            (recipe_xml(waters=()), "snapshot", False),
+            (recipe_xml(name="Another Recipe"), "snapshot", False),
+            (recipe_xml(waters=()), "current", False),
+        ):
+            with self.subTest(origin=origin, listed=listed):
+                band = re.search(r'<div class="band water( screen-only)?">', self.show(recipe, origin=origin))
+                self.assertEqual(band.group(1) is None, listed)
 
 
 class AboutTests(RecipeDetailsTestCase):

@@ -576,7 +576,8 @@ CraftBeerPi's clock ran more than 5 % faster or slower than real time);
 **Targets**; **Timeline and temperatures**; **Malt and adjuncts**, **Liquor**,
 **Mash and sparge schedule**, **Mash readings**; **Boil schedule**, **Kettle
 boil**, **Knock out**; **Notes**; **About this record**, ending with the
-collapsed entry log; the footer "BrewScribe <version> · brew log". Wider than
+collapsed entry log, with "BrewScribe <version>" as its heading aside. There's
+no footer line. Wider than
 1100px, malt, liquor, the mash schedule and mash readings interlock in two
 columns, and so do the boil schedule, kettle boil and knock out. Targets has
 ten cells: wider than 1100px, two rows of four, then Bitterness and After
@@ -679,6 +680,12 @@ brew-day screen uses for measured and set temperatures.
   `print-color-adjust: exact` (and `-webkit-print-color-adjust: exact`), which
   every element inherits, so a printout looks the same whatever the browser's
   "Background graphics" setting.
+  A line added to a box must not add a printed page. Boxes that don't split
+  move whole to the next page and leave a gap, so check the page count of
+  whole printouts, not just page 1. In print the Water line appears only when
+  it lists a water profile, and About's Download line is left out (both carry
+  `screen-only`). The version is About this record's heading aside, never a
+  line of its own.
 - **Quiet stretches:** one setting, `LEAVE_OUT_QUIET_STRETCHES` in
   `report_data.py`. On, the default, quiet stretches are left out and hatched.
   Off, the graphs show the whole log on one scale, with nothing hatched.

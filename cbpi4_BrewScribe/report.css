@@ -221,10 +221,10 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
 .notes .note{font-size:.92rem;line-height:1.45;color:var(--ink-2)}
 .notes .nx{color:var(--ink);white-space:pre-line;overflow-wrap:anywhere}
 
-/* About this record */
+/* About this record. A rule goes above each line but the first, so a line left out of print leaves none behind */
 .facts{padding:.2rem .7rem .3rem}
-.facts div{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:.85rem;padding:.45rem 0;border-bottom:1px solid var(--rule-3)}
-.facts div:last-child{border-bottom:0}
+.facts div{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:.85rem;padding:.45rem 0}
+.facts div+div{border-top:1px solid var(--rule-3)}
 .facts dt{padding-top:.15rem;font:600 .78rem/1.2 var(--cond);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .facts dd{max-width:88ch;font-size:.92rem;line-height:1.45}
 .facts a{color:inherit}
@@ -235,7 +235,6 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
 .log{font-size:.875rem}
 .log th,.log td{padding:.3rem .55rem}
 .log td{overflow-wrap:anywhere}
-.sheet-foot{margin-top:.5rem;text-align:right;font-size:.8rem;color:var(--ink-3)}
 
 @media (max-width:1100px){
   .row2,.phase{grid-template-columns:minmax(0,1fr);grid-template-rows:none;gap:0}
@@ -329,7 +328,9 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
 }
 
 /* Paper: one column, as at 800 px; .75rem prints at 7.6 pt. Yeast and Equipment share a header row, as Date and Log
-   open do, so page 1 holds the header and Targets. The timeline starts a page; its caption may follow on.
+   open do, so page 1 holds the header and Targets. The timeline starts a page; its caption may follow on. Lines that
+   are no use on paper (the entry log, About's Download line, a Water line with no water profile) don't print, so no
+   line pushes a box that doesn't split, or the end of About, onto a page of its own.
    print-color-adjust is inherited, so every background (reading dots, shading, heading bars) prints even when the
    browser's "Background graphics" option is off, as it is by default. */
 @media print{
@@ -343,7 +344,8 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .tl{padding-bottom:.5rem}
   .tl figcaption{margin-top:.55rem}
   body{font-size:1rem}
-  .entries{display:none}
+  /* .facts .screen-only outranks the About rows' own display:grid */
+  .entries,.screen-only,.facts .screen-only{display:none}
   main{max-width:none;padding:0}
   .box>h2{break-after:avoid}
   .tc,.card,.sched tr,.rd tbody,.liq tbody,.facts div,.notes .note{break-inside:avoid}
