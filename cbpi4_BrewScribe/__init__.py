@@ -1,6 +1,6 @@
 """BrewScribe's local data core and optional CraftBeerPi registration."""
 
-__version__ = "0.1.0.dev45"
+__version__ = "0.1.0.dev46"
 
 
 def setup(cbpi):
