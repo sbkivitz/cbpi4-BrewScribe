@@ -1185,7 +1185,7 @@ MISSING = {
         "Needs an After boil volume", "Needs a volume at {post_boil}, in the {kettle}.",
         ("has no After boil volume", "have no After boil volume"), "an After boil volume"),
     "no_recipe": (
-        "No recipe file", "No recipe file was kept with this brew.",
+        "No recipe file", "No recipe file for this brew.",
         ("has no recipe file", "have no recipe file"), "a recipe file"),
     "no_amount": (
         "No amount for {malt}", "The recipe file gives no amount for {malt}.",

@@ -136,6 +136,43 @@ def unchecked(label="Not recorded") -> str:
     return f'<span class="chk" role="img" aria-label="{label}"></span>'
 
 
+NO_RECIPE_FILE = "No recipe file for this brew"
+# The style's ranges as shown, in BeerSmith's order: (key, label, decimals, unit).
+STYLE_RANGE_TEXT = (("og", "OG", 3, ""), ("fg", "FG", 3, ""), ("colour", "Colour", 1, " SRM"), ("ibu", "IBU", 1, ""),
+                    ("abv", "ABV", 1, " %"), ("carbonation", "Carbonation", 1, " vols"))
+WATER_SYMBOLS = {"calcium": "Ca", "magnesium": "Mg", "sodium": "Na", "sulfate": "SO4", "chloride": "Cl",
+                 "bicarbonate": "HCO3"}
+
+
+def style_title(style) -> str:
+    """"18B American Pale Ale (BJCP 2015)": the category number and letter, unless the name starts with them, the
+    name, then the guide."""
+    name, code, guide = style["name"], style["code"], style["guide"]
+    title = f"{code} {name}" if code and not name.startswith(code) else name
+    return f"{title} ({guide})" if guide else title
+
+
+def style_ranges(style) -> list[str]:
+    """"OG 1.045–1.060", "Colour 5–10 SRM" and the rest, for each range the recipe file gives."""
+    found = []
+    for key, label, places, word in STYLE_RANGE_TEXT:
+        if key in style["ranges"]:
+            low, high = style["ranges"][key]
+            shown = [f"{end:.3f}" if places == 3 else trim(end, places) for end in (low, high)]
+            found.append(f"{label} {shown[0]}–{shown[1]}{word}")
+    return found
+
+
+def equipment_name(name) -> str:
+    """BeerSmith's "eBrew - 20 gallon 3V HERMS - Provisional 60%" as "eBrew 20 gallon 3V HERMS (Provisional 60%)",
+    with the bracketed part kept on one line. Returns escaped HTML."""
+    parts = name.split(" - ")
+    shown = esc(" ".join(parts[:2]))
+    if len(parts) > 2:
+        shown += f' <span class="nw">({esc(", ".join(parts[2:]))})</span>'
+    return shown
+
+
 class Page:
     """The HTML for one sheet."""
 
@@ -207,31 +244,24 @@ class Page:
     # Header ----------------------------------------------------------------------------------------------------
 
     def header(self) -> str:
-        sheet, recipe = self.sheet, self.sheet.recipe
+        """The brew's own fields (name, date, log open, length), then the recipe file's: the recipe with its method,
+        the style with its ranges, the yeast and the equipment. With no recipe file for the brew, one line under
+        Recipe says so in place of the last three."""
+        sheet = self.sheet
         start, close = sheet.local(sheet.start_wall), sheet.local(sheet.close_wall)
-        missing = none("Not in the recipe file")
-        if recipe is None:
-            style = method = equipment = missing
-        else:
-            style = esc(recipe["style"]) if recipe["style"] else none("Not named in the recipe")
-            method = esc(recipe["type"].capitalize()) if recipe["type"] else missing
-            parts = recipe["equipment"].split(" - ")
-            shown = " ".join(parts[:2]) + (f" ({', '.join(parts[2:])})" if len(parts) > 2 else "")
-            equipment = esc(shown) if recipe["equipment"] else missing
         closed = clock_text(close)
         if start is not None and close is not None and close.date() != start.date():
             closed = f"{weekday_text(close)} {closed}"
-        recipe_name = esc(sheet.recipe_name) if sheet.recipe_name else none("No recipe")
         fields = [
             ("big", "Name", f'<h1 class="val">{esc(sheet.name)}</h1>'),
             ("", "Date", f'<span class="val">{esc(date_text(start))}</span>'),
-            ("wide", "Recipe", f'<span class="val">{recipe_name}</span>'),
-            ("", "Style", f'<span class="val">{style}</span>'),
-            ("", "Method", f'<span class="val">{method}</span>'),
-            ("wide", "Equipment", f'<span class="val">{equipment}</span>'),
             ("", "Log open", f'<span class="val">{esc(clock_text(start))} to {esc(closed)}</span>'),
             ("", "Length", f'<span class="val">{span(0, sheet.close)} <span class="u">CraftBeerPi\'s clock</span></span>'),
+            ("rec", "Recipe", self.recipe_field()),
         ]
+        if sheet.recipe is not None:
+            fields += [("full", "Style", self.style_field()), ("pair", "Yeast", self.yeast_field()),
+                       ("pair", "Equipment", self.equipment_field())]
         head = "".join(f'<div class="{f"fl {cls}".strip()}"><span class="lab">{label}</span>{value}</div>'
                        for cls, label, value in fields)
         note = ""
@@ -244,6 +274,156 @@ class Page:
                     f'waits look {factor}× {"longer" if faster else "shorter"}. Times on this sheet are h:mm since the '
                     f'start of the log (0:00 is {esc(clock_text(start))}).</p>')
         return f'<header class="sheet-head">{head}</header>{note}'
+
+    # The recipe file's details: style, yeast, water profile, equipment profile, BeerSmith's measured values ------
+
+    @staticmethod
+    def details(items) -> str:
+        """A value's details, joined by " · ". Lines break only between them, never inside one."""
+        return " · ".join(f'<span class="nw">{esc(item)}</span>' for item in items)
+
+    def item(self, title, items=()) -> str:
+        """A recipe-file value: its name, then its details in smaller type, on the same line where they fit, otherwise
+        under it."""
+        more = f'<span class="more">{self.details(items)}</span>' if items else ""
+        return f'<span class="item"><span class="v">{esc(title)}</span>{more}</span>'
+
+    def recipe_field(self) -> str:
+        sheet, recipe = self.sheet, self.sheet.recipe
+        if recipe is not None:
+            method = f' <span class="sfx">{esc(recipe["type"].capitalize())}</span>' if recipe["type"] else ""
+            return f'<span class="val">{esc(sheet.recipe_name)}{method}</span>'
+        if not sheet.recipe_names:
+            return f'<span class="val">{none("No recipe")}</span>'
+        return (f'<div class="val rfv"><span class="item"><span class="v">{esc(sheet.recipe_name)}</span><span '
+                f'class="more">{NO_RECIPE_FILE}, so its method, style, yeast and equipment aren\'t known.</span>'
+                '</span></div>')
+
+    def style_field(self) -> str:
+        style = self.sheet.recipe["style"]
+        if style is None:
+            return f'<span class="val">{none("Not named in the recipe")}</span>'
+        return f'<div class="val rfv">{self.item(style_title(style), style_ranges(style))}</div>'
+
+    def yeast_field(self) -> str:
+        yeasts = self.sheet.recipe["yeasts"]
+        if not yeasts:
+            return f'<span class="val">{none("Not in the recipe file")}</span>'
+        return f'<div class="val rfv">{"".join(self.yeast_item(yeast) for yeast in yeasts)}</div>'
+
+    def yeast_item(self, yeast) -> str:
+        """"Safale American (Fermentis US-05)", then "Dry · 2.0 pkg · 78 % attenuation · ferments 59–75 °F"."""
+        name, product = yeast["name"], yeast["product_id"]
+        if product and product.lower() in name.lower():
+            product = ""
+        maker = " ".join(part for part in (yeast["laboratory"], product) if part)
+        title = f"{name} ({maker})" if name and maker else name or maker or "A yeast with no name"
+        found = [yeast["form"].lower()] if yeast["form"] else []
+        found += [yeast["amount_text"]] if yeast["amount_text"] else []
+        if yeast["attenuation"]:
+            found.append(f'{trim(yeast["attenuation"])} % attenuation')
+        low, high = yeast["min_c"], yeast["max_c"]
+        if low is not None and high is not None and low <= high:
+            sheet = self.sheet
+            found.append(f"ferments {sheet.recipe_temperature(low):.0f}–{sheet.recipe_temperature(high):.0f} "
+                         f"{degrees(sheet.recipe_temperature_unit)}")
+        if found:
+            found[0] = found[0][:1].upper() + found[0][1:]
+        return self.item(title, found)
+
+    def equipment_field(self) -> str:
+        if not self.sheet.recipe["equipment_profile"]["present"]:
+            return f'<span class="val">{none("Not in the recipe file")}</span>'
+        where = ' <span class="sfx">its numbers are in About this record</span>' if self.equipment_numbers() else ""
+        return f'<span class="val">{self.equipment_title()}{where}</span>'
+
+    def equipment_title(self) -> str:
+        name = self.sheet.recipe["equipment"]
+        return equipment_name(name) if name else "An equipment profile with no name"
+
+    def equipment_numbers(self) -> list[str]:
+        """The equipment profile's numbers, in brewing order, each the file gives: volumes to 2 decimals in the brew's
+        unit, as BeerSmith shows them. Boil-off is EVAP_RATE, a percent of the profile's boil size, per hour."""
+        sheet, profile = self.sheet, self.sheet.recipe["equipment_profile"]
+        word = sheet.volume_word
+        volume = lambda litres: f"{sheet.volume_from_litres(litres):.2f} {word}"
+        found = []
+        if profile["tun_litres"] is not None:
+            found.append(f'mash tun {volume(profile["tun_litres"])}')
+        if profile["lauter_deadspace_litres"] is not None:
+            found.append(f'lauter dead space {volume(profile["lauter_deadspace_litres"])}')
+        if profile["evaporation_percent"] is not None and profile["boil_litres"]:
+            per_hour = sheet.volume_from_litres(profile["evaporation_percent"] / 100 * profile["boil_litres"])
+            found.append(f"boil-off {per_hour:.2f} {word}/hr")
+        if profile["cooling_loss_percent"] is not None:
+            found.append(f'cooling shrinkage {trim(profile["cooling_loss_percent"])} %')
+        if profile["trub_chiller_loss_litres"] is not None:
+            found.append(f'trub and chiller loss {volume(profile["trub_chiller_loss_litres"])}')
+        if profile["top_up_water_litres"] is not None:
+            found.append(f'top-up water {volume(profile["top_up_water_litres"])}')
+        return found
+
+    def water_item(self, water) -> str:
+        """"Home tap water, 15.5 gal", then "Ca 38 · Mg 9 · Na 21 · SO4 42 · Cl 30 · HCO3 105 ppm · pH 7.8"."""
+        sheet = self.sheet
+        title = water["name"] or "A water profile with no name"
+        if water["litres"]:
+            title += f", {sheet.volume_from_litres(water['litres']):.1f} {sheet.volume_word}"
+        found = [f"{WATER_SYMBOLS[key]} {trim(value)}" for key, value in water["ions"].items()]
+        if found:
+            found[-1] += " ppm"
+        if water["ph"] is not None:
+            found.append(f'pH {water["ph"]:.1f}')
+        return self.item(title, found)
+
+    def water_band(self) -> str:
+        """The Liquor box's first line: the recipe file's water profiles, one under the other. A brew that followed
+        no CraftBeerPi recipe has none."""
+        sheet, recipe = self.sheet, self.sheet.recipe
+        if recipe is None and not sheet.recipe_names:
+            return ""
+        if recipe is None:
+            shown = f'<span class="val">{none(NO_RECIPE_FILE + ".")}</span>'
+        elif not recipe["waters"]:
+            shown = f'<span class="val">{none("Not in the recipe file")}</span>'
+        else:
+            shown = f'<span class="rfv">{"".join(self.water_item(water) for water in recipe["waters"])}</span>'
+        return f'<div class="band water"><span class="lab">Water</span>{shown}</div>'
+
+    def measured_values(self) -> list[str]:
+        """BeerSmith's measured values, from the copy kept when the brew started only: a current file's may belong
+        to any brew of the recipe. EFFICIENCY is the planned brewhouse efficiency and ACTUAL_EFFICIENCY the measured
+        one, so it's called brewhouse efficiency."""
+        sheet = self.sheet
+        if sheet.recipe is None or sheet.recipe_origin != "snapshot":
+            return []
+        measured, found = sheet.recipe["measured"], []
+        if measured["og"] is not None:
+            found.append(f'OG {measured["og"]:.3f}')
+        if measured["fg"] is not None:
+            found.append(f'FG {measured["fg"]:.3f}')
+        if measured["abv"] is not None:
+            found.append(f'ABV {trim(measured["abv"])} %')
+        if measured["efficiency"] is not None:
+            found.append(f'brewhouse efficiency {trim(measured["efficiency"])} %')
+        return found
+
+    def style_line(self, og, rough) -> str:
+        """Where the brewed OG sits in the style's OG range, judged on the OG as printed, so the words agree with the
+        number above them. Empty with no named style, no OG range or no brewed OG."""
+        style = (self.sheet.recipe or {}).get("style")
+        if og is None or style is None or "og" not in style["ranges"]:
+            return ""
+        low, high = (round(end, 3) for end in style["ranges"]["og"])
+        shown = round(og, 3)
+        where = f'the style\'s <span class="nw">{low:.3f}–{high:.3f}</span>'
+        above, below = round((shown - high) * 1000), round((low - shown) * 1000)
+        about = "about " if rough else ""
+        if above > 0:
+            return f"{about}{above} point{'' if above == 1 else 's'} above {where}"
+        if below > 0:
+            return f"{about}{below} point{'' if below == 1 else 's'} below {where}"
+        return f"within {where}"
 
     # Targets ---------------------------------------------------------------------------------------------------
 
@@ -363,8 +543,7 @@ class Page:
         if fermenter.value is None:
             loss = figures.shown(figures.loss_gallons) if figures.loss_gallons is not None else 0
             source += {
-                "no_recipe": ". No recipe file was kept with this brew, so the volume into the fermenter can't be "
-                             "worked out.",
+                "no_recipe": f". {NO_RECIPE_FILE}, so the volume into the fermenter can't be worked out.",
                 "fermenter_no_loss": ". The recipe file gives no trub and chiller loss, so the volume into the fermenter "
                                      "can't be worked out.",
                 "fermenter_below_loss": f": no more than the {loss:.2f} {word} your equipment profile allows for trub "
@@ -494,6 +673,9 @@ class Page:
                 diff = "About the same as planned" if about else "Same as planned"
             else:
                 diff = f'{"about " if about else ""}{abs(points)} points {"over" if points > 0 else "under"}'
+        line = self.style_line(value, about)
+        if line:
+            diff += f'<span class="sty">{line}</span>'
         return self.cell("Original gravity", planned, brewed, diff, source)
 
     def ph_cell(self) -> str:
@@ -1025,7 +1207,7 @@ class Page:
         table = ('<table class="sheet liq"><thead><tr><th scope="col">Liquor</th><th scope="col"><span class="sr">'
                  'Planned or brewed</span></th><th scope="col">Temperature</th><th scope="col" class="n">Volume</th>'
                  f'</tr></thead><tbody>{"".join(body[:2])}</tbody><tbody>{"".join(body[2:])}</tbody></table>')
-        return box("Liquor", f'{table}<p class="foot">{self.liquor_foot()}</p>', cls="liquor-box")
+        return box("Liquor", f'{self.water_band()}{table}<p class="foot">{self.liquor_foot()}</p>', cls="liquor-box")
 
     def liquor_foot(self) -> str:
         sheet, recipe = self.sheet, self.sheet.recipe
@@ -1303,7 +1485,15 @@ class Page:
         facts = [
             ("Times", times),
             ("Temperatures", self.temperature_source()),
-            ("Targets", self.targets_source()),
+            ("Recipe file", self.recipe_file_source()),
+        ]
+        if sheet.recipe is not None:
+            facts.append(("Equipment", self.equipment_source()))
+            measured = self.measured_values()
+            if measured:
+                facts.append(("BeerSmith", f"{self.details(measured)}. These are the measured values saved in BeerSmith "
+                                           "before this brew started, so they aren't this brew's."))
+        facts += [
             ("Corrections", corrections),
             ("Included", included),
             ("Download", 'The ZIP holds summary.json, events.csv, <a href="temperatures.csv">temperatures.csv</a> '
@@ -1325,15 +1515,24 @@ class Page:
                 "every logged reading; where one screen column holds several, its first, lowest, highest and last are "
                 "drawn.")
 
-    def targets_source(self) -> str:
+    def recipe_file_source(self) -> str:
+        """Which recipe file the report used, and what it gave; or, with none, why."""
         sheet, recipe = self.sheet, self.sheet.recipe
         if recipe is not None:
             dated = f" (dated {esc(recipe['date'])})" if recipe["date"] else ""
-            words = f"From beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from{dated}."
+            words = f"beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from{dated}."
             if sheet.recipe_origin == "snapshot":
-                return f"{words} BrewScribe kept a copy of it when the brew started."
-            return (f"{words} BrewScribe kept no copy when this brew started, so this is the recipe file CraftBeerPi "
-                    "has now; its recipe has the same name.")
+                words += " BrewScribe kept a copy of it when the brew started."
+            else:
+                words += (" BrewScribe kept no copy when this brew started, so this is the recipe file CraftBeerPi has "
+                          "now; its recipe has the same name.")
+            gave = ["targets"]
+            gave += ["style"] if recipe["style"] is not None else []
+            gave += ["yeast"] if recipe["yeasts"] else []
+            gave += ["water profile"] if recipe["waters"] else []
+            gave += ["equipment profile"] if recipe["equipment_profile"]["present"] else []
+            gave += ["BeerSmith's measured values"] if self.measured_values() else []
+            return f"{words} The {joined(gave)} come from it."
         if not sheet.recipe_names:
             return "None: this brew didn't follow a CraftBeerPi recipe."
         if sheet.recipe_origin == "snapshot":
@@ -1343,6 +1542,17 @@ class Page:
             return "None: BrewScribe kept no copy of beer.xml when this brew started, and CraftBeerPi has none now."
         return ("None: BrewScribe kept no copy of beer.xml when this brew started, and CraftBeerPi's file is now " +
                 ("for another recipe." if sheet.recipe_file_readable else "unreadable."))
+
+    def equipment_source(self) -> str:
+        """The equipment profile's numbers, which BeerSmith plans the recipe's volumes from."""
+        recipe = self.sheet.recipe
+        if not recipe["equipment_profile"]["present"]:
+            return "Not in the recipe file."
+        numbers = self.equipment_numbers()
+        if not numbers:
+            return f"{self.equipment_title()}. The recipe file gives none of its numbers."
+        return (f"{self.equipment_title()}: {self.details(numbers)}. BeerSmith works out a recipe's planned volumes "
+                "from these.")
 
     def entry_log(self) -> str:
         sheet, rows = self.sheet, []

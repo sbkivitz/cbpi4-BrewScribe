@@ -43,12 +43,13 @@ def log_time(seconds, milliseconds=True):
 
 INLINE = re.compile(r"</?(?:a|b|i)(?:\s[^>]*)?>")
 TIME_OF_DAY = re.compile(r'<span class="tod">([^<]*)</span>')
+NO_BREAK = re.compile(r'<span class="nw">([^<]*)</span>')
 
 
 def words(page):
-    """The page's text as one line. Bold, italic and link tags, and a time of day's brackets, join their words; every
-    other tag separates them."""
-    body = INLINE.sub("", TIME_OF_DAY.sub(r"\1", page.split("<body>", 1)[-1]))
+    """The page's text as one line. Bold, italic and link tags, a time of day's brackets and a span that keeps words on
+    one line join their words; every other tag separates them."""
+    body = INLINE.sub("", NO_BREAK.sub(r"\1", TIME_OF_DAY.sub(r"\1", page.split("<body>", 1)[-1])))
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()
 
 
@@ -732,9 +733,10 @@ class RecipeTests(SheetTestCase):
                 page = words(self.page(self.brew(), recipe=recipe, origin=origin))
                 self.assertIn("Volume before the boil Planned 23.0 gal Brewed 21.5 gal 1.5 gal under", page)
                 self.assertIn("Mash pH Planned 5.40 Brewed Not recorded", page)
-                self.assertIn("From beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from (dated 1 Nov "
-                              f"2026). {source}", page)
-                self.assertIn("Style Not named in the recipe Method All grain Equipment Kit 20 gallon (Test)", page)
+                self.assertIn("Recipe file beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from (dated 1 "
+                              f"Nov 2026). {source} The targets and equipment profile come from it.", page)
+                self.assertIn("Recipe Test Recipe All grain Style Not named in the recipe Yeast Not in the recipe file "
+                              "Equipment Kit 20 gallon (Test) Targets", page)
                 self.assertIn("Mash liquor strike water Planned 163 °F, for a 150 °F mash 4.0 gal 16.00 qt in the "
                               "recipe · 1.60 qt/lb", page)
                 self.assertIn("Sparge liquor Planned 168 °F 2.5 gal 10.00 qt in the recipe's Sparge step; the file gives "

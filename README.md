@@ -354,25 +354,35 @@ Entries that a disconnected device sends later still join the finished brew.
 **Review finished brew day** shows the report inside BrewScribe; it's the same
 page as `summary.html` in the ZIP. From top to bottom:
 
-- **Header:** the brew's name, date, recipe, style, method and equipment, and
-  how long the log was open.
+- **Header:** the brew's name and date, when the log was open and for how
+  long, then what the recipe file says: the recipe with its method, the style
+  with its ranges (OG, FG, colour, IBU, ABV and carbonation), the yeast with
+  its form, amount, attenuation and fermentation temperatures, and the
+  equipment profile's name.
 - **Targets:** planned beside brewed for the volume before the boil, the volume
   into the fermenter, original gravity, mash pH, mash efficiency, brewhouse
   efficiency, the boil, boil-off, bitterness and fermentation. Mash
   efficiency, brewhouse efficiency and boil-off each end with the arithmetic
-  behind them, or say what's missing.
+  behind them, or say what's missing. The original gravity also says where it
+  sits in the style's OG range: "within the style's 1.045–1.060", or how many
+  points above or below it.
 - **Timeline and temperatures:** cards for the key readings, the recipe's
   steps, and one temperature graph per vessel, all on one time axis. The
   measured temperature is red, the recipe's targets green, and the boil point
   a dashed grey line.
 - **Malt and adjuncts, Liquor, the mash and boil schedules, Mash readings,
-  Kettle boil, Knock out and Notes.** Each recipe step says when it reached its
-  target and how long it held it. Each planned addition shows when it was due,
-  ticked when a saved addition matches it. A stage with nothing saved says
-  "Nothing recorded".
-- **About this record:** which clock the times use, where the temperatures and
-  the planned values came from, and what the ZIP holds. The **Entry log** at
-  the end lists every entry in the order it was saved; it doesn't print.
+  Kettle boil, Knock out and Notes.** The Liquor box opens with the recipe
+  file's water profile: its amount, its calcium, magnesium, sodium, sulfate,
+  chloride and bicarbonate in ppm, and its pH. Each recipe step says when it
+  reached its target and how long it held it. Each planned addition shows when
+  it was due, ticked when a saved addition matches it. A stage with nothing
+  saved says "Nothing recorded".
+- **About this record:** which clock the times use, where the temperatures
+  came from, which recipe file the report used and what it gave, the equipment
+  profile's numbers (mash tun, lauter dead space, boil-off, cooling shrinkage,
+  trub and chiller loss, top-up water), BeerSmith's measured values, and what
+  the ZIP holds. The **Entry log** at the end lists every entry in the order
+  it was saved; it doesn't print.
 
 Times are h:mm since the log opened, on CraftBeerPi's clock, so they line up
 with the timeline; time columns are headed "Since start". On a real brew each
@@ -389,10 +399,17 @@ shading prints even when the browser's "Background graphics" option is off.
 The report is one file with its styles, graphs and fonts inside it. It runs no
 scripts and loads nothing from anywhere else.
 
-Planned values come from the recipe file BrewScribe copied when the brew
-started (see [The recipe file](#the-recipe-file)). If CraftBeerPi's clock ran
-more than 5 % faster or slower than real time, as in a speeded-up simulation,
-a note under the header says by how much.
+Planned values, the style, yeast, water profile and equipment profile come
+from the recipe file BrewScribe copied when the brew started (see
+[The recipe file](#the-recipe-file)). BeerSmith keeps the measured values you
+type in after a brew (OG and FG, and the ABV and brewhouse efficiency it works
+out from them) in the recipe. About this record shows them from that copy
+only, labelled as saved in BeerSmith before the brew started: they aren't this
+brew's. With no recipe file for the brew, the header and the Liquor box say
+"No recipe file for this brew", and so do the Targets figures that can't be
+worked out without one. If CraftBeerPi's clock ran more than 5 % faster or
+slower than real time, as in a speeded-up simulation, a note under the header
+says by how much.
 
 ### Past brews
 
@@ -512,11 +529,17 @@ recipe. When a brew starts, BrewScribe copies that file into the brew's folder
 as `recipe.xml`, once. A file over 2 MB isn't copied, and a copy that fails
 is logged and never stops the brew starting.
 
-The report takes its planned values from that copy when its recipe name
+The report takes its planned values, style, yeast, water profile, equipment
+profile and BeerSmith's measured values from that copy when its recipe name
 matches the recipe BrewScribe saw during the brew. Without a copy, it uses
-CraftBeerPi's current file if the recipe has the same name, and says so.
-Otherwise each planned value reads "Not in the recipe file". The report never
-shows the file's BREWER field.
+CraftBeerPi's current file if the recipe has the same name, and says so; it
+leaves out BeerSmith's measured values then, because the current file's may
+come from another brew of the recipe. Otherwise each planned value reads "Not
+in the recipe file", and the header and the Liquor box say "No recipe file for
+this brew". The report never shows the file's brewer, notes, taste notes,
+fermentation, ageing, carbonation or priming. A style BeerSmith calls just
+"Style" is its placeholder for no style, so the report says the style isn't
+named and leaves out the placeholder's ranges.
 
 ### Recipe water and grist values (optional)
 
@@ -617,7 +640,9 @@ the internet.
   hatched, keeping 15 minutes on each side; set `LEAVE_OUT_QUIET_STRETCHES` in
   `cbpi4_BrewScribe/report_data.py` to `False` to show the whole log instead.
   Times are rounded down to the minute. A saved addition matches a planned one
-  through its recipe link, or else by name, ignoring case.
+  through its recipe link, or else by name, ignoring case. The original
+  gravity is compared with the style's OG range as printed, to 3 decimals, so
+  the words agree with the number: 1.0604 prints as 1.060, within 1.045–1.060.
 
 The report's Targets box and Past brews share three figures, worked out on
 BrewScribe's server from the brew's readings, its temperature logs and the

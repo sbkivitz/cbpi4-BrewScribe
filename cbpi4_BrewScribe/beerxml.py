@@ -2,6 +2,10 @@
 
 BeerXML stores volumes in litres, weights in kilograms and temperatures in °C. BeerSmith also writes DISPLAY_*
 fields in the brewer's own units ("23.00 gal", "134.6 F"); those are used where the sheet quotes the file.
+
+Besides the plan, the report shows the recipe's style, yeasts, water profiles, equipment profile and the values
+BeerSmith saves once a brew of the recipe is measured. The brewer's name, notes, tasting notes, fermentation stages,
+ageing, carbonation and priming are never read.
 """
 
 from __future__ import annotations
@@ -120,16 +124,98 @@ def _fermentable(item) -> dict:
 
 
 def _equipment(recipe) -> dict:
-    """The equipment profile's losses and boil-off, in litres. EVAP_RATE is a percent of the boil size per hour."""
+    """The equipment profile's numbers, in litres: the losses and boil-off brew history uses, and the tun, lauter dead
+    space and cooling shrinkage the report lists. EVAP_RATE is a percent of the boil size per hour. present says
+    whether the file has a profile at all, since one may give none of its numbers."""
     equipment = recipe.find("EQUIPMENT")
     if equipment is None:
-        return {"boil_litres": None, "evaporation_percent": None, "trub_chiller_loss_litres": None,
-                "top_up_water_litres": None}
+        return {"present": False, "boil_litres": None, "evaporation_percent": None, "trub_chiller_loss_litres": None,
+                "top_up_water_litres": None, "tun_litres": None, "lauter_deadspace_litres": None,
+                "cooling_loss_percent": None}
     return {
+        "present": True,
         "boil_litres": _volume(equipment, "BOIL_SIZE", "DISPLAY_BOIL_SIZE"),
         "evaporation_percent": _within(_number(_text(equipment, "EVAP_RATE")), 0.0, 100.0),
         "trub_chiller_loss_litres": _volume(equipment, "TRUB_CHILLER_LOSS", "DISPLAY_TRUB_CHILLER_LOSS"),
         "top_up_water_litres": _volume(equipment, "TOP_UP_WATER", "DISPLAY_TOP_UP_WATER"),
+        "tun_litres": _volume(equipment, "TUN_VOLUME", "DISPLAY_TUN_VOLUME"),
+        "lauter_deadspace_litres": _volume(equipment, "LAUTER_DEADSPACE", "DISPLAY_LAUTER_DEADSPACE"),
+        "cooling_loss_percent": _within(_first(equipment, "COOLING_LOSS_PCT"), 0.0, 100.0),
+    }
+
+
+def _first(node, tag) -> Optional[float]:
+    """The first number in a value. BeerSmith writes some with their unit inside ("4.7 %", "1.022 SG")."""
+    return leading(_text(node, tag))[0]
+
+
+# The style's ranges, in BeerSmith's order: (key, BeerXML tag stem).
+STYLE_RANGES = (("og", "OG"), ("fg", "FG"), ("colour", "COLOR"), ("ibu", "IBU"), ("abv", "ABV"), ("carbonation", "CARB"))
+
+
+def _style(recipe) -> Optional[dict]:
+    """The recipe's style, or None when it names none: no STYLE, an empty NAME, or BeerSmith's placeholder "Style",
+    whatever ranges that placeholder carries. A range is kept only when both ends are numbers, its top is above 0 and
+    its bottom isn't above its top."""
+    style = recipe.find("STYLE")
+    name = _text(style, "NAME")
+    if name.lower() in _PLACEHOLDER_STYLES:
+        return None
+    ranges = {}
+    for key, stem in STYLE_RANGES:
+        low, high = _first(style, f"{stem}_MIN"), _first(style, f"{stem}_MAX")
+        if low is not None and high is not None and high > 0 and low <= high:
+            ranges[key] = (low, high)
+    return {"name": name, "code": f'{_text(style, "CATEGORY_NUMBER")}{_text(style, "STYLE_LETTER")}'.strip(),
+            "guide": _text(style, "STYLE_GUIDE"), "ranges": ranges}
+
+
+def _yeast(item) -> dict:
+    """One yeast. Its fermentation temperatures are °C; one that isn't a plausible fermentation temperature is
+    None."""
+    return {
+        "name": _text(item, "NAME"),
+        "laboratory": _text(item, "LABORATORY"),
+        "product_id": _text(item, "PRODUCT_ID"),
+        "form": _text(item, "FORM"),
+        "amount_text": _text(item, "DISPLAY_AMOUNT"),
+        "attenuation": _within(_first(item, "ATTENUATION"), 0.0, 100.0),
+        "min_c": _within(_first(item, "MIN_TEMPERATURE"), -10.0, 60.0),
+        "max_c": _within(_first(item, "MAX_TEMPERATURE"), -10.0, 60.0),
+    }
+
+
+# A water profile's ions, in BeerSmith's order: (key, BeerXML tag).
+WATER_IONS = (("calcium", "CALCIUM"), ("magnesium", "MAGNESIUM"), ("sodium", "SODIUM"), ("sulfate", "SULFATE"),
+              ("chloride", "CHLORIDE"), ("bicarbonate", "BICARBONATE"))
+
+
+def _water(item) -> dict:
+    """One water profile: its amount in litres, its ions in ppm (a 0 is kept: distilled water has none) and its
+    pH."""
+    ions = {key: value for key, tag in WATER_IONS
+            if (value := _within(_first(item, tag), 0.0, 100000.0)) is not None}
+    litres = _first(item, "AMOUNT")
+    ph = _first(item, "PH")
+    return {
+        "name": _text(item, "NAME"),
+        "litres": litres if litres is not None and litres > 0 else None,
+        "ions": ions,
+        "ph": ph if ph is not None and 0 < ph <= 14 else None,
+    }
+
+
+def _measured(recipe) -> dict:
+    """The values BeerSmith saves in the recipe once a brew of it is measured: OG, FG, ABV and ACTUAL_EFFICIENCY, the
+    actual brewhouse efficiency. Each that's missing, 0 or less, or out of reach is None; so is an OG of 1.000 or
+    less."""
+    og, fg = _first(recipe, "OG"), _first(recipe, "FG")
+    abv, efficiency = _first(recipe, "ABV"), _first(recipe, "ACTUAL_EFFICIENCY")
+    return {
+        "og": og if og is not None and 1.0 < og <= 1.2 else None,
+        "fg": fg if fg is not None and 0 < fg <= 1.2 else None,
+        "abv": abv if abv is not None and 0 < abv <= 100 else None,
+        "efficiency": efficiency if efficiency is not None and 0 < efficiency <= 100 else None,
     }
 
 
@@ -156,7 +242,6 @@ def _facts(recipe) -> dict:
         _step(step) for step in mash.find("MASH_STEPS").findall("MASH_STEP")
     ]
     sparge = next((step for step in steps if "sparge" in step["name"].lower() and step["infuse_litres"]), None)
-    style = _text(recipe.find("STYLE"), "NAME")
     display_units = " ".join(
         unit for unit in (
             leading(_text(recipe, "DISPLAY_BATCH_SIZE"))[1], leading(_text(recipe, "DISPLAY_BOIL_SIZE"))[1],
@@ -192,7 +277,7 @@ def _facts(recipe) -> dict:
         "name": _text(recipe, "NAME"),
         "type": _text(recipe, "TYPE"),
         "date": _text(recipe, "DATE"),
-        "style": "" if style.lower() in _PLACEHOLDER_STYLES else style,
+        "style": _style(recipe),
         "equipment": _text(recipe.find("EQUIPMENT"), "NAME"),
         "us_units": any(word in display_units.split() for word in ("gal", "gals", "gallon", "gallons", "qt")),
         "boil_litres": _volume(recipe, "BOIL_SIZE", "DISPLAY_BOIL_SIZE"),
@@ -213,4 +298,7 @@ def _facts(recipe) -> dict:
         "hops": hops,
         "miscs": miscs,
         "equipment_profile": _equipment(recipe),
+        "yeasts": [_yeast(item) for item in recipe.findall("YEASTS/YEAST")],
+        "waters": [_water(item) for item in recipe.findall("WATERS/WATER")],
+        "measured": _measured(recipe),
     }

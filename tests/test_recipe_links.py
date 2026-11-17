@@ -426,9 +426,10 @@ class RecipeLinkTests(unittest.TestCase):
             page = bundle.read("summary.html").decode()
         saved = next(value for value in summary["entries"] if value["entry_id"] == entry["entry_id"])
         self.assertEqual(saved["data"]["recipe_link_id"], raw_id)
+        shown = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page))
         for text in ("Following recipe: Current recipe", "Following recipe: Second &lt;recipe&gt;",
                      "Stopped following Second &lt;recipe&gt;", "Recipe Second &lt;recipe&gt;"):
-            self.assertIn(text, re.sub(r"<[^>]+>", " ", page).replace("  ", " "))
+            self.assertIn(text, shown)
         self.assertNotIn("Second <recipe>", page)
         self.assertNotIn(raw_id, page)
         self.assertEqual(self.service.summaries.download(self.day.day_id).path, download.path)

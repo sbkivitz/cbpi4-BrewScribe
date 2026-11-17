@@ -596,7 +596,7 @@ colours from `faint-line` to `hatch-light` exist for the report.
 | Page | `paper` #0f161d | #ffffff |
 | Text | `ink` #e8eef3 | #14202b |
 | Secondary text | `muted` #b6c3cf | #3d4a57 |
-| Grey text: units, the time of day, "Not recorded" | `placeholder` #8b9cad | #5a6774 |
+| Grey text: units, the time of day, a header value's grey suffix, "Not recorded" | `placeholder` #8b9cad | #5a6774 |
 | Box rules (1.5px) and card edges | `control-line` #6f8194 | #2b3a48 |
 | Table rules | `line` #2a3b4b | #b4bec8 |
 | Faint rules | `faint-line` #223140 | #dfe5ea |
@@ -629,7 +629,17 @@ brew-day screen uses for measured and set temperatures.
   plain aside on the right. No side stripes, and no small label above a
   heading.
 - **Header:** form fields, small capital labels left of the filled-in values,
-  each on a ruled line, as on a paper brew sheet.
+  each on a ruled line, as on a paper brew sheet: Name, Date, Log open and
+  Length, then from the recipe file Recipe (its method in small grey after the
+  name), Style (its ranges in smaller type after it), Yeast (its details after
+  it) and Equipment (a grey pointer to its numbers). Details break only
+  between items, and a grey suffix moves to the next line whole. At 760px and
+  narrower the header has six rows; in print Yeast and Equipment share a row.
+- **The recipe file further down:** the brewed OG's place in the style's OG
+  range is the OG cell's second line, judged on the OG as printed. The water
+  profile opens the Liquor box. About this record says what the recipe file
+  gave, then lists the equipment profile's numbers and BeerSmith's measured
+  values, labelled as saved before the brew.
 - **Graphs** go in brewing order, by the role of the recipe steps that control
   each vessel: the liquor vessel (a sparge step's), the mash vessel (mash-in
   and mash steps), the boil vessel (the boil step, and the whirlpool and
@@ -660,6 +670,9 @@ brew-day screen uses for measured and set temperatures.
   style-src 'unsafe-inline'; font-src data:`). Figures use tabular numbers.
   The smallest text is .75rem on screen and 7.5pt in print.
 - **Print:** Letter, 12mm margins, root font 13.5px, the one-column layout.
+  Page 1 holds the header and the whole Targets box. The one known exception
+  is a simulator brew whose recipe names its style and has two yeasts: its
+  last row of Targets moves to page 2.
   The timeline starts a new page and its cards, graphs and axis never split;
   headings stay with what follows; small boxes don't split; schedules split
   only between rows. The entry log is hidden. `html` gets

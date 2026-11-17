@@ -129,11 +129,12 @@ try {
       layouts.push(layout); await shot(`temperature-report-${width}`);
     }
     // Printed on Letter with 12 mm margins, each page is about 725 × 965 CSS px: nothing is below 7.5 pt (10 px), and
-    // page 1 holds the header and the Targets box.
+    // page 1 holds the header and the Targets box. Yeast and Equipment share a header row there, which keeps it so.
     await viewport(725, 965);
     await call("Emulation.setEmulatedMedia", {media: "print"});
-    const printed = await evaluate(`(()=>{window.scrollTo(0,0);const t=document.querySelector('[aria-labelledby="h-targets"]');return {smallestFont:${smallest},targetsBottom:t.getBoundingClientRect().bottom+scrollY,cells:t.querySelectorAll(".tc").length};})()`);
+    const printed = await evaluate(`(()=>{window.scrollTo(0,0);const t=document.querySelector('[aria-labelledby="h-targets"]'),pairs=[...document.querySelectorAll(".sheet-head .fl.pair")].map(n=>n.getBoundingClientRect().top);return {smallestFont:${smallest},targetsBottom:t.getBoundingClientRect().bottom+scrollY,cells:t.querySelectorAll(".tc").length,pairsShareARow:pairs.length<2||Math.abs(pairs[0]-pairs[1])<1};})()`);
     check(printed.smallestFont >= 10, "Printed report text is below 7.5 pt");
+    check(printed.pairsShareARow, "Printed header doesn't give Yeast and Equipment one row");
     check(printed.cells === 10 && printed.targetsBottom <= 965, "Printed page 1 doesn't hold the header and the Targets box");
     await shot("temperature-report-print-page-1");
     await call("Emulation.setEmulatedMedia", {media: ""});

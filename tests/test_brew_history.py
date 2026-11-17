@@ -249,8 +249,8 @@ class FigureTests(FigureTestCase):
              "Brewed Not worked out 11.4 gal in the Mash Tun at Final volume / transfer, 5:52 (Sat 12:52 AM). This needs the "
              "volume in the Boil Kettle, read before the transfer."),
             (kettle_brew(), NO_RECIPE, "Not in the recipe file",
-             "Brewed Not worked out 11.4 gal in the Boil Kettle at Final volume / transfer, 5:52 (Sat 12:52 AM). No recipe file was "
-             "kept with this brew, so the volume into the fermenter can't be worked out."),
+             "Brewed Not worked out 11.4 gal in the Boil Kettle at Final volume / transfer, 5:52 (Sat 12:52 AM). No recipe file for "
+             "this brew, so the volume into the fermenter can't be worked out."),
             (kettle_brew(transfer=None), None, "10.5 gal",
              "Brewed Not recorded Last volume: 11.8 gal in the Boil Kettle at After boil, 5:04 (Sat 12:04 AM)."),
             (kettle_brew(transfer=None, after=()), None, "10.5 gal",
@@ -356,7 +356,7 @@ class FigureTests(FigureTestCase):
             ("brewhouse_needs_after_boil_gravity", kettle_brew(), topped, brewhouse, "Needs an After boil gravity",
              "The recipe adds water in the fermenter, so this needs the kettle's gravity, at After boil."),
             ("no_recipe", kettle_brew(), NO_RECIPE, brewhouse, "No recipe file",
-             "No recipe file was kept with this brew."),
+             "No recipe file for this brew."),
             ("no_amount", kettle_brew(), recipe_file("<FERMENTABLE><NAME>Weightless</NAME><TYPE>Grain</TYPE>"
                                                      "<POTENTIAL>1.037</POTENTIAL></FERMENTABLE>"), mash,
              "No amount for Weightless", "The recipe file gives no amount for Weightless."),
