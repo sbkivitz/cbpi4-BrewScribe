@@ -1,6 +1,6 @@
 import * as storage from "/storage.js";
 import {gravityScales} from "/math.js";
-import {chooseWorksheet} from "/__tests__/stages.js";
+import {chooseWorksheet, finishBrewDay} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let db, checks = 0, strikeScroll, waterFlowScroll, waterFlowHltId, waterFlowPhId;
 let stickyStageContext, stickyRecipe;
@@ -439,7 +439,7 @@ export async function runLoggerCase(which) {
       $("recipe-link-status").textContent.includes("Not following the recipe"),
       "Reload replaced the named paused worksheet with a general or current step");
   } else if (which === "water-flow-ready") {
-    $("close").click();
+    finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Previous private log did not finish");
     recipe.steps[0] = {id: "logger-heat", name: "Heat water in mash kettle", type: "HeatStep",
       status: "D", props: {Kettle: "logger-mash"}};

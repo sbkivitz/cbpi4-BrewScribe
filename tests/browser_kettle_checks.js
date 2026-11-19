@@ -1,7 +1,7 @@
 // Fresh private browser_runner.py origin only. No controller or user records.
 import * as storage from "/storage.js";
 import {defaultVessel} from "/vessels.js";
-import {chooseWorksheet, currentStage} from "/__tests__/stages.js";
+import {chooseWorksheet, currentStage, finishBrewDay} from "/__tests__/stages.js";
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -63,7 +63,7 @@ async function explicit(id) {
 }
 async function newLog(name) {
   if ((await state()).days.some(day => day.status !== "finished")) {
-    $("close").click();
+    finishBrewDay();
     await wait(async () => !$("start-panel").hidden && $("selected-log").hidden &&
       (await state()).selected === "" && await synced(), "Private log did not return to the new-day start state");
   }
@@ -86,6 +86,34 @@ async function readings(values) {
 function rememberActual(entries) {
   protectedEntries.push(...entries.map(entry => ({entry_id: entry.entry_id, occurred_at: entry.occurred_at, data: entry.data})));
 }
+// The gravity box for a scale: the slider scale's own box (#gravity) or one of its two equivalents.
+const gravityBox = scale => scale === $("scale").value ? $("gravity")
+  : [...$("gravity-scale-fields").querySelectorAll("input")].find(item => item.id !== "gravity" && item.dataset.scale === scale);
+// Finish brew day… as it shows: what's missing, saved or typed, its buttons, where the cursor is, and what it's described by.
+function finishView() {
+  const shown = id => $(id).hidden ? "" : $(id).textContent.replace(/\u00a0/g, " ");
+  return {
+    missing: [...$("finish-missing-list").children].map(item => item.textContent.replace(/\u00a0/g, " ")),
+    saved: shown("finish-saved"), unsaved: shown("finish-unsaved"), more: $("finish-more").textContent,
+    buttons: [...$("finish-dialog").querySelectorAll("button")].filter(button => !button.hidden).map(button => [button.textContent, button.className]),
+    focus: document.activeElement?.id || "", describedBy: $("finish-dialog").getAttribute("aria-describedby"),
+  };
+}
+function askToFinish() {
+  $("close").click();
+  check($("finish-dialog").open, "Finish brew day… didn't ask first");
+  return finishView();
+}
+async function answerFinish(id) {
+  $(id).click();
+  await wait(() => !$("finish-dialog").open, `${id} didn't close Finish brew day…`);
+}
+const finishRecipe = {basic: {name: "Kettle gate finish recipe"}, steps: [
+  {id: "finish-boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: roles.boil}}]};
+const noVolume = "The volume in the Boil Kettle. Without it, the report can't work out the volume into the fermenter, or the " +
+  "brewhouse efficiency for BeerSmith.";
+const afterFinish = "CraftBeerPi and your equipment keep running. Anything already saved on another device while it was " +
+  "offline still goes into the log when that device reconnects.";
 async function preserveActual() {
   const saved = await state();
   for (const original of protectedEntries) {
@@ -245,6 +273,108 @@ export async function runKettleCase(name) {
       await host({vessels: changed});
       $("clear-readings").click();
       await choose("last_runnings");
+      await preserveActual();
+    } else if (name === "finish-dialog") {
+      // Without a recipe file there's no planned OG, but transfer still says where to take the OG, beside its boxes
+      await choose("transfer");
+      const help = "For final transfer, take the OG from the cooled wort going into the fermenter. The report uses it as this brew's OG.";
+      check(!$("gravity-transfer-help").hidden && $("gravity-transfer-help").textContent === help && !$("gravity-planned").textContent &&
+        ["gravity", ...["sg", "brix", "plato"].map(scale => gravityBox(scale).id)].every(id =>
+          $(id).getAttribute("aria-describedby").split(" ").includes("gravity-transfer-help")),
+        "Final volume / transfer doesn't say where to take the OG, or shows a planned OG with no recipe file");
+      await choose("post_boil");
+      check($("gravity-transfer-help").hidden && !$("gravity").getAttribute("aria-describedby").includes("gravity-transfer-help"),
+        "The OG help shows outside Final volume / transfer");
+      // The recipe file kept when the brew starts plans an OG of 1.049 and adds top-up water in the fermenter
+      const written = await fetch("/__tests__/recipe-file", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({xml: `<RECIPES><RECIPE><NAME>${finishRecipe.basic.name}</NAME><EST_OG>1.049 SG</EST_OG>` +
+          "<EQUIPMENT><NAME>Example kit</NAME><TOP_UP_WATER>7.5708672</TOP_UP_WATER></EQUIPMENT></RECIPE></RECIPES>"})});
+      check(written.ok, "Private recipe file fixture failed");
+      await host({vessels: conventional, recipe: finishRecipe});
+      await newLog("Kettle gate finish");
+      window.dispatchEvent(new Event("online"));
+      await wait(async () => (await state()).recipePlans[dayId]?.og === 1.049 && (await state()).recipePlans[dayId]?.top_up === true,
+        "The open brew's plan from its recipe file didn't reach the page");
+      await choose("transfer");
+      check($("gravity-planned").textContent === "planned OG 1.049" && $("gravity-transfer-help").textContent ===
+        "For final transfer, take the OG in the fermenter once the top-up water is mixed in. The report uses it as this brew's OG.",
+        "Final volume / transfer doesn't give the planned OG, or doesn't say to take the OG once the top-up water is mixed in");
+      // Nothing saved at Final volume / transfer, and no After boil gravity
+      let view = askToFinish();
+      check(JSON.stringify(view.missing) === JSON.stringify([
+        "The OG going into the fermenter. There's no After boil gravity either, so the report will have no OG. The recipe plans 1.049.",
+        noVolume]) && !view.saved && !view.unsaved && view.more === afterFinish &&
+        JSON.stringify(view.buttons) === JSON.stringify([["Record them", ""], ["Finish without them", "secondary"], ["Cancel", "quiet"]]) &&
+        view.focus === "finish-record" && view.describedBy === "finish-missing finish-closes",
+        `Finish with nothing saved at Final volume / transfer: ${JSON.stringify(view)}`);
+      await answerFinish("finish-cancel");
+      check((await state()).days.find(day => day.day_id === dayId).status !== "finished" && !(await state()).commands.length &&
+        (await state()).selected === dayId, "Cancel changed the brew");
+      // An After boil gravity from the refractometer, then an SG typed in its own box at transfer, and a note
+      await choose("post_boil");
+      input("instrument", "refractometer");
+      input("scale", "brix");
+      rememberActual(await readings({gravity: "15.3", "gravity-temperature": "68"}));
+      await choose("transfer");
+      check(gravityBox("sg").id !== "gravity", "The SG box is the slider scale's here");
+      input(gravityBox("sg").id, "1.061");
+      input("note", "Example note at transfer");
+      view = askToFinish();
+      check(JSON.stringify(view.missing) === JSON.stringify([
+        "The OG going into the fermenter. You've typed one but not saved it. If you finish now, the report will use the After " +
+        "boil gravity: ≈1.062, worked out from 15.3 °Bx. The recipe plans 1.049.", noVolume]) &&
+        $("finish-missing-list").textContent.includes("15.3\u00a0°Bx") &&
+        view.unsaved === "Typed in this tab but not saved: a note at Final volume / transfer. Finishing won't save it." &&
+        view.focus === "finish-record" && view.describedBy === "finish-missing finish-unsaved finish-closes",
+        `Finish with an OG and a note typed but not saved: ${JSON.stringify(view)}`);
+      // Left open: the harness looks at it on a monitor and a phone, then carries on with finish-dialog-record
+      evidence.finishDialog = view;
+    } else if (name === "finish-dialog-record") {
+      check($("finish-dialog").open, "Finish brew day… isn't open");
+      // Record them: Final volume / transfer, with the cursor in the box the SG was typed in
+      await answerFinish("finish-record");
+      await wait(() => currentStage() === "transfer" && document.activeElement === gravityBox("sg"),
+        "Record them didn't put the cursor in the SG box the OG was typed in");
+      check(gravityBox("sg").value === "1.061" && $("note").value === "Example note at transfer", "Record them lost what was typed");
+      rememberActual(await readings({}));
+      // The note has its own Save
+      const notes = (await state()).entries.filter(entry => entry.kind === "note").length;
+      $("note-form").requestSubmit();
+      await wait(async () => (await state()).entries.filter(entry => entry.kind === "note").length > notes && await synced(),
+        "The note at transfer didn't save");
+      await wait(() => $("gravity-last").textContent.startsWith("Last saved here: 1.061 SG") &&
+        $("gravity-last").querySelector(".last-against")?.textContent === "12 points over the planned 1.049",
+        "Last saved here doesn't set the saved OG against the plan");
+      // A volume at transfer, but in the Mash Tun: it isn't the Boil Kettle's
+      await explicit(roles.mash);
+      rememberActual(await readings({volume: "11.4"}));
+      let view = askToFinish();
+      check(JSON.stringify(view.missing) === JSON.stringify([
+        "The volume in the Boil Kettle. The volume saved here, 11.4 US gal, is in the Mash Tun. Without the Boil Kettle's, the " +
+        "report can't work out the volume into the fermenter, or the brewhouse efficiency for BeerSmith."]) && !view.unsaved &&
+        JSON.stringify(view.buttons) === JSON.stringify([["Record the volume", ""], ["Finish without it", "secondary"], ["Cancel", "quiet"]]) &&
+        view.focus === "finish-record", `Finish with the transfer volume in the Mash Tun: ${JSON.stringify(view)}`);
+      await answerFinish("finish-record");
+      await wait(() => currentStage() === "transfer" && document.activeElement === $("volume"), "Record the volume didn't put the cursor in Volume");
+      // Both saved: the dialog says what they are, and the cursor starts on Keep recording
+      await explicit(roles.boil);
+      rememberActual(await readings({volume: "11.4"}));
+      view = askToFinish();
+      check(!view.missing.length && view.saved === "Saved at Final volume / transfer: 11.4 US gal in the Boil Kettle, and an OG of 1.061, " +
+        "12 points over the planned 1.049." && view.focus === "finish-cancel" && view.describedBy === "finish-saved finish-closes" &&
+        JSON.stringify(view.buttons) === JSON.stringify([["Finish brew day", ""], ["Keep recording", "secondary"]]),
+        `Finish with the volume and OG saved: ${JSON.stringify(view)}`);
+      await answerFinish("finish-cancel");
+      // A newer OG worked out from Brix is rough
+      input("instrument", "refractometer");
+      input("scale", "brix");
+      rememberActual(await readings({gravity: "12.4"}));
+      await wait(() => $("gravity-last").querySelector(".last-against")?.textContent === "≈1.050 SG, about 1 point over the planned 1.049",
+        "Last saved here doesn't give a Brix OG's SG against the plan");
+      view = askToFinish();
+      check(view.saved === "Saved at Final volume / transfer: 11.4 US gal in the Boil Kettle, and an OG of ≈1.050, worked out from " +
+        "12.4 °Bx, about 1 point over the planned 1.049.", `Finish with a Brix OG saved: ${JSON.stringify(view)}`);
+      await answerFinish("finish-cancel");
       await preserveActual();
     } else if (name === "roles-and-stale") {
       const unfamiliar = conventional.map((v, index) => ({...v, name: `Copper ${String.fromCharCode(65 + index)}`}));

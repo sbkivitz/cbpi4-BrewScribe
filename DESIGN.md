@@ -363,9 +363,17 @@ between. Hover and visible keyboard focus keep actions distinct from
 supporting text.
 
 **Finish brew day…** is a blue action button, so it's easy to find when the
-brew is over. It sits in the brew's header, well away from Save, and asks
-before finishing, because a finished brew is read-only. Withdraw, inside the
-Correct dialog, has an amber outline.
+brew is over. It sits in the brew's header, well away from Save. It opens
+BrewScribe's own dialog, because a finished brew is read-only. When the volume
+in the boil kettle or the OG isn't saved at Final volume / transfer, an amber
+notice lists what's missing, the OG first, with what the report will do
+without it, and anything typed but not saved; the blue button records them,
+with the cursor in the first missing box, the slate one finishes without them,
+and a quiet Cancel changes nothing. When both are saved, the dialog shows
+them, the blue button finishes, and the cursor starts on Keep recording. It
+always says that finishing closes the log for good. On a phone the blue and
+slate buttons are full width, with Cancel centred under them. Withdraw, inside
+the Correct dialog, has an amber outline.
 
 A recipe addition already recorded reads "✓ Recorded: Magnum · 1.00 oz",
 greyed but focusable; pressing it again does nothing. After a one-click record
@@ -380,6 +388,10 @@ the fields for direct entry.
 Empty boxes stay empty: no example numbers that could pass for readings. A
 usual range goes in the label instead ("pH · most mashes 5.3–5.5", Bru'n
 Water's figure), and "Last saved here: 5.42, 2:28 PM" sits above the boxes.
+At Final volume / transfer the Gravity label carries the recipe's planned OG
+("planned OG 1.049"), a muted line under it says to take the OG from the
+cooled wort going into the fermenter, and once an OG is saved, Last saved here
+gains a second line in the report's words: "4 points over the planned 1.049".
 
 Slider handles show from the start. Before there's a reading the handle is a
 hollow ring resting at the slider's usual starting value (pH 5.4, 68 °F,
@@ -465,7 +477,10 @@ lower-case, then the message in body text. Actions sit at the right on a
 monitor and share the full width on phones.
 
 - **Record**, with the stage name beneath it, appears for reminders that ask
-  for a reading. Once that reading is saved it becomes "✓ pH 5.42 recorded
+  for a reading. A reminder that asks for several readings, such as the last
+  one (Record final volume and OG), puts the cursor in the first not yet saved
+  and ticks only when all are saved, listing them: "✓ 11.4 US gal · 1.053 SG
+  recorded 2:59 PM". Once that reading is saved it becomes "✓ pH 5.42 recorded
   2:28 PM": the prompt still waits in Brew Day, but there's nothing left to
   record. With no brew in progress, Record goes to the Start panel and says
   why.
@@ -575,11 +590,14 @@ type and wording are the same in both; only the colours change.
 CraftBeerPi's clock ran more than 5 % faster or slower than real time);
 **Targets**; **Timeline and temperatures**; **Malt and adjuncts**, **Liquor**,
 **Mash and sparge schedule**, **Mash readings**; **Boil schedule**, **Kettle
-boil**, **Knock out**; **Notes**; **About this record**, ending with the
+boil**, **Knock out**, **Fermentation and packaging** (on screen; printed,
+it's the last box, after About this record, with room to write); **Notes**;
+**About this record**, ending with the
 collapsed entry log, with "BrewScribe <version>" as its heading aside. There's
 no footer line. Wider than
 1100px, malt, liquor, the mash schedule and mash readings interlock in two
-columns, and so do the boil schedule, kettle boil and knock out. Targets has
+columns, and so do the boil schedule, kettle boil, knock out and fermentation
+and packaging. Targets has
 ten cells: wider than 1100px, two rows of four, then Bitterness and After
 fermentation, each two columns wide. At 1100px and narrower everything is one
 column, and the targets go 2 across. At 760px and narrower the header goes 2
@@ -630,17 +648,41 @@ brew-day screen uses for measured and set temperatures.
   plain aside on the right. No side stripes, and no small label above a
   heading.
 - **Header:** form fields, small capital labels left of the filled-in values,
-  each on a ruled line, as on a paper brew sheet: Name, Date, Log open and
+  each on a ruled line, as on a paper brew sheet: Name, Date, Brewer (the
+  assistant in small grey after the name), Log open and
   Length, then from the recipe file Recipe (its method in small grey after the
   name), Style (its ranges in smaller type after it), Yeast (its details after
   it) and Equipment (a grey pointer to its numbers). Details break only
-  between items, and a grey suffix moves to the next line whole. At 760px and
-  narrower the header has six rows; in print Yeast and Equipment share a row.
+  between items, and a grey suffix moves to the next line whole. Wider than
+  760px, Brewer sits beside Date and Name takes two of the four columns. At
+  760px and narrower the header has seven rows. In print it keeps five: Name
+  shares a row with Date, Brewer with Log open, Length with Recipe, and Yeast
+  with Equipment. A printed name longer than about 22 characters is set
+  smaller, down to 1.3rem, so it stays on one line. Log open's times never
+  break inside, unless a column is too narrow to hold one.
 - **The recipe file further down:** the brewed OG's place in the style's OG
   range is the OG cell's second line, judged on the OG as printed. The water
-  profile opens the Liquor box. About this record says what the recipe file
-  gave, then lists the equipment profile's numbers and BeerSmith's measured
-  values, labelled as saved before the brew.
+  profile opens the Liquor box. About this record names the recipe file, then
+  lists the equipment profile's numbers and BeerSmith's measured values with
+  their calories, labelled as saved before the brew. The Fermentation and
+  packaging box, after Knock out, lists BeerSmith's plan, each fermentation
+  stage, packaging with its carbonation, then ageing, with dates counted from
+  knock out. Dates never break inside. Notes ends with BeerSmith's recipe
+  notes, taste notes and taste rating, ruled off under a grey caption saying
+  they were saved before the brew.
+- **Room to write:** printed only: on screen a box with nothing to type into
+  would invite clicks. Each box is white inside a 1px `--ink-3` line and sized
+  by the ABS forms design standard: 4mm of width for each character expected
+  (a gravity 20mm, a date 24mm, a score 12mm) and 8mm of height. Its label
+  goes before it in small capitals and its unit after it. Several lines are
+  one box with dotted guide lines 8mm apart. In Targets, After fermentation
+  has a Brewed side with an FG box, and Original gravity has a box whenever no
+  OG was saved at Final volume / transfer: as the Brewed value when there's no
+  gravity at all, or after an After boil gravity as Into the fermenter. The
+  printed Fermentation and packaging box is the sheet's last box: each step of
+  BeerSmith's plan beside boxes for when it happened (pitched, racked with its
+  gravity, packaged), then the tasting with its score out of 50, and taste
+  notes.
 - **Graphs** go in brewing order, by the role of the recipe steps that control
   each vessel: the liquor vessel (a sparge step's), the mash vessel (mash-in
   and mash steps), the boil vessel (the boil step, and the whirlpool and
@@ -685,7 +727,10 @@ brew-day screen uses for measured and set temperatures.
   whole printouts, not just page 1. In print the Water line appears only when
   it lists a water profile, and About's Download line is left out (both carry
   `screen-only`). The version is About this record's heading aside, never a
-  line of its own.
+  line of its own. The screen's Fermentation and packaging box and an empty
+  Notes box carry `screen-only`. The printed plan box doesn't split, so it
+  moves whole to a new page when the last page hasn't room for it; that adds a
+  page to most printouts.
 - **Quiet stretches:** one setting, `LEAVE_OUT_QUIET_STRETCHES` in
   `report_data.py`. On, the default, quiet stretches are left out and hatched.
   Off, the graphs show the whole log on one scale, with nothing hatched.

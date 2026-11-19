@@ -71,6 +71,19 @@ class BrowserCheckHandler(Handler):
             super().do_GET()
 
     def do_POST(self):
+        if self.path == "/__tests__/recipe-file":
+            # The BeerXML file CraftBeerPi would hold as its current recipe file, made up by the check.
+            try:
+                self._check_origin(True)
+                body = self._body()
+                xml = body.get("xml") if isinstance(body, dict) else None
+                if not isinstance(xml, str) or len(xml) > 65536:
+                    raise APIError(400, "Send a made-up BeerXML file as xml")
+                self.server.recipe_file.write_text(xml, encoding="utf-8")
+                self._send(200, {"written": True})
+            except APIError as error:
+                self._send(error.status, {"error": str(error)})
+            return
         if self.path == "/__tests__/temperatures":
             try:
                 self._check_origin(True)
@@ -116,15 +129,19 @@ if __name__ == "__main__":
         "reminder": {"enabled": True, "state": "waiting_for_mash_in"},
     }
     store = BrewDayStore(args.artifacts / f"test-{uuid4()}.sqlite3")
+    # No recipe file until a check writes one (/__tests__/recipe-file)
+    recipe_file = args.artifacts / "beer.xml"
+    recipe_file.unlink(missing_ok=True)
     temperature_path = None
-    summaries = None
+    summaries = SummaryManager(store, store.path.with_suffix(".archives"), recipe_file=recipe_file)
     if args.temperature_fixture:
         logs = args.artifacts / "synthetic-temperature-logs"
         logs.mkdir()
         temperature_path = logs / "sensor_BK.log"
         temperature_path.write_text("before start,140\n", encoding="utf-8")
         summaries = SummaryManager(store, args.artifacts / "archives",
-            TemperatureLogs(logs, [{"sensor_id": "BK", "label": "Synthetic boil kettle", "unit": "f"}]))
+            TemperatureLogs(logs, [{"sensor_id": "BK", "label": "Synthetic boil kettle", "unit": "f"}]),
+            recipe_file=recipe_file)
     with DevelopmentServer(
         0, store, summaries=summaries,
         vessels=lambda: deepcopy(fixture["vessels"]),
@@ -134,6 +151,7 @@ if __name__ == "__main__":
     ) as server:
         server.fixture = fixture
         server.temperature_fixture = temperature_path
+        server.recipe_file = recipe_file
         server.RequestHandlerClass = BrowserCheckHandler
         print(f"http://127.0.0.1:{server.server_port}/__tests__/", flush=True)
         print(f"UI checks: open http://127.0.0.1:{server.server_port}/ and import /__tests__/ui.js in the browser console.", flush=True)

@@ -25,6 +25,12 @@ from .store import HISTORY_KIND, superseded_entries
 
 # Long quiet stretches are left out of the graphs and drawn hatched. False draws the whole log on one scale.
 LEAVE_OUT_QUIET_STRETCHES = True
+# BeerSmith fills in a taste rating of 30 and measured gravities of OG 1.046 and FG 1.010 in every new recipe, and they
+# stay until the brewer types his own. True leaves them out of the report, with the ABV, efficiency and calories
+# BeerSmith works out from those gravities. False shows them as BeerSmith's values.
+LEAVE_OUT_BEERSMITH_STARTING_VALUES = True
+BEERSMITH_START_RATING = 30.0
+BEERSMITH_START_GRAVITIES = (1.046, 1.010)
 QUIET_STRETCH_SECONDS = 2 * 3600
 QUIET_MARGIN_SECONDS = 15 * 60
 LEFT_OUT_SHARE = 5.0
@@ -177,6 +183,26 @@ def convert_temperature(value: float, unit: str, wanted: str) -> float:
     if unit == wanted or wanted not in {"c", "f"}:
         return value
     return value * 9 / 5 + 32 if wanted == "f" else (value - 32) * 5 / 9
+
+
+def observed_recipe_names(entries) -> list[str]:
+    """The CraftBeerPi recipe names a brew's step entries saw, in the order first seen: what its recipe file must be
+    named to be the brew's."""
+    names = []
+    for entry in entries:
+        if entry.kind != "step" or not isinstance(entry.data, dict):
+            continue
+        recipe = entry.data.get("recipe")
+        for name in (recipe.get("name") if isinstance(recipe, dict) else None, entry.data.get("recipe_name")):
+            if isinstance(name, str) and name.strip() and name.strip() not in names:
+                names.append(name.strip())
+    return names
+
+
+def starting_gravities(measured) -> bool:
+    """True when BeerSmith's measured OG and FG are still its starting values, 1.046 and 1.010."""
+    og, fg = measured.get("og"), measured.get("fg")
+    return og is not None and fg is not None and (round(og, 3), round(fg, 3)) == BEERSMITH_START_GRAVITIES
 
 
 class BrewClock:
@@ -778,15 +804,7 @@ class Sheet:
         return ""
 
     def _observed_recipe_names(self) -> list[str]:
-        names = []
-        for entry in self.entries:
-            if entry.kind != "step":
-                continue
-            recipe = entry.data.get("recipe")
-            for name in (recipe.get("name") if isinstance(recipe, dict) else None, entry.data.get("recipe_name")):
-                if isinstance(name, str) and name.strip() and name.strip() not in names:
-                    names.append(name.strip())
-        return names
+        return observed_recipe_names(self.entries)
 
     @property
     def recipe_name(self) -> str:

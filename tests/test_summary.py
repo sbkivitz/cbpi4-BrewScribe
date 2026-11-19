@@ -667,7 +667,8 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(self.summaries.download(self.day_id, zone).path, download.path)
             with zipfile.ZipFile(download.path) as bundle:
                 self.assertEqual(json.loads(bundle.read("summary.json"))["display_time_zone"], zone)
-                self.assertIn(b"Log open</span><span class=\"val\">" + opened, bundle.read("summary.html"))
+                self.assertIn(b"Log open</span><span class=\"val lo\"><span class=\"nw\">" + opened,
+                              bundle.read("summary.html"))
         with zipfile.ZipFile(utc.path) as first, zipfile.ZipFile(local.path) as second:
             for name in ("temperatures.csv", "events.csv", "clock-observations.json"):
                 self.assertEqual(first.read(name), second.read(name))
@@ -769,6 +770,41 @@ class RecipeSnapshotTests(unittest.TestCase):
         self.assertEqual(self.store.get_day(day.day_id).status, "active")
         self.assertFalse(self.kept(day.day_id).exists())
         self.assertEqual(list(self.kept(day.day_id).parent.iterdir()), [])
+
+    def test_an_open_brews_snapshot_carries_the_planned_og_from_the_file_its_report_uses(self):
+        def recipe(name, og, top_up):
+            return (f"<RECIPES><RECIPE><NAME>{name}</NAME><EST_OG>{og}</EST_OG><EQUIPMENT><TOP_UP_WATER>{top_up}"
+                    "</TOP_UP_WATER></EQUIPMENT></RECIPE></RECIPES>").encode()
+
+        self.upload.write_bytes(recipe("First recipe", "1.022 SG", "0.0000000"))
+        service = BrewDayService(self.store, self.summaries)
+        day = self.start()
+
+        def plan():
+            return service.handle("GET", f"/api/days/{day.day_id}")[1]["recipe_plan"]
+
+        # Until the brew follows a recipe, no recipe in the file is the brew's
+        self.assertIsNone(plan())
+        self.store.observe_recipe({"name": "First recipe", "steps": []})
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False})
+        # The copy kept when the brew started counts, as for the report's targets
+        self.upload.write_bytes(recipe("First recipe", "1.0500000", "7.5708672"))
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False})
+        self.kept(day.day_id).unlink()
+        self.assertEqual(plan(), {"og": 1.05, "top_up": True})
+        self.upload.write_bytes(recipe("First recipe", "0.990", ""))
+        self.assertEqual(plan(), {"og": None, "top_up": False})
+        self.upload.write_bytes(recipe("Second recipe", "1.050", "0"))
+        self.assertIsNone(plan())
+        # A file that can't be read costs the page its plan, never the brew's entries
+        with patch.object(self.summaries, "recipe_plan", side_effect=OSError("private test failure")), \
+                self.assertLogs("cbpi4_BrewScribe.service", level="ERROR"):
+            snapshot = service.handle("GET", f"/api/days/{day.day_id}")[1]
+        self.assertIsNone(snapshot["recipe_plan"])
+        self.assertTrue(snapshot["entries"])
+        self.upload.write_bytes(recipe("First recipe", "1.050", "0"))
+        self.summaries.finish_day(day.day_id, "manual")
+        self.assertIsNone(plan())
 
 
 if __name__ == "__main__":

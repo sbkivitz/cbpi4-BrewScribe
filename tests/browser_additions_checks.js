@@ -1,6 +1,6 @@
 // Fresh browser_runner.py origin only: phase controls and browser-local shortcuts.
 import * as storage from "/storage.js";
-import {chooseWorksheet} from "/__tests__/stages.js";
+import {chooseWorksheet, finishBrewDay} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let db, checks = 0, firstDay;
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
@@ -121,7 +121,7 @@ export async function runAdditionsCase(name) {
     check(campden.length === 1 && campden[0].data.amount === .5 && campden[0].data.unit === "tablet" &&
       campden[0].data.vessel_id === "water-hlt" && campden[0].data.measurement_stage === "strike_water",
       "Native Campden recording lost its actual quantity, unit, vessel or phase");
-    $("close").click();
+    finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Private water day did not finish");
     await start("Next water-treatment day");
     await choose("strike_water");

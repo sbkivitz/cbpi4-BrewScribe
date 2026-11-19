@@ -176,6 +176,48 @@ export function refractometerEstimate(data) {
   };
 }
 
+/* Halves round to even, as Python's round() does, so the page's points from the plan match the report's, even on an
+   exact half. */
+export function roundHalfEven(value) {
+  const floor = Math.floor(value), rest = value - floor;
+  return rest > .5 ? floor + 1 : rest < .5 ? floor : floor % 2 === 0 ? floor : floor + 1;
+}
+/* A gravity to 3 decimals, as Python's "{:.3f}" prints it. toFixed rounds the exact binary value too, but an exact
+   half up rather than to even. The only exact halves at 3 decimals are odd multiples of 1/16, such as 1.0625. */
+export function fixed3(value) {
+  if (Number.isInteger(value * 16) && !Number.isInteger(value * 8)) {
+    return (roundHalfEven(value * 1000) / 1000).toFixed(3);
+  }
+  return value.toFixed(3);
+}
+// A gravity reading's data as SG: as read, or worked out from Brix with the reading's own refractometer setup, which
+// is rough. Undefined for °P and for Brix from a hydrometer, which the report shows as read.
+export function readingSg(data) {
+  if (!data) return undefined;
+  if (data.scale === "sg") {
+    const sg = Number(data.value);
+    return Number.isFinite(sg) ? {sg, rough: false} : undefined;
+  }
+  if (data.scale !== "brix" || data.instrument !== "refractometer") return undefined;
+  try { return {sg: refractometerEstimate(data).estimated_sg, rough: true}; } catch { return undefined; }
+}
+// The OG as the report prints it: "1.053", or "≈1.062" from Brix.
+export function ogText(reading) {
+  return `${reading.rough ? "≈" : ""}${fixed3(reading.sg)}`;
+}
+/* A gravity reading against the planned OG, in the report's words, with the plan named: "4 points over the planned
+   1.049", or "≈1.050 SG, about 1 point over the planned 1.049" from Brix. Points come from the unrounded SG, as the
+   report's do. Empty for °P, Brix from a hydrometer, or with no planned OG. */
+export function ogAgainstPlan(data, planned) {
+  const reading = readingSg(data);
+  if (typeof planned !== "number" || !Number.isFinite(planned) || !reading) return "";
+  const points = roundHalfEven((reading.sg - planned) * 1000), about = reading.rough ? "about " : "";
+  const plan = `the planned ${fixed3(planned)}`;
+  const words = points === 0 ? `${about}the same as ${plan}`
+    : `${about}${Math.abs(points)} point${Math.abs(points) === 1 ? "" : "s"} ${points > 0 ? "over" : "under"} ${plan}`;
+  return reading.rough ? `${ogText(reading)} SG, ${words}` : words;
+}
+
 export function sameVessel(previous, current) {
   if (previous.vessel_id || current.vessel_id) {
     return Boolean(previous.vessel_id && current.vessel_id && previous.vessel_id === current.vessel_id);

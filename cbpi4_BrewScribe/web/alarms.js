@@ -3,7 +3,8 @@
    BrewScribe only listens to CraftBeerPi here. It never answers a prompt and never sends anything on /ws. */
 
 // Reminders that ask for a BrewScribe reading, by the title CraftBeerPi shows. "Check mash pH" is CraftBeerPi's own
-// early-mash reminder (StepController); the others are BrewScribe's checkpoint reminders (native_reminders.py).
+// early-mash reminder (StepController); the others are BrewScribe's checkpoint reminders (native_reminders.py). A
+// reminder that asks for several readings lists them in needs, in the order RECORD puts the cursor in them.
 export const REMINDER_TARGETS = Object.freeze({
   "Check mash pH": Object.freeze({stage: "mash_start", focus: "ph"}),
   "BrewScribe: Check mash pH before mash-out": Object.freeze({stage: "mash_end", focus: "ph"}),
@@ -12,7 +13,10 @@ export const REMINDER_TARGETS = Object.freeze({
   "BrewScribe: Check last runnings": Object.freeze({stage: "last_runnings"}),
   "BrewScribe: Record before-boil readings": Object.freeze({stage: "pre_boil"}),
   "BrewScribe: Record after-boil readings": Object.freeze({stage: "post_boil"}),
-  "BrewScribe: Review the finished brew": Object.freeze({stage: "transfer"}),
+  "BrewScribe: Record final volume and OG": Object.freeze({stage: "transfer", needs: Object.freeze(["volume", "gravity"])}),
+  // The same reminder as an older BrewScribe titles it. CraftBeerPi keeps a reminder up until it's answered, so one
+  // raised before an update can still be showing.
+  "BrewScribe: Review the finished brew": Object.freeze({stage: "transfer", needs: Object.freeze(["volume", "gravity"])}),
 });
 // The fields a stage link may put the cursor in.
 export const LINK_FOCUS = Object.freeze(["ph", "gravity", "volume", "note"]);
@@ -34,11 +38,36 @@ export function hopTarget(title, message) {
   return slot ? {stage: "boil", hop: `Hop_${slot[1] ?? slot[2]}_text`} : null;
 }
 const READINGS = Object.freeze(["volume", "gravity", "ph"]);
+/* The newest of some entries: by time, and on a tie the one received last, saved entries by sequence and then those
+   waiting to send, the order supersededEntries (storage.js) and the report use. The entries store is in entry ID
+   order, so they're put in receipt order first. */
+export function newestEntry(entries) {
+  const byReceipt = (a, b) => !!a.pending - !!b.pending || (a.sequence ?? 0) - (b.sequence ?? 0);
+  let newest = null;
+  for (const entry of [...(entries || [])].sort(byReceipt)) {
+    if (!newest || Date.parse(entry.occurred_at) >= Date.parse(newest.occurred_at)) newest = entry;
+  }
+  return newest;
+}
+function newestIn(stage, kind, entries) {
+  return newestEntry((entries || []).filter(entry => entry?.kind === kind && entry?.data?.measurement_stage === stage));
+}
+/* The readings a reminder that asks for several still needs in its stage, in the order it asks for them: RECORD puts
+   the cursor in the first. Empty for a reminder that asks for one. */
+export function reminderStillNeeded(target, entries) {
+  return (target?.needs || []).filter(kind => !newestIn(target.stage, kind, entries));
+}
 /* What this brew already has for a reminder, so the line can say "✓ pH 5.31 recorded" instead of offering RECORD
    again: the recipe's hop once recorded, or the newest reading of the kind the reminder asks for in its stage (any
-   reading, when it names none). BrewScribe still doesn't answer the prompt; that stays with Brew Day. */
+   reading, when it names none). A reminder that asks for several readings has them only once each is saved there,
+   and gets the newest of each, in the order it asks for them. BrewScribe still doesn't answer the prompt; that stays
+   with Brew Day. */
 export function reminderRecorded(target, entries) {
   if (!target) return null;
+  if (target.needs) {
+    const found = target.needs.map(kind => newestIn(target.stage, kind, entries));
+    return found.every(Boolean) ? found : null;
+  }
   let newest = null;
   for (const entry of entries || []) {
     const data = entry?.data || {};

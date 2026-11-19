@@ -30,3 +30,10 @@ export async function chooseWorksheet(stage = "") {
   }
   throw new Error(`Worksheet arrows did not reach ${stage || "general entry"}`);
 }
+// Finish brew day…, as the brewer finishes it from BrewScribe's own dialog: Finish brew day, or Finish without them
+// when something isn't saved at Final volume / transfer. The dialog opens as Finish is clicked.
+export function finishBrewDay() {
+  $("close").click();
+  if (!$("finish-dialog").open) throw new Error(`Finish brew day… didn't ask first; ${$("error").textContent}`);
+  $("finish-confirm").click();
+}

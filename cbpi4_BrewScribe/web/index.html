@@ -315,7 +315,8 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
               <details class="field-help"><summary>About volume &amp; flow</summary><p class="muted">Volume change uses saved readings for this vessel, unit and temperature basis, including readings waiting to sync. A per-minute average is shown only within the same stage and over at least one minute; shorter or cross-stage spot checks show the actual volume change and elapsed interval, not a runoff rate. Across browser reloads or devices, readings are compared in receipt order with elapsed time unknown; no rate is inferred.</p></details>
             </fieldset>
             <fieldset id="gravity-group" class="reading-group">
-              <legend>Gravity</legend>
+              <legend>Gravity <span id="gravity-planned" class="legend-hint"></span></legend>
+              <p id="gravity-transfer-help" class="muted" hidden></p>
               <p id="gravity-last" class="last-saved" hidden></p>
               <div class="field-grid">
                 <label for="instrument">Instrument<select id="instrument"><option value="refractometer">Refractometer</option><option value="hydrometer">Hydrometer</option></select></label>
@@ -613,6 +614,22 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
       <p class="muted">Recorded by mistake, or in the wrong stage? Withdraw it instead. It stays in the log, marked, and readings and calculations leave it out.</p>
       <button id="correct-withdraw" type="button" class="secondary caution">Withdraw this entry</button>
     </div>
+  </form>
+</dialog>
+<dialog id="finish-dialog" role="alertdialog" aria-labelledby="finish-title" aria-describedby="finish-closes">
+  <h2 id="finish-title">Finish this brew day?</h2>
+  <div id="finish-missing" class="notice finish-missing" hidden>
+    <p class="finish-missing-title">Not saved yet at Final volume / transfer:</p>
+    <ul id="finish-missing-list"></ul>
+  </div>
+  <p id="finish-saved" class="finish-saved" hidden></p>
+  <p id="finish-unsaved" class="notice" hidden></p>
+  <p id="finish-closes">Finishing closes the log for good: nothing more can be saved to it.</p>
+  <p id="finish-more" class="muted"></p>
+  <form method="dialog" class="actions dialog-actions">
+    <button id="finish-record" value="record" hidden></button>
+    <button id="finish-confirm" value="finish"></button>
+    <button id="finish-cancel" value="cancel" class="secondary">Keep recording</button>
   </form>
 </dialog>
 <footer>Built for brew day; it doesn't track fermentation. BrewScribe never operates your equipment.</footer>

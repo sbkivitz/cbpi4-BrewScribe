@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "../cbpi4_BrewScribe/web/math.js";
+import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, readingSg, roundHalfEven} from "../cbpi4_BrewScribe/web/math.js";
 
 test("linked SG, Brix and Plato use one invertible uncorrected reference basis", () => {
   assert.deepEqual(gravityScales(0, "brix"), {sg: 1, brix: 0, plato: 0});
@@ -350,6 +350,31 @@ test("Brix conversion agrees with Python and divides by the stated wort factor",
   });
   assert.ok(Math.abs(estimate.estimated_sg - 1.046441535179445) < 1e-12);
   assert.equal(estimate.suitable_for_advice, true);
+});
+test("a saved OG is set against the planned OG in the report's words", () => {
+  const sg = value => ({value, scale: "sg", instrument: "hydrometer"});
+  const brix = value => ({value, scale: "brix", instrument: "refractometer"});
+  assert.equal(ogAgainstPlan(sg(1.053), 1.049), "4 points over the planned 1.049");
+  assert.equal(ogAgainstPlan(sg(1.048), 1.049), "1 point under the planned 1.049");
+  assert.equal(ogAgainstPlan(sg(1.049), 1.049), "the same as the planned 1.049");
+  // Worked out from Brix, as the report works it out (the same SG as calculations.py gives), so it's rough
+  assert.equal(readingSg(brix(12.4)).sg, 1.0500618564954323);
+  assert.equal(readingSg(brix(15.3)).sg, 1.0624125831866809);
+  assert.equal(ogAgainstPlan(brix(12.4), 1.049), "≈1.050 SG, about 1 point over the planned 1.049");
+  assert.equal(ogAgainstPlan(brix(15.3), 1.022), "≈1.062 SG, about 40 points over the planned 1.022");
+  for (const data of [{value: 12.5, scale: "plato"}, {value: 15.3, scale: "brix", instrument: "hydrometer"}]) {
+    assert.equal(readingSg(data), undefined);
+    assert.equal(ogAgainstPlan(data, 1.049), "", "°P and Brix from a hydrometer are shown as read");
+  }
+  assert.equal(ogAgainstPlan(sg(1.053), undefined), "", "no comparison without a planned OG");
+});
+test("an exact half rounds to even, as the report's Python does", () => {
+  assert.deepEqual([62.5, 63.5, 64.5, -2.5, 4.4999, 4.5001].map(roundHalfEven), [62, 64, 64, -2, 4, 5]);
+  // As Python's "{:.3f}" prints them: 1.0625 and 1.1875 are exact halves; 1.0635 is stored a little under one
+  assert.deepEqual([1.0625, 1.1875, 1.0635, 1.0505, 1.049, 1.05].map(fixed3),
+    ["1.062", "1.188", "1.063", "1.050", "1.049", "1.050"]);
+  assert.equal(ogAgainstPlan({value: 1.0625, scale: "sg"}, 1.000), "62 points over the planned 1.000");
+  assert.equal(ogAgainstPlan({value: 1.0635, scale: "sg"}, 1.000), "63 points over the planned 1.000");
 });
 test("refractometer temperature checks do not invent a hot-sample correction", () => {
   const data = {value: 12, wort_correction_factor: 1.04, temperature_compensation: "no",

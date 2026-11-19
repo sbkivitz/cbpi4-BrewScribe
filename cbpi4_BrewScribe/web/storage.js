@@ -80,6 +80,8 @@ export async function localState(db) {
       .filter(item => item.id.startsWith("recipe-link:")).map(item => [item.id.slice(12), item.value])),
     prompts: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
       .filter(item => item.id.startsWith("prompts:")).map(item => [item.id.slice(8), item.value])),
+    recipePlans: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
+      .filter(item => item.id.startsWith("recipe-plan:")).map(item => [item.id.slice(12), item.value])),
   }));
 }
 
@@ -468,6 +470,10 @@ export async function mergeSnapshot(db, snapshot) {
   return transact(db, ["days", "entries", "commands", "settings"], "readwrite", async tx => {
     await putRemoteDay(tx, snapshot.day);
     if (snapshot.recipe_prompts !== undefined) await putPrompts(tx, snapshot.day.day_id, snapshot.recipe_prompts);
+    // The brew's plan from its recipe file (its planned OG and top-up water), kept so it shows offline too.
+    if (snapshot.recipe_plan !== undefined) {
+      tx.objectStore("settings").put({id: `recipe-plan:${snapshot.day.day_id}`, value: snapshot.recipe_plan});
+    }
     if (snapshot.recipe_link !== undefined) {
       const pending = (await requestResult(tx.objectStore("commands").getAll()))
         .some(command => command.dayId === snapshot.day.day_id && command.kind === "recipe-link");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms,
-  hopTarget, reminderRecorded, reminderTarget, shout, stageLink,
+  hopTarget, reminderRecorded, reminderStillNeeded, reminderTarget, shout, stageLink,
 } from "../cbpi4_BrewScribe/web/alarms.js";
 
 const stages = ["strike_water", "mash_start", "mash_end", "boil"];
@@ -162,6 +162,25 @@ test("a reminder whose reading this brew already has is shown as recorded, newes
   assert.equal(reminderRecorded({stage: "boil", hop: "Hop_1_text"}, entries), entries[4]);
   assert.equal(reminderRecorded({stage: "boil", hop: "Hop_11_text"}, entries), null);
   assert.equal(reminderRecorded(null, entries), null);
+});
+
+test("the last reminder asks for the kettle volume and the OG, and is recorded only once both are saved", () => {
+  const target = reminderTarget("BrewScribe: Record final volume and OG");
+  assert.deepEqual(target, {stage: "transfer", needs: ["volume", "gravity"]});
+  assert.deepEqual(reminderTarget("BrewScribe: Review the finished brew"), target, "the same reminder as an older BrewScribe titles it");
+  const entry = (kind, at, sequence, extra = {}) => ({kind, occurred_at: at, sequence, data: {measurement_stage: "transfer", ...extra}});
+  const volume = entry("volume", "2026-11-12T22:57:00Z", 40);
+  const entries = [entry("gravity", "2026-11-12T22:00:00Z", 30, {measurement_stage: "post_boil"}), volume];
+  assert.deepEqual(reminderStillNeeded(target, []), ["volume", "gravity"], "volume first: it has to be read before the wort leaves");
+  assert.deepEqual(reminderStillNeeded(target, entries), ["gravity"]);
+  assert.equal(reminderRecorded(target, entries), null, "a volume alone isn't the reading it asks for");
+  // Two gravities saved at the same moment: the one received last is the brew's
+  const first = entry("gravity", "2026-11-12T22:59:00Z", 41), second = entry("gravity", "2026-11-12T22:59:00Z", 42);
+  const waiting = {...entry("gravity", "2026-11-12T22:59:00Z", undefined), pending: true};
+  assert.deepEqual(reminderStillNeeded(target, [...entries, second, first]), []);
+  assert.deepEqual(reminderRecorded(target, [...entries, second, first]), [volume, second]);
+  assert.deepEqual(reminderRecorded(target, [waiting, ...entries, second, first]), [volume, waiting], "then those waiting to send");
+  assert.deepEqual(reminderStillNeeded({stage: "mash_end", focus: "ph"}, []), [], "a reminder that asks for one has no list");
 });
 
 test("alarm titles are in capitals, as Brew Day shows them, but pH stays pH", () => {

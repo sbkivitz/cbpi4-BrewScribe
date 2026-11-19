@@ -7,8 +7,8 @@ import {
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText} from "./math.js";
-import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, reminderRecorded, shout, stageLink} from "./alarms.js";
+import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg} from "./math.js";
+import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, newestEntry, reminderRecorded, reminderStillNeeded, shout, stageLink} from "./alarms.js";
 import {beerSmithIntro, brewCounts, brewTime, countWords, countingChange, leaveOutEffect, newestFirst, statusText} from "./history.js";
 
 const $ = id => document.getElementById(id);
@@ -52,6 +52,8 @@ let mashVessel, additionTargetSignature;
 let vesselListOpen = false, vesselListHome = "volume", vesselListContext = "";
 let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
+// Each open brew's plan from its recipe file, as the server last sent it: {og, top_up} or null, by brew.
+let recipePlans = {};
 /* Counts stage choices (and pauses or unlinks of recipe following), each counted as its storage write starts. A redraw
    notes it as its storage read starts, and the browser applies the two in that order, so a redraw that read before a
    choice knows its copy is old and leaves the stage alone. Otherwise a refresh landing between a choice and its write
@@ -557,6 +559,129 @@ function liveRecipe() {
   return activeRecipeLink?.recipe && recipeIdentity(activeRecipeLink.recipe) === recipeIdentity(recipeForFollowing)
     ? currentRecipeContext(recipeForFollowing, recipePrompts) : undefined;
 }
+/* The selected brew's plan from its recipe file, as the server sends it with the brew and this device keeps it, so it
+   shows offline too: the planned OG (BeerXML EST_OG) and whether the equipment profile adds top-up water in the
+   fermenter. It comes from the file the report's targets use. */
+function recipePlan() {
+  return recipePlans[selected] || null;
+}
+function plannedOg() {
+  const og = recipePlan()?.og;
+  return typeof og === "number" && Number.isFinite(og) ? og : undefined;
+}
+// A saved value with its unit, kept on one line: "15.3 °Bx", "11.4 US gal".
+function unbroken(text) {
+  return text.replace(/ /g, "\u00a0");
+}
+/* What a draft has typed in, as the Finish dialog names it: "a gravity", "a note". A sample temperature counts only
+   on its own, as it belongs to the reading typed beside it. */
+function typedKinds(draft) {
+  const has = id => !!draft.values[id]?.trim();
+  const kinds = [];
+  if (has("volume")) kinds.push(["volume", "a volume"]);
+  if (["gravity", ...gravityEquivalentIds].some(has)) kinds.push(["gravity", "a gravity"]);
+  if (has("ph")) kinds.push(["ph", "a pH"]);
+  if ((has("gravity-temperature") && !kinds.some(([kind]) => kind === "gravity")) ||
+      (has("ph-temperature") && !kinds.some(([kind]) => kind === "ph"))) kinds.push(["temperature", "a sample temperature"]);
+  if (has("amount") || has("hop-name") || has("hop-amount") || has("alpha-acid") ||
+      (has("addition-name") && draft.values["addition-name"] !== draft.presetOnlyName)) kinds.push(["addition", "an addition"]);
+  if (has("note")) kinds.push(["note", "a note"]);
+  if (!kinds.length) kinds.push(draft.badInput ? ["number", "an unfinished number"] : ["setting", "a refractometer setting"]);
+  return kinds;
+}
+/* Whether a volume is in the boil kettle, as the report decides it (report_data in_kettle): the recipe's boil step
+   names its kettle, compared by vessel ID, or by name when the entry has no ID. With no boil step, or an entry that
+   names no vessel, any volume counts. */
+function kettleCheck() {
+  const boil = recipeForFollowing?.steps?.find(step => step.type === "BoilStep");
+  const kettleId = typeof boil?.props?.Kettle === "string" ? boil.props.Kettle : "";
+  const kettleName = kettleId ? vessels.find(vessel => vessel.id === kettleId)?.name || "" : "";
+  return entry => !boil ? true
+    : kettleId && entry.data.vessel_id ? entry.data.vessel_id === kettleId
+      : kettleName && entry.data.vessel ? entry.data.vessel === kettleName : true;
+}
+/* Finish asks first, because a finished log is read-only. It names what isn't saved yet at Final volume / transfer,
+   where the report's OG and the volume into the fermenter come from; with both saved it says what they are. Resolves
+   to {action: "finish" | "record" | "cancel" | "", focus}: focus is the reading Record puts the cursor in. */
+function askToFinish(unsaved) {
+  const at = (stage, kind) => openBrewEntries.filter(entry => entry.kind === kind && entry.data.measurement_stage === stage);
+  const inKettle = kettleCheck(), volumes = at("transfer", "volume");
+  const volume = newestEntry(volumes.filter(inKettle)), elsewhere = newestEntry(volumes.filter(entry => !inKettle(entry)));
+  const gravity = newestEntry(at("transfer", "gravity")), afterBoil = newestEntry(at("post_boil", "gravity"));
+  const planned = plannedOg(), plan = planned === undefined ? "" : ` The recipe plans ${fixed3(planned)}.`;
+  // The commonest slip: the reading is typed at Final volume / transfer, but Save readings was never pressed.
+  const typedThere = unsaved.filter(draft => draft.stage === "transfer").flatMap(draft => typedKinds(draft).map(([kind]) => kind));
+  const typedNote = "You've typed one but not saved it. ";
+  const missing = [];
+  if (!gravity) {
+    const typed = typedThere.includes("gravity"), fallback = afterBoil && readingSg(afterBoil.data);
+    const value = afterBoil && (fallback
+      ? `${ogText(fallback)}${fallback.rough ? `, worked out from ${unbroken(entryValue(afterBoil))}` : ""}`
+      : unbroken(entryValue(afterBoil)));
+    missing.push(["The OG going into the fermenter.", afterBoil
+      ? `${typed ? `${typedNote}If you finish now, the report will use the After boil gravity: ` : "The report will use the After boil gravity instead: "}${value}.${plan}`
+      : `${typed ? `${typedNote}If you finish now, the report will have no OG, as there's no After boil gravity either.` : "There's no After boil gravity either, so the report will have no OG."}${plan}`]);
+  }
+  if (!volume) {
+    const where = elsewhere
+      ? `The volume saved here, ${unbroken(entryValue(elsewhere))}, is in ${elsewhere.data.vessel ? `the ${elsewhere.data.vessel}` : "another vessel"}. Without the Boil Kettle's, `
+      : "Without it, ";
+    missing.push(["The volume in the Boil Kettle.", `${typedThere.includes("volume") ? typedNote : ""}${where}the report can't work out the volume into the fermenter, or the brewhouse efficiency for BeerSmith.`]);
+  }
+  $("finish-missing-list").replaceChildren(...missing.map(([what, why]) => {
+    const item = document.createElement("li"), name = document.createElement("strong");
+    name.textContent = what;
+    item.append(name, " ", why);
+    return item;
+  }));
+  $("finish-missing").hidden = !missing.length;
+  let saved = "";
+  if (!missing.length) {
+    const reading = readingSg(gravity.data), against = ogAgainstPlan(gravity.data, planned);
+    const og = reading ? ogText(reading) : unbroken(entryValue(gravity));
+    saved = `Saved at Final volume / transfer: ${unbroken(entryValue(volume))} in the ${volume.data.vessel || "kettle"}, and an OG of ${og}${reading?.rough ? `, worked out from ${unbroken(entryValue(gravity))}` : ""}${against ? `, ${against.replace(/^≈[\d.]+ SG, /, "")}` : ""}.`;
+  }
+  setText("finish-saved", saved);
+  $("finish-saved").hidden = !saved;
+  // Anything else typed but not saved, by kind and place; what the list above already names isn't repeated.
+  const covered = new Set([...(!gravity ? ["gravity"] : []), ...(!volume ? ["volume"] : [])]);
+  const and = new Intl.ListFormat("en", {type: "conjunction"});
+  let count = 0;
+  const places = unsaved.map(draft => {
+    const kinds = typedKinds(draft).filter(([kind]) => !(draft.stage === "transfer" && covered.has(kind)));
+    count += kinds.length;
+    return kinds.length ? `${and.format(kinds.map(([, name]) => name))} at ${draft.stage ? stageName(draft.stage) : draft.label || "General observations"}` : "";
+  }).filter(Boolean);
+  setText("finish-unsaved", places.length
+    ? `Typed in this tab but not saved: ${places.join("; ")}. Finishing won't save ${count > 1 ? "them" : "it"}.` : "");
+  $("finish-unsaved").hidden = !places.length;
+  // The temperature-log status the page shows for this brew; unknown when it was fetched for another brew or not at all.
+  const capture = temperatureCaptureFor === selected ? temperatureCapture : undefined;
+  const logs = capture?.state === "not_configured" ? ""
+    : capture ? "BrewScribe then copies this brew's temperatures from CraftBeerPi's logs. "
+      : "BrewScribe then copies this brew's temperatures from CraftBeerPi's logs, if it has them. ";
+  setText("finish-more", `${logs}CraftBeerPi and your equipment keep running. Anything already saved on another device while it was offline still goes into the log when that device reconnects.`);
+  /* Something missing: Record is the blue button and has the cursor, Finish is the slate one, and Cancel the quiet
+     third. Nothing missing: Finish is blue, and the cursor is on Keep recording, as nothing can be undone after Finish. */
+  const record = $("finish-record"), confirmButton = $("finish-confirm"), cancel = $("finish-cancel");
+  const one = missing.length === 1;
+  record.hidden = !missing.length;
+  record.textContent = !missing.length ? "" : one ? (gravity ? "Record the volume" : "Record the OG") : "Record them";
+  confirmButton.textContent = !missing.length ? "Finish brew day" : one ? "Finish without it" : "Finish without them";
+  confirmButton.className = missing.length ? "secondary" : "";
+  cancel.textContent = missing.length ? "Cancel" : "Keep recording";
+  cancel.className = missing.length ? "quiet" : "secondary";
+  const dialog = $("finish-dialog");
+  // Read after the heading: what's missing or saved, what's typed but not saved, and that finishing closes the log.
+  dialog.setAttribute("aria-describedby",
+    ["finish-missing", "finish-saved", "finish-unsaved", "finish-closes"].filter(id => !$(id).hidden).join(" "));
+  dialog.returnValue = "";
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => resolve({action: dialog.returnValue, focus: gravity ? "volume" : "gravity"}), {once: true});
+    dialog.showModal();
+    (missing.length ? record : cancel).focus();
+  });
+}
 function updateStageNavigation(entries, recipe) {
   const id = recordingPrompt?.measurement_stage || manualStage?.id;
   const navigation = stageNavigation();
@@ -581,12 +706,25 @@ function updateStageNavigation(entries, recipe) {
       ? `${counted(pending, "entry", "entries")} waiting to send from this device.` : "All on the server."}`);
   });
   $("stage-records").hidden = !measurements.length;
-  // Beside each reading: its last value saved in this stage, so an empty box reads as "ready for the next one".
+  // Beside each reading: its last value saved in this stage, so an empty box reads as "ready for the next one". At Final
+  // volume / transfer the saved OG is also set against the plan's, in the report's words, on a line of its own.
   for (const kind of ["volume", "gravity", "ph"]) {
     const latest = measurements.find(entry => entry.kind === kind);
-    setText(`${kind}-last`, latest ? `Last saved here: ${entryValue(latest, true).replace(/^pH /, "")}, ${clockTime(latest.occurred_at)}${latest.pending ? " (waiting to send)" : ""}` : "");
+    const last = latest ? `Last saved here: ${entryValue(latest, true).replace(/^pH /, "")}, ${clockTime(latest.occurred_at)}${latest.pending ? " (waiting to send)" : ""}` : "";
+    const against = kind === "gravity" && id === "transfer" && latest ? ogAgainstPlan(latest.data, plannedOg()) : "";
+    paint(`${kind}-last`, [last, against], line => {
+      line.append(last);
+      if (!against) return;
+      const second = document.createElement("span");
+      second.className = "last-against";
+      second.textContent = against;
+      line.append(second);
+    });
     $(`${kind}-last`).hidden = !latest;
   }
+  // The plan's OG goes in the Gravity label where the OG is measured, as the mash pH target goes in pH's.
+  const planned = plannedOg();
+  setText("gravity-planned", id === "transfer" && planned !== undefined ? `planned OG ${fixed3(planned)}` : "");
   // Where a mash pH usually lands, in the label rather than as a grey number in the box.
   const target = recipe?.reference_values?.mash_ph_target;
   setText("ph-usual-range", !["mash", "mash_start", "mash_end"].includes(id) ? ""
@@ -1473,6 +1611,18 @@ function updateFields() {
   const transfer = (recordingPrompt?.measurement_stage || manualStage?.id) === "transfer";
   $("vessel-label").textContent = isRunnings() ? "Receiving vessel" : transfer ? "Measured vessel" : "Vessel";
   $("transfer-vessel-help").hidden = !transfer;
+  // Where to take the OG, beside the boxes it's typed in. Top-up water dilutes the wort, and the planned OG counts it.
+  $("gravity-transfer-help").hidden = !transfer;
+  if (transfer) {
+    setText("gravity-transfer-help", `For final transfer, take the OG ${recipePlan()?.top_up === true
+      ? "in the fermenter once the top-up water is mixed in" : "from the cooled wort going into the fermenter"}. The report uses it as this brew's OG.`);
+  }
+  for (const box of ["gravity", ...gravityEquivalentIds]) {
+    const described = new Set(($(box).getAttribute("aria-describedby") || "").split(" ").filter(Boolean));
+    if (transfer) described.add("gravity-transfer-help");
+    else described.delete("gravity-transfer-help");
+    $(box).setAttribute("aria-describedby", [...described].join(" "));
+  }
   const vesselDescriptions = new Set(($("vessel").getAttribute("aria-describedby") || "").split(" ").filter(Boolean));
   if (transfer) vesselDescriptions.add("transfer-vessel-help");
   else vesselDescriptions.delete("transfer-vessel-help");
@@ -2059,6 +2209,7 @@ async function render() {
   initializeSelectedDay(state);
   const day = state.days.find(item => item.day_id === selected);
   activeRecipeLink = state.recipeLinks[selected] || null;
+  recipePlans = state.recipePlans;
   recipeForFollowing = state.recipe || activeRecipeLink?.recipe;
   preferredTemperatureUnit = state.hostTemperatureUnit || "";
   for (const id of ["gravity-temperature", "ph-temperature"]) {
@@ -3196,8 +3347,16 @@ $("undo-clear").addEventListener("click", () => {
 $("close").addEventListener("click", () => run(async () => {
   if (saving) throw new Error("Wait for the current save to finish before closing the log.");
   stashDraft();
-  const unsaved = [...drafts.values()].some(draft => draft.dayId === selected && draftHasValues(draft));
-  if (!confirm(`${unsaved ? "You have unsaved fields in this tab. Finishing does not record them. Cancel to save them first.\n\n" : ""}Finish this brew day? This closes its log. If existing temperature logs are configured, their selected points are copied for your summary. It does not stop CraftBeerPi or your equipment. Other offline devices may still have entries to upload.`)) return;
+  const unsaved = [...drafts.values()].filter(draft => draft.dayId === selected && draftHasValues(draft));
+  const choice = await askToFinish(unsaved);
+  if (choice.action === "record") {
+    await openStage({stage: "transfer", known: true, focus: choice.focus});
+    // A gravity typed but not saved: the cursor goes in the box it was typed in, not the slider scale's.
+    const typedIn = choice.focus === "gravity" ? gravityObservation().field : "";
+    if (typedIn && typedIn !== "gravity" && $(typedIn).value) focusReading($(typedIn));
+    return;
+  }
+  if (choice.action !== "finish") return;
   const finishedId = selected;
   await changeDay(db, finishedId, "finish");
   selected = "";
@@ -4104,10 +4263,14 @@ function updateAlarms(next) {
 function alarmIcon(tone) {
   return $("alarm-icons").content.querySelector(tone === "prompt" ? ".icon-bell" : ".icon-warn").cloneNode(true);
 }
-// "✓ pH 5.31 recorded 11:52 AM" once this brew has what a reminder asks for; empty until then.
+// "✓ pH 5.31 recorded 11:52 AM" once this brew has what a reminder asks for; empty until then. A reminder that asks for
+// several readings lists the newest of each, with the newest one's time: "✓ 11.4 US gal · 1.053 SG recorded 2:59 PM".
 function alarmDone(item) {
-  const entry = reminderRecorded(item.target, openBrewEntries);
-  return entry ? `\u2713 ${entryValue(entry)} recorded ${clockTime(entry.occurred_at)}` : "";
+  const found = reminderRecorded(item.target, openBrewEntries);
+  const entries = Array.isArray(found) ? found : found ? [found] : [];
+  if (!entries.length) return "";
+  const latest = entries.reduce((a, b) => Date.parse(b.occurred_at) >= Date.parse(a.occurred_at) ? b : a);
+  return `\u2713 ${entries.map(entry => entryValue(entry)).join(" · ")} recorded ${clockTime(latest.occurred_at)}`;
 }
 function alarmStage(item) {
   return item.target ? manualCheckpoints.find(stage => stage.id === item.target.stage) : undefined;
@@ -4244,9 +4407,12 @@ function retryAlarms() {
   clearTimeout(alarmTimer);
   alarmTimer = setTimeout(connectAlarms, Math.min(30000, 2000 * 2 ** alarmTries++));
 }
-// RECORD only opens the stage (at the hop's own recipe button for a hop alert); nothing is saved until you save.
+// RECORD only opens the stage (at the hop's own recipe button for a hop alert); nothing is saved until you save. A
+// reminder that asks for several readings puts the cursor in the first not yet saved.
 async function recordFromAlarm(item) {
-  if (item?.target) await openStage({stage: item.target.stage, known: true, focus: item.target.focus || "", hop: item.target.hop || ""}).catch(linkFailed);
+  if (!item?.target) return;
+  const focus = item.target.focus || reminderStillNeeded(item.target, openBrewEntries)[0] || "";
+  await openStage({stage: item.target.stage, known: true, focus, hop: item.target.hop || ""}).catch(linkFailed);
 }
 function focusAlarmLine() {
   ($("cbpi-alarm").hidden ? $("brew-day-link") : !$("cbpi-alarm-more").hidden && alarmListOpen ? $("cbpi-alarm-more")

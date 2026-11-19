@@ -4,8 +4,9 @@ BeerXML stores volumes in litres, weights in kilograms and temperatures in °C. 
 fields in the brewer's own units ("23.00 gal", "134.6 F"); those are used where the sheet quotes the file.
 
 Besides the plan, the report shows the recipe's style, yeasts, water profiles, equipment profile and the values
-BeerSmith saves once a brew of the recipe is measured. The brewer's name, notes, tasting notes, fermentation stages,
-ageing, carbonation and priming are never read.
+BeerSmith saves once a brew of the recipe is measured. It also reads the brewer and assistant brewer, the recipe's
+notes and tasting, BeerSmith's fermentation stages, ageing and carbonation, and its calories. FORCED_CARBONATION isn't
+read: BeerSmith writes it TRUE for bottled beer.
 """
 
 from __future__ import annotations
@@ -219,6 +220,76 @@ def _measured(recipe) -> dict:
     }
 
 
+def _words(node, tag) -> str:
+    """A name or a sentence from the file, on one line: runs of spaces and line breaks become single spaces."""
+    return " ".join(_text(node, tag).split())
+
+
+def _free_text(node, tag) -> str:
+    """Notes as they were typed: line breaks kept (Windows and old Mac ones too), spaces at line ends dropped, two or
+    more blank lines as one, and blank lines at the start and end gone."""
+    child = None if node is None else node.find(tag)
+    if child is None or not isinstance(child.text, str):
+        return ""
+    lines = [line.rstrip() for line in child.text.replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines))
+
+
+# BeerSmith's fermentation stages, in order: (name, BeerXML tag stem).
+FERMENTATION_STAGES = (("Primary", "PRIMARY"), ("Secondary", "SECONDARY"), ("Tertiary", "TERTIARY"))
+
+
+def _fermentation(recipe) -> dict:
+    """BeerSmith's fermentation stages and ageing. FERMENTATION_STAGES (1 to 3) says how many stages the plan uses:
+    BeerSmith keeps an unused tertiary's days and temperature in a two-stage plan. Without a usable count, each stage
+    that has days, in order. Days run 0.1 to 730 and temperatures -10 to 60 °C, as for the yeast; anything else counts
+    as missing."""
+    def days(tag):
+        return _within(_first(recipe, tag), 0.1, 730.0)
+
+    def celsius(tag):
+        return _within(_first(recipe, tag), -10.0, 60.0)
+
+    count = _number(_text(recipe, "FERMENTATION_STAGES"))
+    stages = []
+    if count is not None and count == int(count) and 1 <= count <= 3:
+        for name, tag in FERMENTATION_STAGES[:int(count)]:
+            stages.append({"name": name, "days": days(f"{tag}_AGE"), "celsius": celsius(f"{tag}_TEMP")})
+    else:
+        for name, tag in FERMENTATION_STAGES:
+            found = days(f"{tag}_AGE")
+            if found is None:
+                break
+            stages.append({"name": name, "days": found, "celsius": celsius(f"{tag}_TEMP")})
+    ageing = days("AGE")
+    return {"stages": stages,
+            "ageing": None if ageing is None else {"days": ageing, "celsius": celsius("AGE_TEMP")}}
+
+
+def _carbonation(recipe) -> Optional[dict]:
+    """BeerSmith's carbonation plan: its own sentence (CARBONATION_USED, "Bottle with 15.51 oz Corn Sugar" or "Keg with
+    13.72 PSI"), the volumes of CO2 and the beer's temperature. Without the sentence, PRIMING_SUGAR_NAME stands in:
+    BeerSmith names kegging with CO2 "Forced Carbonation". None when the file plans no carbonation."""
+    used = _words(recipe, "CARBONATION_USED")
+    if used == "-":
+        used = ""
+    sugar = _words(recipe, "PRIMING_SUGAR_NAME")
+    if not used and sugar:
+        used = "Forced carbonation" if sugar.lower() == "forced carbonation" else f"Primed with {sugar}"
+    volumes = _within(_first(recipe, "CARBONATION"), 0.1, 10.0)
+    if not used and volumes is None:
+        return None
+    return {"used": used, "volumes": volumes, "celsius": _within(_first(recipe, "CARBONATION_TEMP"), -10.0, 60.0)}
+
+
+def _calories(recipe) -> Optional[tuple[float, str]]:
+    """CALORIES as BeerSmith writes it, "168.2 kcal/12oz": the number and its unit. None when it's missing or 0."""
+    value, unit = leading(_text(recipe, "CALORIES"))
+    if value is None or value <= 0:
+        return None
+    return value, " ".join(unit.split())
+
+
 def _step(step) -> dict:
     infuse_text = _text(step, "DISPLAY_INFUSE_AMT")
     infuse_litres = _litres(*leading(infuse_text))
@@ -301,4 +372,13 @@ def _facts(recipe) -> dict:
         "yeasts": [_yeast(item) for item in recipe.findall("YEASTS/YEAST")],
         "waters": [_water(item) for item in recipe.findall("WATERS/WATER")],
         "measured": _measured(recipe),
+        "brewer": _words(recipe, "BREWER"),
+        "assistant": _words(recipe, "ASST_BREWER"),
+        "notes": _free_text(recipe, "NOTES"),
+        "taste_notes": _free_text(recipe, "TASTE_NOTES"),
+        # 0 to 50: the BJCP scale BeerXML uses
+        "taste_rating": _within(_first(recipe, "TASTE_RATING"), 0.1, 50.0),
+        "fermentation": _fermentation(recipe),
+        "carbonation": _carbonation(recipe),
+        "calories": _calories(recipe),
     }

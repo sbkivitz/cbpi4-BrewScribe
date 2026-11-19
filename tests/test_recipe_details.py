@@ -1,12 +1,14 @@
-"""The recipe file's details in the finished-brew report: the style with its ranges and the yeast in the header, the
-brewed OG against the style's OG range in Targets, the water profile at the top of the Liquor box, and the equipment
-profile's numbers and BeerSmith's measured values in About this record. Every recipe file here is made up inside the
-test."""
+"""The recipe file's details in the finished-brew report: the brewer, the style with its ranges and the yeast in the
+header, the brewed OG against the style's OG range in Targets, the water profile at the top of the Liquor box,
+BeerSmith's fermentation and packaging plan, BeerSmith's notes and tasting under the brewer's own notes, the equipment
+profile's numbers and BeerSmith's measured values in About this record, and the printed sheet's boxes for what's
+measured after brew day. Every recipe file here is made up inside the test."""
 
 import html
 import json
 import re
 import unittest
+from unittest.mock import patch
 
 from cbpi4_BrewScribe.beerxml import read_recipe
 
@@ -32,17 +34,44 @@ KIT = {"name": "eBrew - 20 gallon 3V HERMS - Provisional 60%", "boil_size": "87.
        "top_up_water": "0.0000000", "evap_rate": "3.2608696"}
 MEASURED = {"og": "1.0510000", "fg": "1.0120000", "abv": "5.1 %", "actual_efficiency": "64.0 %"}
 SPARSE_MEASURED = {"og": "1.0460000", "fg": "1.0100000", "abv": "4.7 %", "actual_efficiency": "31.3 %"}
-# Fields the report never reads: the brewer, notes, tasting, fermentation, ageing, carbonation and priming.
-PRIVATE = ("<BREWER>Private brewer</BREWER><ASST_BREWER>Private assistant</ASST_BREWER><NOTES>Private notes</NOTES>"
-           "<TASTE_NOTES>Private taste notes</TASTE_NOTES><TASTE_RATING>41.75</TASTE_RATING>"
-           "<FERMENTATION_STAGES>3</FERMENTATION_STAGES><PRIMARY_AGE>17.25</PRIMARY_AGE><PRIMARY_TEMP>19.25</PRIMARY_TEMP>"
-           "<AGE>33.25</AGE><AGE_TEMP>12.75</AGE_TEMP><CARBONATION>2.65</CARBONATION>"
-           "<PRIMING_SUGAR_NAME>Private priming sugar</PRIMING_SUGAR_NAME>")
+# The rest of the recipe: the brewers, BeerSmith's notes and tasting, and its plan after knock out. Its count of 3
+# stages with days for the primary only leaves Secondary and Tertiary without any.
+REST_OF_FILE = ("<BREWER>Example Brewer</BREWER><ASST_BREWER>Example Assistant</ASST_BREWER>"
+                "<NOTES>Example recipe notes</NOTES><TASTE_NOTES>Example taste notes</TASTE_NOTES>"
+                "<TASTE_RATING>41.75</TASTE_RATING><FERMENTATION_STAGES>3</FERMENTATION_STAGES>"
+                "<PRIMARY_AGE>17.25</PRIMARY_AGE><PRIMARY_TEMP>19.25</PRIMARY_TEMP><AGE>33.25</AGE>"
+                "<AGE_TEMP>12.75</AGE_TEMP><CARBONATION>2.65</CARBONATION>"
+                "<PRIMING_SUGAR_NAME>Example priming sugar</PRIMING_SUGAR_NAME>")
+# A two-stage plan for bottling, as BeerSmith writes one: it keeps an unused tertiary's values, and writes
+# FORCED_CARBONATION TRUE though the beer is bottled.
+BOTTLED = ("<FERMENTATION_STAGES>2</FERMENTATION_STAGES><PRIMARY_AGE>10.0000000</PRIMARY_AGE>"
+           "<PRIMARY_TEMP>18.3333333</PRIMARY_TEMP><SECONDARY_AGE>10.0000000</SECONDARY_AGE>"
+           "<SECONDARY_TEMP>18.3333333</SECONDARY_TEMP><TERTIARY_AGE>7.0000000</TERTIARY_AGE>"
+           "<TERTIARY_TEMP>18.3333333</TERTIARY_TEMP><AGE>7.0000000</AGE><AGE_TEMP>18.3333333</AGE_TEMP>"
+           "<CARBONATION>2.3000000</CARBONATION><FORCED_CARBONATION>TRUE</FORCED_CARBONATION>"
+           "<PRIMING_SUGAR_NAME>Corn Sugar</PRIMING_SUGAR_NAME><CARBONATION_TEMP>21.1111111</CARBONATION_TEMP>"
+           "<KEG_PRIMING_FACTOR>1.0000000</KEG_PRIMING_FACTOR><PRIMING_SUGAR_EQUIV>1.0000000</PRIMING_SUGAR_EQUIV>"
+           "<CARBONATION_USED>Bottle with 15.51 oz Corn Sugar</CARBONATION_USED>")
+BOTTLED_PLAN = [
+    ("Primary", "10 days at 65 °F", "Fri 30 Oct to Mon 9 Nov"),
+    ("Secondary", "10 days at 65 °F", "Mon 9 Nov to Thu 19 Nov"),
+    ("Packaging", "Bottle with 15.51 oz Corn Sugar 2.3 volumes of CO2 · beer at 70 °F", "Thu 19 Nov"),
+    ("Ageing", "7 days at 65 °F", "Thu 19 Nov to Thu 26 Nov"),
+]
+# The boxes beside each printed step, as (label, kind) pairs
+PITCHED, RACKED = [("Pitched", "date")], [("Racked", "date"), ("SG", "sg")]
+PACKAGED, TASTED = [("Packaged", "date")], [("Tasted", "date"), ("Score", "score")]
 SPARSE_ABOUT_EQUIPMENT = (
     "eBrew 20 gallon 3V HERMS (Provisional 60%): mash tun 20.00 gal · lauter dead space 0.00 gal · boil-off 0.75 gal/hr "
     "· cooling shrinkage 4 % · trub and chiller loss 1.00 gal · top-up water 0.00 gal. BeerSmith works out a recipe's "
     "planned volumes from these.")
 BEERSMITH = "These are the measured values saved in BeerSmith before this brew started, so they aren't this brew's."
+KEPT = ("beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from. BrewScribe kept a copy of it when the brew "
+        "started.")
+CURRENT = ("beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from. BrewScribe kept no copy when this brew "
+           "started, so this is the recipe file CraftBeerPi has now; its recipe has the same name.")
+FROM_BEERSMITH = ("From BeerSmith: saved before this brew started, so they're about the recipe and earlier brews, not "
+                  "this one.")
 
 
 def children(values):
@@ -50,13 +79,13 @@ def children(values):
 
 
 def recipe_xml(name=RECIPE, style=APA, yeasts=(US05,), waters=(TAP,), equipment=KIT, measured=MEASURED,
-               batch="10.50 gal", method="All Grain", private=""):
+               batch="10.50 gal", method="All Grain", rest=""):
     """A BeerXML file for the test recipe, planning an OG of 1.049, with the details given. None or () leaves a detail
     out of the file, and so does a None value inside one. batch is BeerSmith's display batch size, which gives the
-    recipe's volume unit."""
+    recipe's volume unit. rest is more of the recipe's own fields, as written in the file."""
     parts = [f"<NAME>{name}</NAME><TYPE>{method}</TYPE><BATCH_SIZE>39.7465735</BATCH_SIZE>"
              f"<DISPLAY_BATCH_SIZE>{batch}</DISPLAY_BATCH_SIZE><BOIL_TIME>60</BOIL_TIME><EFFICIENCY>60</EFFICIENCY>"
-             f"<EST_OG>1.049 SG</EST_OG>{private}"]
+             f"<EST_OG>1.049 SG</EST_OG>{rest}"]
     if style is not None:
         parts.append(f"<STYLE>{children(style)}</STYLE>")
     if equipment is not None:
@@ -70,19 +99,20 @@ def recipe_xml(name=RECIPE, style=APA, yeasts=(US05,), waters=(TAP,), equipment=
             "</RECIPE></RECIPES>").encode("utf-8")
 
 
-def brewed(og=None, brix=None, plato=None, celsius=False):
-    """A short brew of the test recipe with a logged kettle, its OG read at Final volume / transfer as an SG, as
-    (°Bx, the SG estimate) from a refractometer with no wort correction factor, or in °P."""
+def brewed(og=None, brix=None, plato=None, celsius=False, stage="transfer", close=3600):
+    """A short brew of the test recipe with a logged kettle, its OG read at Final volume / transfer (or the stage given)
+    as an SG, as (°Bx, the SG estimate) from a refractometer with no wort correction factor, or in °P. Its log closes
+    close seconds after it opened."""
     brew = Brew()
     brew.recipe(("boil", "Boil", "BoilStep"))
-    kettle = {"vessel": "Boil Kettle", "stage": "transfer"}
+    kettle = {"vessel": "Boil Kettle", "stage": stage}
     if og is not None:
         brew.reading("gravity", og, 3000, **kettle)
     if brix is not None:
         brew.brix(brix[0], 3000, brix[1], **kettle)
     if plato is not None:
         brew.reading("gravity", plato, 3000, scale="plato", **kettle)
-    brew.close(3600)
+    brew.close(close)
     brew.probe("probe-bk", "Boil Kettle", ramp(0, 3600, 60, lambda t: 20.0 if celsius else 68.0),
                unit="c" if celsius else "f")
     return brew
@@ -96,7 +126,7 @@ class RecipeDetailsTestCase(SheetTestCase):
     @staticmethod
     def fields(page):
         """The header's fields, in order: (layout class, label, the value's text)."""
-        head = page[page.index('<header class="sheet-head">'):page.index("</header>")]
+        head = page[page.index('<header class="sheet-head'):page.index("</header>")]
         found = []
         for part in head.split('<div class="fl')[1:]:
             label = re.search(r'<span class="lab">([^<]*)</span>', part)
@@ -123,6 +153,38 @@ class RecipeDetailsTestCase(SheetTestCase):
         cell = page[page.index("<h3>Original gravity</h3>"):]
         line = re.search(r'<span class="sty">(.*)</span>$', re.search(r'<p class="df">(.*?)</p>', cell).group(1))
         return words(line.group(1)) if line else None
+
+    @staticmethod
+    def plan(page, printed=False):
+        """The Fermentation and packaging box's classes and rows, or (None, []) with no box. On screen a row is
+        (stage, plan, dates). Printed, a row ends with its boxes as (label, kind) pairs, and without plan columns
+        it's only (stage, boxes)."""
+        heading = "h-fermentationandpackaging" + ("-sheet" if printed else "")
+        found = re.search(f'<section class="([^"]*)" aria-labelledby="{heading}">(.*?)</section>', page, re.S)
+        if found is None:
+            return None, []
+        rows = []
+        for row in re.findall(r"<tr>(.*?)</tr>", found.group(2), re.S):
+            cells = re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, re.S)
+            if not printed:
+                rows.append(tuple(words(cell) for cell in cells))
+                continue
+            boxes = re.findall(r'<span class="lab">([^<]+)</span><span class="wb ([a-z]+)"></span>', cells[-1])
+            rows.append(tuple(words(cell) for cell in cells[:-1]) + (boxes,))
+        return found.group(1), rows
+
+    @staticmethod
+    def target(page, title):
+        """A Targets cell's HTML, by its title."""
+        start = page.rindex('<div class="tc', 0, page.index(f"<h3>{title}</h3>"))
+        end = page.find('<div class="tc', start + 1)
+        return page[start:end if end != -1 else page.index("</section>", start)]
+
+    @staticmethod
+    def box_words(page, heading):
+        """A box's text, by its heading id."""
+        start = page.rindex("<section", 0, page.index(f'aria-labelledby="{heading}"'))
+        return words(page[start:page.index("</section>", start)])
 
 
 class RecipeFileReadingTests(unittest.TestCase):
@@ -163,21 +225,90 @@ class RecipeFileReadingTests(unittest.TestCase):
                          [None, None, None])
         self.assertEqual(recipe["measured"], {"og": None, "fg": None, "abv": None, "efficiency": None})
 
-    def test_the_brewer_notes_tasting_fermentation_ageing_carbonation_and_priming_are_never_read(self):
+    def test_the_brewers_notes_tasting_and_plan_are_read_but_never_the_other_parts_notes(self):
         notes = {"notes": "Private notes"}
         data = recipe_xml(style={**APA, **notes}, yeasts=({**US05, **notes},), waters=({**TAP, **notes},),
-                          equipment={**KIT, **notes}, private=PRIVATE)
-        recipe = json.dumps(read_recipe(data, [RECIPE]))
-        for value in ("Private", "41.75", "17.25", "19.25", "33.25", "12.75", "2.65"):
-            self.assertNotIn(value, recipe)
+                          equipment={**KIT, **notes}, rest=REST_OF_FILE)
+        recipe = read_recipe(data, [RECIPE])
+        self.assertEqual((recipe["brewer"], recipe["assistant"]), ("Example Brewer", "Example Assistant"))
+        self.assertEqual((recipe["notes"], recipe["taste_notes"], recipe["taste_rating"]),
+                         ("Example recipe notes", "Example taste notes", 41.75))
+        self.assertEqual(recipe["fermentation"], {"stages": [
+            {"name": "Primary", "days": 17.25, "celsius": 19.25}, {"name": "Secondary", "days": None, "celsius": None},
+            {"name": "Tertiary", "days": None, "celsius": None}], "ageing": {"days": 33.25, "celsius": 12.75}})
+        self.assertEqual(recipe["carbonation"], {"used": "Primed with Example priming sugar", "volumes": 2.65,
+                                                 "celsius": None})
+        self.assertNotIn("Private notes", json.dumps(recipe))
+
+    def test_the_plan_is_read_as_beersmith_writes_it(self):
+        recipe = read_recipe(recipe_xml(rest=BOTTLED), [RECIPE])
+        # Two stages: the tertiary's days and temperature are an unused stage's
+        self.assertEqual(recipe["fermentation"], {"stages": [
+            {"name": "Primary", "days": 10.0, "celsius": 18.3333333},
+            {"name": "Secondary", "days": 10.0, "celsius": 18.3333333}], "ageing": {"days": 7.0, "celsius": 18.3333333}})
+        # FORCED_CARBONATION is TRUE, but BeerSmith's own sentence says the beer is bottled
+        self.assertEqual(recipe["carbonation"], {"used": "Bottle with 15.51 oz Corn Sugar", "volumes": 2.3,
+                                                 "celsius": 21.1111111})
+        self.assertEqual(read_recipe(recipe_xml(), [RECIPE])["fermentation"], {"stages": [], "ageing": None})
+
+    def test_without_a_usable_stage_count_the_stages_with_days_count_in_order(self):
+        stages = "<PRIMARY_AGE>10</PRIMARY_AGE><SECONDARY_AGE>0</SECONDARY_AGE><TERTIARY_AGE>7</TERTIARY_AGE>"
+        for count, names in (("3", ["Primary", "Secondary", "Tertiary"]), ("1", ["Primary"]), ("", ["Primary"]),
+                             ("2.5", ["Primary"]), ("4", ["Primary"]), ("two", ["Primary"])):
+            with self.subTest(count=count):
+                plan = read_recipe(recipe_xml(rest=f"<FERMENTATION_STAGES>{count}</FERMENTATION_STAGES>{stages}"),
+                                   [RECIPE])["fermentation"]
+                self.assertEqual([stage["name"] for stage in plan["stages"]], names)
+        # 0 days, or more than two years, and a temperature off the scale, count as missing
+        plan = read_recipe(recipe_xml(rest="<FERMENTATION_STAGES>2</FERMENTATION_STAGES><PRIMARY_AGE>800</PRIMARY_AGE>"
+                                           "<PRIMARY_TEMP>75</PRIMARY_TEMP><AGE>0</AGE>"), [RECIPE])["fermentation"]
+        self.assertEqual(plan, {"stages": [{"name": "Primary", "days": None, "celsius": None},
+                                           {"name": "Secondary", "days": None, "celsius": None}], "ageing": None})
+
+    def test_carbonation_comes_from_beersmiths_sentence_else_the_priming_sugar(self):
+        for fields, carbonation in (
+            ("<CARBONATION_USED>Keg with 13.72 PSI</CARBONATION_USED><CARBONATION>2.4</CARBONATION>",
+             {"used": "Keg with 13.72 PSI", "volumes": 2.4, "celsius": None}),
+            ("<CARBONATION_USED>-</CARBONATION_USED><PRIMING_SUGAR_NAME>Forced Carbonation</PRIMING_SUGAR_NAME>",
+             {"used": "Forced carbonation", "volumes": None, "celsius": None}),
+            ("<PRIMING_SUGAR_NAME>Corn  Sugar</PRIMING_SUGAR_NAME>", {"used": "Primed with Corn Sugar", "volumes": None,
+                                                                     "celsius": None}),
+            ("<CARBONATION>2.4</CARBONATION><CARBONATION_TEMP>7.2222222</CARBONATION_TEMP>",
+             {"used": "", "volumes": 2.4, "celsius": 7.2222222}),
+            ("<CARBONATION_USED>-</CARBONATION_USED><CARBONATION>12</CARBONATION>", None),
+            ("", None),
+        ):
+            with self.subTest(fields=fields):
+                self.assertEqual(read_recipe(recipe_xml(rest=fields), [RECIPE])["carbonation"], carbonation)
+
+    def test_the_taste_rating_and_calories_are_read_only_when_they_make_sense(self):
+        for fields, rating, calories in (
+            ("<TASTE_RATING>38.0000000</TASTE_RATING><CALORIES>168.2 kcal/12oz</CALORIES>", 38.0, (168.2, "kcal/12oz")),
+            ("<TASTE_RATING>0</TASTE_RATING><CALORIES>0 kcal/12oz</CALORIES>", None, None),
+            ("<TASTE_RATING>51</TASTE_RATING><CALORIES>lots</CALORIES>", None, None),
+            ("", None, None),
+        ):
+            with self.subTest(fields=fields):
+                recipe = read_recipe(recipe_xml(rest=fields), [RECIPE])
+                self.assertEqual((recipe["taste_rating"], recipe["calories"]), (rating, calories))
+
+    def test_notes_keep_their_line_breaks(self):
+        # The XML parser turns a written line break into one newline; a CR written as a character reference stays
+        notes = "First line  \r\nsecond line&#13;&#10;&#13;&#10;&#13;&#10;&#13;after a gap&#13;last line\n\n"
+        recipe = read_recipe(recipe_xml(rest=f"<NOTES>\n {notes}</NOTES><BREWER> Example\n  Brewer </BREWER>"),
+                             [RECIPE])
+        self.assertEqual(recipe["notes"], "First line\nsecond line\n\nafter a gap\nlast line")
+        self.assertEqual(recipe["brewer"], "Example Brewer")
 
 
 class HeaderTests(RecipeDetailsTestCase):
     def test_the_header_gives_the_brews_fields_then_the_recipe_files(self):
         page = self.show()
         self.assertEqual([(cls, label) for cls, label, _ in self.fields(page)], [
-            ("big", "Name"), ("", "Date"), ("", "Log open"), ("", "Length"), ("rec", "Recipe"), ("full", "Style"),
-            ("pair", "Yeast"), ("pair", "Equipment")])
+            ("big", "Name"), ("", "Date"), ("brw", "Brewer"), ("", "Log open"), ("", "Length"), ("rec", "Recipe"),
+            ("full", "Style"), ("pair", "Yeast"), ("pair", "Equipment")])
+        self.assertIn('<header class="sheet-head with-file">', page)
+        self.assertEqual(self.field(page, "Brewer"), "Not in the recipe file")
         self.assertEqual(self.field(page, "Recipe"), "Test Recipe All grain")
         self.assertEqual(self.field(page, "Style"), (
             "18B American Pale Ale (BJCP 2015) OG 1.045–1.060 · FG 1.010–1.015 · Colour 5–10 SRM · IBU 30–50 · "
@@ -191,6 +322,35 @@ class HeaderTests(RecipeDetailsTestCase):
         self.assertIn('HERMS <span class="nw">(Provisional 60%)</span> <span class="sfx">its numbers are in About this '
                       'record</span>', page)
         self.assertIn('<span class="nw">ABV 4.5–6.2 %</span> · <span class="nw">Carbonation 2.3–2.8 vols</span>', page)
+        # Log open's times never break inside
+        self.assertIn('<span class="lab">Log open</span><span class="val lo"><span class="nw">7:00 PM</span> to <span '
+                      'class="nw">8:00 PM</span></span>', page)
+
+    def test_the_brewer_comes_from_the_file_used_and_the_assistant_from_the_kept_copy_only(self):
+        both = "<BREWER>Example  Brewer\n</BREWER><ASST_BREWER>Example Assistant</ASST_BREWER>"
+        assistant = "<ASST_BREWER>Example Assistant</ASST_BREWER>"
+        for rest, origin, shown in (
+            (both, "snapshot", 'Example Brewer <span class="sfx who">assisted by Example Assistant</span>'),
+            ("<BREWER>Example Brewer</BREWER>", "snapshot", "Example Brewer"),
+            (assistant, "snapshot", 'Example Assistant <span class="sfx who">assistant brewer</span>'),
+            ("", "snapshot", '<span class="none">Not in the recipe file</span>'),
+            # A current file's assistant may have helped with another brew of the recipe
+            (both, "current", "Example Brewer"),
+            (assistant, "current", '<span class="none">Not in the recipe file</span>'),
+        ):
+            with self.subTest(rest=rest, origin=origin):
+                page = self.show(recipe_xml(rest=rest), origin=origin)
+                self.assertIn(f'<div class="fl brw"><span class="lab">Brewer</span><span class="val">{shown}</span>'
+                              '</div>', page)
+
+    def test_the_name_field_carries_the_names_length_for_its_printed_size(self):
+        brew = brewed()
+        brew.name = "Citra Pale Ale, second batch with more Munich"
+        self.assertIn('<div class="fl big" style="--chars:45"><span class="lab">Name</span>', self.show(brew=brew))
+        # With no recipe file the header keeps its layout, and the name its printed size
+        page = self.page(brew, recipe=None)
+        self.assertIn('<header class="sheet-head"><div class="fl big"><span class="lab">Name</span>', page)
+        self.assertNotIn('style="--chars', page)
 
     def test_the_style_shows_its_code_name_and_guide_and_only_ranges_that_make_sense(self):
         for style, shown in (
@@ -267,6 +427,40 @@ class TargetsTests(RecipeDetailsTestCase):
             with self.subTest(recipe=recipe[-200:], brew=len(brew.entries)):
                 self.assertIsNone(self.og_line(self.show(recipe, brew)))
 
+    def test_one_point_from_the_plan_is_one_point(self):
+        for brew, difference in ((brewed(og=1.050), "1 point over"), (brewed(og=1.048), "1 point under"),
+                                 (brewed(brix=(12.4, 1.050)), "about 1 point over")):
+            with self.subTest(difference=difference):
+                cell = words(self.target(self.show(brew=brew), "Original gravity"))
+                self.assertIn(f" {difference} ", cell + " ")
+
+    def test_on_paper_the_fg_and_an_og_not_saved_at_transfer_have_boxes_to_write_in(self):
+        fg = ('<div class="br print-only"><span class="lab">Brewed</span><span class="num"><span class="wl">FG</span>'
+              '<span class="wb sg"></span></span></div>')
+        as_brewed = ('<span class="lab">Brewed</span><span class="num"><span class="screen-only"><span class="none">Not '
+                     'recorded</span></span><span class="wb sg print-only"></span></span>')
+        into = ('<div class="br into print-only"><span class="lab">Into the fermenter</span><span class="num"><span '
+                'class="wb sg"></span></span></div>')
+        for brew, box in (
+            (brewed(), as_brewed),
+            # An After boil sample is often hot or worked out from Brix, so there's room for the OG into the fermenter
+            (brewed(og=1.061, stage="post_boil"), into),
+            (brewed(brix=(15.3, 1.062), stage="post_boil"), into),
+            # A gravity saved at Final volume / transfer is the brew's OG, even a rough one
+            (brewed(og=1.053), None),
+            (brewed(brix=(12.4, 1.050)), None),
+        ):
+            with self.subTest(box=box, entries=[entry["data"].get("value") for entry in brew.entries]):
+                page = self.show(brew=brew)
+                cell = self.target(page, "Original gravity")
+                self.assertEqual(cell.count('class="wb '), 0 if box is None else 1)
+                if box is not None:
+                    self.assertIn(box, cell)
+                self.assertIn(fg, self.target(page, "After fermentation"))
+        page = self.show(brew=brewed())
+        self.assertIn("Original gravity Planned 1.049 Brewed Not recorded Nothing saved at Final volume / transfer or "
+                      "After boil.", words(page))
+
 
 class LiquorTests(RecipeDetailsTestCase):
     def test_the_water_profiles_open_the_liquor_box(self):
@@ -300,44 +494,50 @@ class LiquorTests(RecipeDetailsTestCase):
 
 
 class AboutTests(RecipeDetailsTestCase):
-    def test_about_says_what_the_file_gave_then_lists_the_equipment_and_beersmiths_values(self):
-        lines = self.about(self.show())
+    def test_about_names_the_file_then_lists_the_equipment_and_beersmiths_values(self):
+        lines = self.about(self.show(recipe_xml(rest="<CALORIES>168.2 kcal/12oz</CALORIES>")))
         self.assertEqual([label for label, _ in lines], [
             "Times", "Temperatures", "Recipe file", "Equipment", "BeerSmith", "Corrections", "Included", "Download"])
         about = dict(lines)
-        self.assertEqual(about["Recipe file"], (
-            "beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from. BrewScribe kept a copy of it when the "
-            "brew started. The targets, style, yeast, water profile, equipment profile and BeerSmith's measured values "
-            "come from it."))
+        self.assertEqual(about["Recipe file"], KEPT)
         self.assertEqual(about["Equipment"], SPARSE_ABOUT_EQUIPMENT)
-        self.assertEqual(about["BeerSmith"], f"OG 1.051 · FG 1.012 · ABV 5.1 % · brewhouse efficiency 64 %. {BEERSMITH}")
+        self.assertEqual(about["BeerSmith"],
+                         f"OG 1.051 · FG 1.012 · ABV 5.1 % · brewhouse efficiency 64 % · 168.2 kcal per 12 oz. {BEERSMITH}")
 
     def test_a_sparse_file_shows_what_it_has_and_says_what_it_lacks(self):
         page = self.show(recipe_xml(style=PLACEHOLDER, yeasts=(), waters=(), measured=SPARSE_MEASURED),
                          brewed(og=1.062))
-        self.assertEqual([text for _, _, text in self.fields(page)][4:], [
-            "Test Recipe All grain", "Not named in the recipe", "Not in the recipe file",
+        self.assertEqual([text for _, _, text in self.fields(page)][2:], [
+            "Not in the recipe file", "7:00 PM to 8:00 PM", "1 h 00 min CraftBeerPi's clock", "Test Recipe All grain",
+            "Not named in the recipe", "Not in the recipe file",
             "eBrew 20 gallon 3V HERMS (Provisional 60%) its numbers are in About this record"])
         self.assertEqual(self.water(page), "Water Not in the recipe file")
         self.assertIsNone(self.og_line(page))
         about = dict(self.about(page))
-        self.assertTrue(about["Recipe file"].endswith(
-            "The targets, equipment profile and BeerSmith's measured values come from it."))
+        self.assertEqual(about["Recipe file"], KEPT)
         self.assertEqual(about["Equipment"], SPARSE_ABOUT_EQUIPMENT)
-        self.assertEqual(about["BeerSmith"], f"OG 1.046 · FG 1.010 · ABV 4.7 % · brewhouse efficiency 31.3 %. {BEERSMITH}")
+        # Its measured OG and FG are still BeerSmith's starting values
+        self.assertNotIn("BeerSmith", about)
+        self.assertEqual(self.plan(page)[1], [])
+        self.assertIn("Fermentation and packaging BeerSmith's plan · dates count from knock out Not in the recipe file",
+                      words(page))
 
     def test_beersmiths_values_come_only_from_the_kept_copy_and_only_those_that_make_sense(self):
-        current = dict(self.about(self.show(origin="current")))
+        current = dict(self.about(self.show(recipe_xml(rest="<CALORIES>168.2 kcal/12oz</CALORIES>"), origin="current")))
         self.assertNotIn("BeerSmith", current)
-        self.assertEqual(current["Recipe file"], (
-            "beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from. BrewScribe kept no copy when this brew "
-            "started, so this is the recipe file CraftBeerPi has now; its recipe has the same name. The targets, style, "
-            "yeast, water profile and equipment profile come from it."))
-        some = dict(self.about(self.show(recipe_xml(measured={"og": "1.000", "fg": "0", "actual_efficiency": "31.3 %"}))))
-        self.assertEqual(some["BeerSmith"], f"brewhouse efficiency 31.3 %. {BEERSMITH}")
-        none = dict(self.about(self.show(recipe_xml(measured={"og": "0.990", "fg": "-1", "abv": "0 %"}))))
+        self.assertEqual(current["Recipe file"], CURRENT + " This sheet leaves out what may come from another brew of "
+                                                           "the recipe: BeerSmith's measured values.")
+        some = dict(self.about(self.show(recipe_xml(measured={"og": "1.000", "fg": "0", "actual_efficiency": "31.3 %"},
+                                                    rest="<CALORIES>98.1 kcal/12oz</CALORIES>"))))
+        self.assertEqual(some["BeerSmith"], f"brewhouse efficiency 31.3 % · 98.1 kcal per 12 oz. {BEERSMITH}")
+        # BeerSmith works the calories out from its measured values, so alone they aren't shown
+        none = dict(self.about(self.show(recipe_xml(measured={"og": "0.990", "fg": "-1", "abv": "0 %"},
+                                                    rest="<CALORIES>168.2 kcal/12oz</CALORIES>"))))
         self.assertNotIn("BeerSmith", none)
-        self.assertNotIn("BeerSmith's measured values", none["Recipe file"])
+        self.assertEqual(none["Recipe file"], KEPT)
+        odd = dict(self.about(self.show(recipe_xml(rest="<CALORIES>150 Cal per pint</CALORIES>"))))
+        self.assertTrue(odd["BeerSmith"].startswith("OG 1.051 · FG 1.012 · ABV 5.1 % · brewhouse efficiency 64 % · 150 "
+                                                    "Cal per pint."))
 
     def test_a_litre_and_celsius_brew_gives_litres_and_degrees_celsius(self):
         page = self.show(recipe_xml(batch="39.75 L"), brewed(celsius=True))
@@ -348,12 +548,194 @@ class AboutTests(RecipeDetailsTestCase):
             "· cooling shrinkage 4 % · trub and chiller loss 3.79 L · top-up water 0.00 L. BeerSmith works out a "
             "recipe's planned volumes from these."))
 
-    def test_the_brewer_notes_tasting_fermentation_ageing_carbonation_and_priming_never_show(self):
+    def test_the_brewers_notes_tasting_and_plan_show_but_never_the_other_parts_notes(self):
         notes = {"notes": "Private notes"}
-        page = words(self.show(recipe_xml(style={**APA, **notes}, yeasts=({**US05, **notes},),
-                                          waters=({**TAP, **notes},), equipment={**KIT, **notes}, private=PRIVATE)))
-        for value in ("Private", "41.75", "17.25", "19.25", "33.25", "12.75", "2.65"):
-            self.assertNotIn(value, page)
+        page = self.show(recipe_xml(style={**APA, **notes}, yeasts=({**US05, **notes},), waters=({**TAP, **notes},),
+                                    equipment={**KIT, **notes}, rest=REST_OF_FILE))
+        self.assertEqual(self.field(page, "Brewer"), "Example Brewer assisted by Example Assistant")
+        # The count of 3 stages gives Secondary and Tertiary rows without days, so nothing after them has dates
+        self.assertEqual(self.plan(page)[1], [
+            ("Primary", "17.2 days at 66.7 °F", "Fri 30 Oct to Tue 17 Nov"),
+            ("Secondary", "Not in the recipe file", ""), ("Tertiary", "Not in the recipe file", ""),
+            ("Packaging", "Primed with Example priming sugar 2.65 volumes of CO2", ""),
+            ("Ageing", "33.2 days at 55 °F", "")])
+        self.assertIn(f"Notes No notes were saved for this brew. {FROM_BEERSMITH} Recipe notes Example recipe notes "
+                      "Taste notes Example taste notes Taste rating 41.8 of 50 About this record", words(page))
+        self.assertNotIn("Private notes", page)
+
+
+class PlanTests(RecipeDetailsTestCase):
+    def test_beersmiths_plan_follows_knock_out_on_screen_with_dates_from_the_day_the_log_closed(self):
+        page = self.show(recipe_xml(rest=BOTTLED))
+        classes, rows = self.plan(page)
+        self.assertEqual(classes, "box ferm screen-only")
+        self.assertEqual(rows, BOTTLED_PLAN)
+        self.assertIn('<h2 id="h-fermentationandpackaging"><span>Fermentation and packaging</span><span class="aside">'
+                      "BeerSmith's plan · dates count from knock out</span></h2>", page)
+        self.assertLess(page.index('aria-labelledby="h-knockout"'), page.index('aria-labelledby="h-fermentation'))
+        self.assertLess(page.index('aria-labelledby="h-fermentation'), page.index('aria-labelledby="h-notes"'))
+        # Each date stays whole, and the details move under BeerSmith's sentence whole
+        self.assertIn('<td class="d"><span class="nw">Fri 30 Oct</span> to <span class="nw">Mon 9 Nov</span></td>', page)
+        self.assertIn('<span class="v">Bottle with 15.51 oz Corn Sugar</span><span class="more"><span class="nw">2.3 '
+                      'volumes of CO2</span> · <span class="nw">beer at 70 °F</span></span>', page)
+
+    def test_dates_count_from_the_close_name_a_later_year_and_stop_at_a_stage_without_days(self):
+        stages = "<FERMENTATION_STAGES>2</FERMENTATION_STAGES><PRIMARY_AGE>60</PRIMARY_AGE><SECONDARY_AGE>10</SECONDARY_AGE>"
+        for close, rows in (
+            (3600, [("Primary", "60 days", "Fri 30 Oct to Tue 29 Dec"),
+                    ("Secondary", "10 days", "Tue 29 Dec to Fri 8 Jan 2027")]),
+            # Closed after midnight, the next day
+            (5 * 3600, [("Primary", "60 days", "Sat 31 Oct to Wed 30 Dec"),
+                        ("Secondary", "10 days", "Wed 30 Dec to Sat 9 Jan 2027")]),
+        ):
+            with self.subTest(close=close):
+                self.assertEqual(self.plan(self.show(recipe_xml(rest=stages), brewed(close=close)))[1], rows)
+        page = self.show(recipe_xml(rest="<FERMENTATION_STAGES>3</FERMENTATION_STAGES><PRIMARY_AGE>7</PRIMARY_AGE>"
+                                         "<SECONDARY_TEMP>2.2222222</SECONDARY_TEMP><TERTIARY_AGE>14</TERTIARY_AGE>"
+                                         "<CARBONATION>2.4</CARBONATION><AGE>14</AGE>"))
+        self.assertEqual(self.plan(page)[1], [
+            ("Primary", "7 days", "Fri 30 Oct to Fri 6 Nov"), ("Secondary", "36 °F length not in the recipe file", ""),
+            ("Tertiary", "14 days", ""), ("Packaging", "2.4 volumes of CO2", ""), ("Ageing", "14 days", "")])
+        self.assertIn('<span class="v">36 °F</span><span class="more">length not in the recipe file</span>', page)
+
+    def test_the_plan_says_when_there_is_none(self):
+        self.assertEqual(self.plan(self.show())[1], [])
+        self.assertIn("Fermentation and packaging BeerSmith's plan · dates count from knock out Not in the recipe file "
+                      "Notes", words(self.show()))
+        self.assertIn("Fermentation and packaging BeerSmith's plan · dates count from knock out No recipe file for this "
+                      "brew. Notes", words(self.page(kettle_brew(og=1.062), recipe=None)))
+        brew = Brew()
+        brew.reading("ph", 5.4, 600, stage="mash_start")
+        brew.close(3600)
+        self.assertNotIn('aria-labelledby="h-fermentationandpackaging"', self.page(brew, recipe=recipe_xml()))
+
+
+class BeerSmithNotesTests(RecipeDetailsTestCase):
+    def test_beersmiths_notes_follow_the_brewers_own_under_a_caption_and_keep_their_line_breaks(self):
+        brew = brewed()
+        brew.add("note", {"text": "Mash smelled great", "measurement_stage": "mash_start"}, 600)
+        recipe = recipe_xml(rest="<NOTES>Example recipe notes&#13;\n&lt;b&gt;second&lt;/b&gt; line</NOTES>"
+                                 "<TASTE_NOTES>Example taste notes</TASTE_NOTES><TASTE_RATING>38</TASTE_RATING>")
+        page = self.show(recipe, brew)
+        self.assertIn('</div><div class="bsn"><p class="cap">', page)
+        self.assertIn("<div><dt>Recipe notes</dt><dd><span class=\"nx\">Example recipe notes\n&lt;b&gt;second&lt;/b&gt; "
+                      "line</span></dd></div>", page)
+        self.assertTrue(self.box_words(page, "h-notes").endswith(
+            f"Mash smelled great {FROM_BEERSMITH} Recipe notes Example recipe notes <b>second</b> line Taste notes "
+            "Example taste notes Taste rating 38 of 50"))
+        self.assertIn('<section class="box notes" aria-labelledby="h-notes">', page)
+
+    def test_notes_and_tasting_come_only_from_the_kept_copy_and_never_a_line_with_nothing_in_it(self):
+        for rest, origin, lines in (
+            (REST_OF_FILE, "current", None),
+            ("<NOTES>  \n </NOTES><TASTE_NOTES>Example taste notes</TASTE_NOTES>", "snapshot",
+             "Taste notes Example taste notes"),
+            ("<TASTE_RATING>41.5</TASTE_RATING>", "snapshot", "Taste rating 41.5 of 50"),
+            ("<NOTES></NOTES><TASTE_RATING>60</TASTE_RATING>", "snapshot", None),
+        ):
+            with self.subTest(rest=rest, origin=origin):
+                notes = self.box_words(self.show(recipe_xml(rest=rest), origin=origin), "h-notes")
+                self.assertEqual(notes, "Notes No notes were saved for this brew." +
+                                 (f" {FROM_BEERSMITH} {lines}" if lines else ""))
+
+    def test_an_empty_notes_box_shows_on_screen_only(self):
+        # It would only say nothing was saved, which tells nothing on paper
+        self.assertIn('<section class="box notes screen-only" aria-labelledby="h-notes">', self.show())
+        self.assertIn('<section class="box notes" aria-labelledby="h-notes">',
+                      self.show(recipe_xml(rest="<TASTE_RATING>38</TASTE_RATING>")))
+
+    def test_beersmiths_starting_values_are_left_out_while_the_setting_is_on(self):
+        recipe = recipe_xml(measured=SPARSE_MEASURED,
+                            rest="<TASTE_RATING>30.0000000</TASTE_RATING><CALORIES>154.6 kcal/12oz</CALORIES>")
+        page = self.show(recipe)
+        self.assertNotIn("BeerSmith", dict(self.about(page)))
+        self.assertNotIn("Taste rating", words(page))
+        self.assertNotIn("From BeerSmith", words(page))
+        self.assertEqual(dict(self.about(self.show(recipe, origin="current")))["Recipe file"], CURRENT)
+        # A typed FG with the starting OG isn't a starting pair
+        typed = dict(self.about(self.show(recipe_xml(measured={**SPARSE_MEASURED, "fg": "1.0120000"}))))
+        self.assertTrue(typed["BeerSmith"].startswith("OG 1.046 · FG 1.012 · ABV 4.7 %"))
+        with patch("cbpi4_BrewScribe.report.LEAVE_OUT_BEERSMITH_STARTING_VALUES", False):
+            page = self.show(recipe)
+        self.assertEqual(dict(self.about(page))["BeerSmith"],
+                         f"OG 1.046 · FG 1.010 · ABV 4.7 % · brewhouse efficiency 31.3 % · 154.6 kcal per 12 oz. {BEERSMITH}")
+        self.assertIn("Taste rating 30 of 50", words(page))
+
+    def test_with_the_current_file_about_names_what_the_sheet_leaves_out(self):
+        leaves_out = " This sheet leaves out what may come from another brew of the recipe: "
+        for rest, measured, said in (
+            (REST_OF_FILE, MEASURED, "the assistant brewer, and BeerSmith's recipe notes, taste notes, taste rating and "
+                                     "measured values."),
+            ("<ASST_BREWER>Example Assistant</ASST_BREWER>", SPARSE_MEASURED, "the assistant brewer."),
+            ("<TASTE_RATING>38</TASTE_RATING>", SPARSE_MEASURED, "BeerSmith's taste rating."),
+            ("<TASTE_RATING>30</TASTE_RATING><NOTES> </NOTES>", SPARSE_MEASURED, None),
+        ):
+            with self.subTest(said=said):
+                page = self.show(recipe_xml(measured=measured, rest=rest), origin="current")
+                self.assertEqual(dict(self.about(page))["Recipe file"], CURRENT + (leaves_out + said if said else ""))
+                self.assertNotIn("From BeerSmith", words(page))
+                self.assertNotIn("Example Assistant", words(page))
+
+
+class RoomToWriteTests(RecipeDetailsTestCase):
+    def test_the_printed_plan_is_the_last_box_with_room_beside_each_step(self):
+        page = self.show(recipe_xml(rest=BOTTLED))
+        classes, rows = self.plan(page, printed=True)
+        self.assertEqual(classes, "box ferm-sheet print-only")
+        self.assertEqual(rows, [
+            (*BOTTLED_PLAN[0], PITCHED), (*BOTTLED_PLAN[1], RACKED), (*BOTTLED_PLAN[2], PACKAGED),
+            (*BOTTLED_PLAN[3], []), ("Tasting", "", "from Thu 26 Nov", TASTED), ("Taste notes", [])])
+        self.assertIn('<h2 id="h-fermentationandpackaging-sheet"><span>Fermentation and packaging</span><span '
+                      "class=\"aside\">BeerSmith's plan · dates count from knock out · write in what happened</span>"
+                      "</h2>", page)
+        self.assertTrue(page.endswith('<span class="wn"><span></span><span></span><span></span></span></td></tr></tbody>'
+                                      "</table></section>\n</main>\n</body></html>\n"), page[-300:])
+        self.assertLess(page.index('aria-labelledby="h-aboutthisrecord"'),
+                        page.index('aria-labelledby="h-fermentationandpackaging-sheet"'))
+        self.assertIn('<span class="wh">Write the FG in Targets</span>', page)
+        self.assertIn('<span class="lab">Score</span><span class="wb score"></span><span class="u">of 50</span>', page)
+        self.assertIn('<td class="act" colspan="3"><span class="wn">', page)
+
+    def test_a_plan_missing_its_stages_or_packaging_gets_those_rows_on_paper(self):
+        for rest, rows in (
+            ("<AGE>14</AGE>", [("Primary", "Not in the recipe file", "", PITCHED),
+                               ("Packaging", "Not in the recipe file", "", PACKAGED), ("Ageing", "14 days", "", []),
+                               ("Tasting", "", "", TASTED), ("Taste notes", [])]),
+            ("<FERMENTATION_STAGES>1</FERMENTATION_STAGES><PRIMARY_AGE>7</PRIMARY_AGE><AGE>14</AGE>",
+             [("Primary", "7 days", "Fri 30 Oct to Fri 6 Nov", PITCHED),
+              ("Packaging", "Not in the recipe file", "Fri 6 Nov", PACKAGED),
+              ("Ageing", "14 days", "Fri 6 Nov to Fri 20 Nov", []), ("Tasting", "", "from Fri 20 Nov", TASTED),
+              ("Taste notes", [])]),
+            ("<FERMENTATION_STAGES>1</FERMENTATION_STAGES><PRIMARY_AGE>7</PRIMARY_AGE><CARBONATION>2.4</CARBONATION>",
+             [("Primary", "7 days", "Fri 30 Oct to Fri 6 Nov", PITCHED),
+              ("Packaging", "2.4 volumes of CO2", "Fri 6 Nov", PACKAGED), ("Tasting", "", "from Fri 6 Nov", TASTED),
+              ("Taste notes", [])]),
+        ):
+            with self.subTest(rest=rest):
+                self.assertEqual(self.plan(self.show(recipe_xml(rest=rest)), printed=True)[1], rows)
+
+    def test_with_no_plan_the_printed_box_has_the_usual_steps_and_says_why(self):
+        no_recipe = Brew()
+        no_recipe.reading("ph", 5.4, 600, stage="mash_start")
+        no_recipe.close(3600)
+        for page, aside in (
+            (self.show(), "No plan in the recipe file · write in what happened"),
+            (self.page(kettle_brew(og=1.062), recipe=None), "No recipe file for this brew · write in what happened"),
+            (self.page(no_recipe), "Write in what happened"),
+        ):
+            with self.subTest(aside=aside):
+                classes, rows = self.plan(page, printed=True)
+                self.assertEqual(classes, "box ferm-sheet print-only")
+                self.assertEqual(rows, [("Primary", PITCHED), ("Secondary", RACKED), ("Packaging", PACKAGED),
+                                        ("Tasting", TASTED), ("Taste notes", [])])
+                self.assertIn(f'<span class="aside">{aside}</span>', page)
+                self.assertIn('<table class="sheet fp wi np">', page)
+                self.assertIn('<td class="act" colspan="1"><span class="wn">', page)
+
+    def test_every_heading_id_is_unique(self):
+        for page in (self.show(recipe_xml(rest=BOTTLED)), self.page(kettle_brew(og=1.062), recipe=None)):
+            ids = re.findall(r' id="([^"]+)"', page)
+            self.assertEqual(len(ids), len(set(ids)), sorted(ids))
 
 
 class NoRecipeFileTests(RecipeDetailsTestCase):
@@ -372,7 +754,8 @@ class NoRecipeFileTests(RecipeDetailsTestCase):
                 self.assertEqual([label for _, label, _ in self.fields(page)],
                                  ["Name", "Date", "Log open", "Length", "Recipe"])
                 self.assertEqual(self.field(page, "Recipe"), (
-                    "Test Recipe No recipe file for this brew, so its method, style, yeast and equipment aren't known."))
+                    "Test Recipe No recipe file for this brew, so its brewer, method, style, yeast and equipment aren't "
+                    "known."))
                 self.assertEqual(self.water(page), "Water No recipe file for this brew.")
                 targets = cells(self.section(page, "Targets"))
                 self.assertTrue(targets["Volume into the fermenter"].endswith(
@@ -403,19 +786,25 @@ class RecipeDetailsEscapingTests(RecipeDetailsTestCase):
     def test_every_detail_from_the_recipe_file_is_escaped(self):
         hostile = '"><img src=x onerror=alert(1)>'
         written = html.escape(hostile)
+        rest = "".join(f"<{tag}>{written}</{tag}>" for tag in ("BREWER", "ASST_BREWER", "NOTES", "TASTE_NOTES",
+                                                                "CARBONATION_USED", "CALORIES"))
         recipe = recipe_xml(
             method=written, style={**APA, "name": written, "category_number": written, "style_guide": written},
             yeasts=({"name": written, "laboratory": written, "product_id": written, "form": written,
                      "display_amount": written},),
-            waters=({"name": written},), equipment={**KIT, "name": f"{written} - {written} - {written}"})
+            waters=({"name": written},), equipment={**KIT, "name": f"{written} - {written} - {written}"},
+            rest=rest + "<PRIMARY_AGE>7</PRIMARY_AGE>")
         page = self.show(recipe)
         markup = Markup(page)
         self.assertNotIn("img", markup.tags)
         self.assertFalse([name for name, _ in markup.attributes if name.startswith("on")])
         self.assertIn(html.escape(hostile, quote=True), page)
-        for label in ("Style", "Yeast", "Equipment"):
+        for label in ("Style", "Yeast", "Equipment", "Brewer"):
             self.assertIn(hostile, self.field(page, label))
         self.assertIn(hostile, self.water(page))
+        self.assertEqual(self.field(page, "Brewer"), f"{hostile} assisted by {hostile}")
+        self.assertEqual(self.plan(page)[1][1], ("Packaging", hostile, "Fri 6 Nov"))
+        self.assertEqual(self.box_words(page, "h-notes").count(hostile), 2)
 
 
 if __name__ == "__main__":

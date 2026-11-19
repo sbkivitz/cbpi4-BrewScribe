@@ -157,7 +157,7 @@ class Brew:
 
 def beer_xml(name=RECIPE, style="Style", boil_size="87.0649728", extra="", hop="Magnum"):
     return f"""<?xml version="1.0" encoding="ISO-8859-1"?><RECIPES><RECIPE>
-<NAME>{name}</NAME><TYPE>All Grain</TYPE><BREWER>Hidden Brewer Name</BREWER>
+<NAME>{name}</NAME><TYPE>All Grain</TYPE><BREWER>Example Brewer</BREWER>
 <BATCH_SIZE>75.708672</BATCH_SIZE><BOIL_SIZE>{boil_size}</BOIL_SIZE><BOIL_TIME>60</BOIL_TIME>
 <EFFICIENCY>72</EFFICIENCY><DATE>1 Nov 2026</DATE><EST_OG>1.050 SG</EST_OG><EST_FG>1.010 SG</EST_FG>
 <EST_ABV>5.2 %</EST_ABV><EST_COLOR>6.0 SRM</EST_COLOR><IBU>40.0 IBUs</IBU><IBU_METHOD>Tinseth</IBU_METHOD>
@@ -734,7 +734,7 @@ class RecipeTests(SheetTestCase):
                 self.assertIn("Volume before the boil Planned 23.0 gal Brewed 21.5 gal 1.5 gal under", page)
                 self.assertIn("Mash pH Planned 5.40 Brewed Not recorded", page)
                 self.assertIn("Recipe file beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from (dated 1 "
-                              f"Nov 2026). {source} The targets and equipment profile come from it.", page)
+                              f"Nov 2026). {source} Equipment Kit 20 gallon (Test).", page)
                 self.assertIn("Recipe Test Recipe All grain Style Not named in the recipe Yeast Not in the recipe file "
                               "Equipment Kit 20 gallon (Test) Targets", page)
                 self.assertIn("Mash liquor strike water Planned 163 °F, for a 150 °F mash 4.0 gal 16.00 qt in the "
@@ -744,7 +744,7 @@ class RecipeTests(SheetTestCase):
                 self.assertIn("Water treatment: none planned in the recipe, recorded, 5 g Gypsum at HLT water prep, "
                               "0:05 (7:05 PM).", page)
                 self.assertIn("Total 10 lb (4.54 kg), from the recipe.", page)
-                self.assertNotIn("Hidden Brewer Name", page)
+                self.assertIn("Date Fri 30 Oct 2026 Brewer Example Brewer Log open", page)
 
     def test_without_a_matching_recipe_file_every_planned_value_says_so(self):
         for recipe, why in (
@@ -838,7 +838,9 @@ class MissingDataTests(SheetTestCase):
         self.assertIn('<span class="k sv">Recipe target</span>', page)
         self.assertIn("Probe 2", text)
         self.assertNotIn("probe-unit", page)
-        self.assertNotRegex(page, r'(?:d|x|width|left|top)="?[^"]*(?:nan|inf)')
+        # A drawn number that isn't one, in a path, a position or a size. The lookbehind skips attribute names that
+        # only end in one of these: id ends in d, and "h-fermentationandpackaging" holds "nan".
+        self.assertNotRegex(page, r'(?<![\w-])(?:d|x|width|left|top)="?[^"]*(?:nan|inf)')
 
     def test_a_celsius_log_uses_degrees_celsius_and_converts_the_tolerances(self):
         brew = Brew()
@@ -878,8 +880,10 @@ class PrintTests(SheetTestCase):
         page = self.page(self.brew())
         self.assertIn('<h2 id="h-aboutthisrecord"><span>About this record</span><span class="aside">BrewScribe test'
                       '</span></h2>', page)
-        # About this record, with its entry log, ends the sheet: no line follows it.
-        self.assertTrue(page.endswith("</details></section>\n</main>\n</body></html>\n"), page[-300:])
+        # About this record, with its entry log, then the printed plan with room to write end the sheet: no line
+        # follows them.
+        self.assertIn('</details></section><section class="box ferm-sheet print-only"', page)
+        self.assertTrue(page.endswith("</td></tr></tbody></table></section>\n</main>\n</body></html>\n"), page[-300:])
         self.assertNotIn("<footer", page)
         # The plain page drawn when a sheet can't be names the BrewScribe that tried, in its own sentence.
         plain = render_plain_report({"brewscribe_version": "9.8.7", "day": {"name": "Plain", "day_id": DAY}})

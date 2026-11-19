@@ -25,12 +25,12 @@ from urllib.parse import quote
 
 from . import __version__
 from .assets import Asset
-from .beerxml import MAX_BYTES as MAX_RECIPE_BYTES
+from .beerxml import MAX_BYTES as MAX_RECIPE_BYTES, read_recipe
 from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
 from .history import history as past_brews, record as history_record
 from .report import display_zone, render_plain_report, render_report
-from .report_data import build
+from .report_data import build, observed_recipe_names
 from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 
@@ -560,6 +560,18 @@ class SummaryManager:
             return recipe, "snapshot"
         recipe = _read_recipe(self.recipe_file)
         return recipe, "current" if recipe is not None else None
+
+    def recipe_plan(self, day_id: str) -> Optional[dict]:
+        """What brew day asks for at Final volume / transfer: the recipe's planned OG, and whether its equipment profile
+        adds top-up water in the fermenter, which the planned OG counts. It comes from the recipe file the report's
+        targets use. None with no recipe file for the brew."""
+        names = observed_recipe_names(self.store.entries(day_id))
+        data, _ = self._recipe(self._folder(day_id))
+        recipe = read_recipe(data, names) if data is not None and names else None
+        if recipe is None:
+            return None
+        og, top_up = recipe["og"], recipe["equipment_profile"]["top_up_water_litres"]
+        return {"og": og if og is not None and 1.0 < og <= 1.2 else None, "top_up": bool(top_up and top_up > 0)}
 
     def _report(self, day_id: str, summary: dict, zone, folder: Path) -> tuple[str, bool]:
         """The log sheet, and whether it could be drawn. Odd data never stops the ZIP: a sheet that fails to draw

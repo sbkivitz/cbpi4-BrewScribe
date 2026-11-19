@@ -42,8 +42,9 @@ version you have installed.
   devices can record into the same brew.
 - **A finished-brew report.** One self-contained page: planned beside brewed,
   a timeline of the readings over each vessel's temperature graph, the
-  recipe's schedules, and every entry. It prints on Letter paper and downloads
-  as a ZIP with the data behind it.
+  recipe's schedules, BeerSmith's fermentation and packaging plan, and every
+  entry. It prints on Letter paper, with boxes to write in what you measure
+  after brew day, and downloads as a ZIP with the data behind it.
 - **Brew history.** Past brews lists every finished brew with its brewhouse
   efficiency, boil-off per hour and mash efficiency, and gives the two numbers
   to type into BeerSmith's equipment profile, averaged over your latest real
@@ -112,10 +113,14 @@ With them, BrewScribe records each step change the moment it happens, with
 CraftBeerPi's own time, and raises checkpoint reminders as CraftBeerPi
 notifications: "BrewScribe: Record strike water", "Check mash pH before
 mash-out", "Check first runnings", "Check last runnings", "Record before-boil
-readings", "Record after-boil readings" and "Review the finished brew". "Check
+readings", "Record after-boil readings" and "Record final volume and OG". "Check
 mash pH before mash-out" comes five brewing minutes before the last mash
 rest's timer runs out, and "Check last runnings" five minutes before the
-sparge step's timer does. Pressing **OK** on a reminder only dismisses it: it
+sparge step's timer does. "Record final volume and OG" comes when every recipe
+step is done, while the wort is still in the kettle: it asks for the kettle's
+volume, then the OG from the cooled wort going into the fermenter (or in the
+fermenter, once the recipe's top-up water is mixed in), and gives the recipe's
+planned OG. Pressing **OK** on a reminder only dismisses it: it
 never saves a reading or moves the recipe on. BrewScribe remembers which
 reminders have been dismissed, so restarting CraftBeerPi doesn't ask them
 again.
@@ -274,6 +279,13 @@ there before the wort leaves. BrewScribe has no fermenter vessel; it works out
 the volume into the fermenter from the kettle's volume (see
 [Calculations and assumptions](#calculations-and-assumptions)).
 
+Final volume / transfer is also where the brew's OG is saved. Its Gravity
+heading gives the recipe's planned OG ("planned OG 1.049"), a line under it
+says to take the OG from the cooled wort going into the fermenter (or in the
+fermenter, once the recipe's top-up water is mixed in), and once an OG is
+saved, Last saved here says how far it is from the plan, in the report's
+words: "4 points over the planned 1.049".
+
 ### Following the recipe
 
 Once you've confirmed the recipe, BrewScribe follows it: as CraftBeerPi moves
@@ -299,7 +311,9 @@ then warnings, then everything else. "N more waiting" opens the rest.
 
 - **Record**, on a reminder that asks for a reading, opens that stage with the
   cursor in that reading's box. Once the reading is saved, it says so ("✓ pH
-  5.42 recorded").
+  5.42 recorded"). A reminder that asks for two readings, such as "Record final
+  volume and OG", puts the cursor in the first one not yet saved, and says so
+  only once both are saved ("✓ 11.4 US gal · 1.053 SG recorded").
 - **Record** on a hop alert opens Boil (Before boil for first-wort hops) at
   that hop's recipe button. It records nothing by itself.
 - **Answer in Brew Day** switches to Brew Day, or to CraftBeerPi's usual start
@@ -343,11 +357,20 @@ them, and BrewScribe asks before the tab closes while it has any.
 
 ### Finishing a brew
 
-**Finish brew day…** asks first, because a finished brew is read-only. It never
+**Finish brew day…** asks first, in BrewScribe's own box, because a finished
+brew is read-only. When the Boil Kettle's volume or the OG isn't saved at
+Final volume / transfer, it lists what's missing and what the report will do
+without it, along with anything typed but not saved. **Record them** (or
+**Record the OG**, **Record the volume**) opens Final volume / transfer with
+the cursor in the first missing box, **Finish without them** finishes anyway,
+and **Cancel** changes nothing. With both saved, it shows them, against the
+planned OG, and the cursor starts on **Keep recording**. Finishing never
 stops CraftBeerPi or any equipment. When you finish, BrewScribe copies the
 brew's part of CraftBeerPi's temperature logs: from the point the logs had
 reached when the brew started to the point they've reached when it finishes.
 Entries that a disconnected device sends later still join the finished brew.
+After that, BrewScribe records nothing more for the brew: the printed report
+has boxes to write in what you measure later.
 
 ### The finished-brew report
 
@@ -355,10 +378,10 @@ Entries that a disconnected device sends later still join the finished brew.
 page as `summary.html` in the ZIP. From top to bottom:
 
 - **Header:** the brew's name and date, when the log was open and for how
-  long, then what the recipe file says: the recipe with its method, the style
-  with its ranges (OG, FG, colour, IBU, ABV and carbonation), the yeast with
-  its form, amount, attenuation and fermentation temperatures, and the
-  equipment profile's name.
+  long, then what the recipe file says: the brewer, with the assistant brewer
+  after the name, the recipe with its method, the style with its ranges (OG,
+  FG, colour, IBU, ABV and carbonation), the yeast with its form, amount,
+  attenuation and fermentation temperatures, and the equipment profile's name.
 - **Targets:** planned beside brewed for the volume before the boil, the volume
   into the fermenter, original gravity, mash pH, mash efficiency, brewhouse
   efficiency, the boil, boil-off, bitterness and fermentation. Mash
@@ -371,20 +394,27 @@ page as `summary.html` in the ZIP. From top to bottom:
   measured temperature is red, the recipe's targets green, and the boil point
   a dashed grey line.
 - **Malt and adjuncts, Liquor, the mash and boil schedules, Mash readings,
-  Kettle boil, Knock out and Notes.** The Liquor box opens with the recipe
-  file's water profile: its amount, its calcium, magnesium, sodium, sulfate,
-  chloride and bicarbonate in ppm, and its pH. A printout leaves that line out
-  when the file has no water profile. Each recipe step says when it reached its
-  target and how long it held it. Each planned addition shows when it was due,
-  ticked when a saved addition matches it. A stage with nothing saved says
-  "Nothing recorded".
+  Kettle boil, Knock out, Fermentation and packaging, and Notes.** The Liquor
+  box opens with the recipe file's water profile: its amount, its calcium,
+  magnesium, sodium, sulfate, chloride and bicarbonate in ppm, and its pH. A
+  printout leaves that line out when the file has no water profile. Each
+  recipe step says when it reached its target and how long it held it. Each
+  planned addition shows when it was due, ticked when a saved addition matches
+  it. A stage with nothing saved says "Nothing recorded". Fermentation and
+  packaging gives BeerSmith's plan after knock out: each fermentation stage
+  with its days and temperature, packaging with its carbonation, and ageing,
+  each with its dates, counted from the day the log closed. Notes ends with
+  BeerSmith's recipe notes, taste notes and taste rating, under a line saying
+  they were saved before the brew; a printout leaves Notes out when it has
+  nothing in it.
 - **About this record:** which clock the times use, where the temperatures
-  came from, which recipe file the report used and what it gave, the equipment
-  profile's numbers (mash tun, lauter dead space, boil-off, cooling shrinkage,
-  trub and chiller loss, top-up water), BeerSmith's measured values, and what
-  the ZIP holds. Its heading shows the BrewScribe version that made the
-  report. The **Entry log** at the end lists every entry in the order it was
-  saved. Neither the entry log nor the line about the ZIP prints.
+  came from, which recipe file the report used, the equipment profile's
+  numbers (mash tun, lauter dead space, boil-off, cooling shrinkage, trub and
+  chiller loss, top-up water), BeerSmith's measured values with the calories it
+  works out from them, and what the ZIP holds. Its heading shows the
+  BrewScribe version that made the report. The **Entry log** at the end lists
+  every entry in the order it was saved. Neither the entry log nor the line
+  about the ZIP prints.
 
 Times are h:mm since the log opened, on CraftBeerPi's clock, so they line up
 with the timeline; time columns are headed "Since start". On a real brew each
@@ -401,17 +431,28 @@ shading prints even when the browser's "Background graphics" option is off.
 The report is one file with its styles, graphs and fonts inside it. It runs no
 scripts and loads nothing from anywhere else.
 
-Planned values, the style, yeast, water profile and equipment profile come
-from the recipe file BrewScribe copied when the brew started (see
-[The recipe file](#the-recipe-file)). BeerSmith keeps the measured values you
-type in after a brew (OG and FG, and the ABV and brewhouse efficiency it works
-out from them) in the recipe. About this record shows them from that copy
-only, labelled as saved in BeerSmith before the brew started: they aren't this
-brew's. With no recipe file for the brew, the header and the Liquor box say
-"No recipe file for this brew", and so do the Targets figures that can't be
-worked out without one. If CraftBeerPi's clock ran more than 5 % faster or
-slower than real time, as in a speeded-up simulation, a note under the header
-says by how much.
+Printed, the report also has boxes to write in what you measure after brew
+day, as BrewScribe records nothing once the log is closed. In Targets, After
+fermentation has a box for the FG, and Original gravity has one for the OG
+whenever none was saved at Final volume / transfer: as the brewed value when
+there's no gravity at all, or after an After boil gravity, as "Into the
+fermenter". The sheet's last box is BeerSmith's fermentation and packaging
+plan again, with a box beside each step for when it happened (pitched, racked
+with its gravity, packaged), then the tasting with its score out of 50, and
+room for taste notes. With no plan, it has the usual steps. The boxes never
+show on screen, as there's nothing to type into there.
+
+Planned values, the style, yeast, water profile, equipment profile and
+fermentation plan come from the recipe file BrewScribe copied when the brew
+started (see [The recipe file](#the-recipe-file)). BeerSmith keeps the
+measured values you type in after a brew (OG and FG, and the ABV, brewhouse
+efficiency and calories it works out from them) in the recipe. About this
+record shows them from that copy only, labelled as saved in BeerSmith before
+the brew started: they aren't this brew's. With no recipe file for the brew,
+the header and the Liquor box say "No recipe file for this brew", and so do
+the Targets figures that can't be worked out without one. If CraftBeerPi's
+clock ran more than 5 % faster or slower than real time, as in a speeded-up
+simulation, a note under the header says by how much.
 
 ### Past brews
 
@@ -538,10 +579,19 @@ CraftBeerPi's current file if the recipe has the same name, and says so; it
 leaves out BeerSmith's measured values then, because the current file's may
 come from another brew of the recipe. Otherwise each planned value reads "Not
 in the recipe file", and the header and the Liquor box say "No recipe file for
-this brew". The report never shows the file's brewer, notes, taste notes,
-fermentation, ageing, carbonation or priming. A style BeerSmith calls just
-"Style" is its placeholder for no style, so the report says the style isn't
-named and leaves out the placeholder's ranges.
+this brew". The report also shows the file's brewer and assistant brewer,
+BeerSmith's fermentation and packaging plan with dates counted from knock out,
+and BeerSmith's recipe notes, taste notes, taste rating and calories, labelled
+as saved before the brew. The assistant brewer, notes, tasting and calories
+come only from the copy kept when the brew started. Values that are still
+BeerSmith's starting values, a taste rating of 30 and a measured OG of 1.046
+with an FG of 1.010, are left out (set `LEAVE_OUT_BEERSMITH_STARTING_VALUES` in
+`cbpi4_BrewScribe/report_data.py` to `False` to show them). Printed, the
+report has boxes to write in what's measured after brew day: the FG, the OG
+when none was saved at Final volume / transfer, and beside BeerSmith's plan,
+the dates, the gravity when racking, and the taste score and notes. A style
+BeerSmith calls just "Style" is its placeholder for no style, so the report
+says the style isn't named and leaves out the placeholder's ranges.
 
 ### Recipe water and grist values (optional)
 
@@ -645,6 +695,16 @@ the internet.
   through its recipe link, or else by name, ignoring case. The original
   gravity is compared with the style's OG range as printed, to 3 decimals, so
   the words agree with the number: 1.0604 prints as 1.060, within 1.045–1.060.
+- **The OG against the plan**, at Final volume / transfer and in the report,
+  is (SG − planned OG) × 1000 points, from the unrounded SG; a refractometer's
+  Brix reading gives its SG as above and is marked rough. Halves round to
+  even, the same on the page and in the report.
+- **BeerSmith's fermentation plan** is dated from the day the log closed, in
+  your time zone: each stage runs from the end of the one before, packaging is
+  the day the last stage ends, and ageing runs from there. The dates stop at
+  the first stage the file gives no days for. FERMENTATION_STAGES says how many
+  stages the plan uses (BeerSmith keeps an unused stage's values);
+  FORCED_CARBONATION isn't used, as BeerSmith writes it TRUE for bottled beer.
 
 The report's Targets box and Past brews share three figures, worked out on
 BrewScribe's server from the brew's readings, its temperature logs and the
@@ -806,7 +866,7 @@ In PowerShell, which doesn't expand the `*`, use
 ### Browser tests
 
 `tests/browser_runner.py` serves BrewScribe with fake vessels, a fake recipe and
-a throwaway database:
+a throwaway database; a check can also give it a made-up recipe file:
 
 ```sh
 python tests/browser_runner.py --artifacts ./browser-check-artifacts
@@ -875,7 +935,11 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
 - `GET /api/days`, `POST /api/days`: list brews, or start one with a
   client-chosen UUID `day_id` and a `started_at` time with a time zone.
 - `GET /api/days/{day_id}?after_sequence=N`: a brew and its entries received
-  after sequence `N`.
+  after sequence `N`. For a brew that isn't finished, `recipe_plan` gives its
+  recipe file's planned OG (`og`, or `null`) and whether its equipment profile
+  adds top-up water (`top_up`), from the copy kept when the brew started or
+  CraftBeerPi's current file with the same recipe; it's `null` with no recipe
+  file for the brew.
 - `POST /api/days/{day_id}/entries`: save 1 to 200 entries at once.
 - `POST /api/days/{day_id}/recipe-link`: confirm the open recipe, or stop
   following it.

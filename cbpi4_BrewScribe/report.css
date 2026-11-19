@@ -41,10 +41,12 @@ ol,ul{padding:0}
 main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
 
 /* Header: filled-in form fields, label left of a ruled blank. The brew's own fields come first, then the recipe file's:
-   the recipe with its method, the style with its ranges, the yeast and the equipment */
+   the brewer, the recipe with its method, the style with its ranges, the yeast and the equipment */
 .sheet-head{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.2rem 1.75rem;margin:0 0 .85rem}
 .fl{display:flex;align-items:baseline;gap:.65rem;min-width:0;padding:.35rem 0 .15rem;border-bottom:1px solid var(--rule)}
 .fl.big{grid-column:span 3}.fl.rec,.fl.pair{grid-column:span 2}.fl.full{grid-column:1/-1}
+/* With a recipe file, Brewer sits beside Date, as on the paper Brew Day Worksheet, so Name takes two columns */
+.sheet-head.with-file .fl.big{grid-column:span 2}
 .fl .lab{flex:none;font:600 .78rem/1 var(--cond);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
 .fl .val{min-width:0;font:600 1.15rem/1.25 var(--cond);overflow-wrap:anywhere}
 .fl div.val{display:block}
@@ -61,7 +63,13 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
    before it lets it move to the next line whole, without taking the value's last word with it */
 .sfx{margin-left:.2rem;font:500 .85rem/1 var(--body);color:var(--ink-3);letter-spacing:0;text-transform:none;
   white-space:nowrap}
+/* The assistant moves under the brewer's name whole when there isn't room beside it, and wraps evenly when the
+   column is narrower than the phrase */
+.sfx.who{display:inline-block;white-space:normal;text-wrap:balance;line-height:1.3}
 .nw{white-space:nowrap}
+/* Log open's two times each move to the next line whole, but break inside where a column is too narrow to hold one,
+   rather than push the sheet sideways */
+.fl .lo .nw{display:inline-block;white-space:normal}
 .simnote{max-width:88ch;margin:0 0 1rem;padding:.5rem .75rem;background:var(--wash);border:1px solid var(--rule-2);
   font-size:.9rem;color:var(--ink-2)}
 
@@ -216,10 +224,24 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
 .band.water{border-bottom:1px solid var(--rule-2)}
 .malt td.n{white-space:nowrap}
 
+/* Fermentation and packaging: BeerSmith's plan after knock out, a stage to a row, like the paper sheet's racking rows */
+.fp .sg{width:7.5rem}
+.fp tbody th.sg{font:700 .88rem/1.25 var(--cond);letter-spacing:.06em;text-transform:uppercase}
+.fp td.pln{font:600 1.05rem/1.25 var(--cond);overflow-wrap:anywhere}
+/* As in the header: the details follow on the same line where they fit, otherwise move under the value whole */
+.fp td.pln .v{margin-right:.6rem}
+.fp td.pln .more{display:inline-block;font:500 .85rem/1.35 var(--body);color:var(--ink-2)}
+.fp td.pln .none{font:500 .875rem/1.25 var(--body)}
+.fp .d{width:12.5rem}
+.fp td.d{font-size:.92rem;color:var(--ink-2)}
+
 /* Notes */
 .notes .note+.note{margin-top:.45rem}
 .notes .note{font-size:.92rem;line-height:1.45;color:var(--ink-2)}
 .notes .nx{color:var(--ink);white-space:pre-line;overflow-wrap:anywhere}
+/* BeerSmith's recipe notes and tasting under the brewer's own, ruled off and introduced in grey */
+.notes .bsn{border-top:1px solid var(--rule-2)}
+.notes .bsn .cap{padding:.5rem .7rem 0;font-size:.85rem;color:var(--ink-3)}
 
 /* About this record. A rule goes above each line but the first, so a line left out of print leaves none behind */
 .facts{padding:.2rem .7rem .3rem}
@@ -250,6 +272,9 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .sheet-head{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1rem}
   .fl.big,.fl.pair{grid-column:1/-1}
   .fl.rec{grid-column:span 1}
+  /* Seven rows with a recipe file: Name; Date and Brewer; Log open and Length; then Recipe, Style, Yeast and
+     Equipment each on its own */
+  .sheet-head.with-file .fl.big,.sheet-head.with-file .fl.rec{grid-column:1/-1}
   .sb i{display:none}
 }
 @media (max-width:640px){
@@ -325,6 +350,23 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .liq tr.planned>*{border-bottom:0}
   .facts div{grid-template-columns:minmax(0,1fr);gap:.1rem}
   .log th:nth-child(3),.log td:nth-child(3){display:none}
+  /* The plan becomes short lines: the stage, then its plan, its details on their own line, then the dates */
+  .fp,.fp tbody,.fp tr{display:block}
+  .fp tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .6rem;padding:.45rem .4rem;
+    border-bottom:1px solid var(--rule-2)}
+  .fp tr:last-child{border-bottom:0}
+  .fp th,.fp td{border:0;padding:0;width:auto}
+  .fp tbody th.sg{flex:0 0 100%}
+  .fp td.pln{flex:1 1 100%}
+  .fp td.pln .more{display:block;margin:.1rem 0 0}
+  .fp td.d{flex:1 1 100%}
+}
+
+/* Room to write, on the printed sheet only. A screen has nothing to type into, so empty boxes there would only invite
+   clicks: they, and the plan box that holds them, don't show on screen. .tc .br.print-only outranks the targets'
+   own display:grid. */
+@media screen{
+  .print-only,.tc .br.print-only{display:none}
 }
 
 /* Paper: one column, as at 800 px; .75rem prints at 7.6 pt. Yeast and Equipment share a header row, as Date and Log
@@ -338,6 +380,12 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   html{font-size:13.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   :root{--plot:6rem}
   .fl.pair{grid-column:span 1}
+  /* Five header rows, as on the paper Brewers Log Sheet: Name and Date, Brewer and Log open, Length and Recipe, Style,
+     then Yeast and Equipment */
+  .sheet-head.with-file .fl.big,.sheet-head.with-file .fl.rec{grid-column:span 1}
+  /* A name of more than about 22 characters prints smaller, down to 1.3rem, so it stays on one line beside Date.
+     --chars is the name's length in characters, written on the Name field. */
+  .sheet-head.with-file .fl.big h1.val{font-size:clamp(1.3rem,calc(46rem / var(--chars,1)),2.1rem)}
   .lead{height:1.5rem}
   .vessel h3{margin-top:.35rem}
   .key{margin-bottom:.45rem}
@@ -352,4 +400,32 @@ main{max-width:1400px;margin:0 auto;padding:1.1rem 1.25rem 1.5rem}
   .malt-box,.liquor-box,.mash-read,.stack>.box{break-inside:avoid}
   .box.timeline{break-before:page}
   .tl-body{break-inside:avoid}
+  .fp th,.fp td{padding-top:.3rem;padding-bottom:.3rem}
+  /* About's lines a little closer on paper, so a sheet that gains a line doesn't gain a page */
+  .facts div{padding:.35rem 0}
+  /* Each box to write in is white inside a thin solid line, sized by the ABS forms design standard: 4 mm of width for
+     each character expected and 8 mm of height, with its label before it and its unit after it */
+  .wb{display:inline-block;height:8mm;border:1px solid var(--ink-3);background:var(--page);vertical-align:middle}
+  .wb.sg{width:20mm}.wb.date{width:24mm}.wb.score{width:12mm}
+  .wf{display:inline-flex;align-items:center;gap:.3rem;margin-right:.6rem;white-space:nowrap}
+  .wf:last-child{margin-right:0}
+  .wf .lab{font:600 .75rem/1 var(--cond);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .wf .u{margin-left:0}
+  .wh{font-size:.8rem;line-height:1.25;color:var(--ink-3)}
+  /* Taste notes: one box of three 8 mm lines, with dotted guide lines */
+  .wn{display:block;border:1px solid var(--ink-3);background:var(--page)}
+  .wn span{display:block;height:8mm;border-bottom:1px dotted var(--ink-3)}
+  .wn span:last-child{border-bottom:0}
+  /* Targets: "FG" and its box on the line where brewed values sit, beside the planned FG */
+  .tc .br .num .wl{margin-right:.35rem;font:600 1.3rem/1.1 var(--cond);color:var(--ink-2)}
+  .tc .br .num .wb{vertical-align:bottom}
+  /* The plan with room to write is the sheet's last box. It doesn't split, so it moves whole to a new page when the
+     last page hasn't room for it */
+  .ferm-sheet{break-inside:avoid}
+  .fp.wi th,.fp.wi td{vertical-align:middle}
+  .fp.wi th.sg{width:6.5rem}
+  .fp.wi .d{width:10.5rem}
+  .fp.wi td.act{width:21rem}
+  /* With no plan, the boxes' column takes the width the plan's would have */
+  .fp.wi.np td.act{width:auto}
 }

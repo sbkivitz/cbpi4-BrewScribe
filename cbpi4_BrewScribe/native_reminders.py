@@ -15,19 +15,36 @@ END_MASH_LEAD_SECONDS = 300
 PERSISTENCE_ERROR = "A checkpoint acknowledgement could not be saved. It may return after a restart; your measured readings are unchanged."
 SOURCE_ERROR = "BrewScribe could not interpret this recipe checkpoint safely. Use the recording page manually; no stage or reading was guessed."
 SCHEDULED_ERROR = "A scheduled BrewScribe checkpoint could not be shown. Check the recording page manually."
+FINISH_KEY = "finish"
+FINISH_TITLE = "Record final volume and OG"
 
 
-def checkpoint_plan(snapshot):
+def finish_message(plan=None):
+    """The last reminder's words, from the open brew's recipe plan ({"og", "top_up"}, or None). It goes up while the
+    wort is still in the kettle, the last moment its volume can be read, and gives the planned OG to read the OG
+    against. Top-up water dilutes the wort, and the planned OG counts it, so then the OG is taken once it's mixed in."""
+    plan = plan if isinstance(plan, dict) else {}
+    where = ("in the fermenter once the top-up water is mixed in" if plan.get("top_up") is True
+             else "from the cooled wort going into the fermenter")
+    og = plan.get("og")
+    planned = (f"; the recipe plans {og:.3f}"
+               if isinstance(og, (int, float)) and not isinstance(og, bool) and math.isfinite(og) else "")
+    return (f"Before the wort leaves the kettle, read its volume. Take the OG {where}{planned}. Then finish your "
+            "BrewScribe log.")
+
+
+def checkpoint_plan(snapshot, plan=None):
     """Return immediate prompts and deadlines on the host's brewing clock."""
-    now, later, _ = _checkpoints(snapshot)
+    now, later, _ = _checkpoints(snapshot, plan)
     return now, later
 
 
-def _checkpoints(snapshot):
+def _checkpoints(snapshot, plan=None):
     """checkpoint_plan, plus the keys of the current step's timed prompts.
 
     Those keys don't wait for the timer: CraftBeerPi resumes a rest a moment
     before its timer counts again, and a prompt already up must stay up then.
+    plan is the open brew's recipe plan, for the last reminder's words.
     """
     if not isinstance(snapshot, dict):
         raise ValueError("Invalid native lifecycle snapshot")
@@ -40,7 +57,7 @@ def _checkpoints(snapshot):
     now = []
     later = []
     if all(step.get("status") == "D" for step in steps):
-        return [("finish", "Review the finished brew", "Review any final volume or transfer readings. If your BrewScribe log is still open, finish it when you are ready.")], [], set()
+        return [(FINISH_KEY, FINISH_TITLE, finish_message(plan))], [], set()
     current = active[0] if active else next((step for step in steps if step["id"] == snapshot.get("held_id")), None)
     if current is None:
         return [], [], set()
@@ -91,9 +108,11 @@ def _checkpoints(snapshot):
 
 
 class NativeReminders:
-    def __init__(self, cbpi, path):
+    def __init__(self, cbpi, path, plan=None):
         self.cbpi = cbpi
         self.path = path
+        # Returns the open brew's recipe plan, or None; called only when the last reminder is about to go up
+        self.plan = plan
         self.error = None
         self.state = None
         self.snapshot = None
@@ -232,6 +251,17 @@ class NativeReminders:
             logger.exception("Could not deliver a scheduled native BrewScribe checkpoint")
             self._failure(SCHEDULED_ERROR)
 
+    def _recipe_plan(self):
+        """The open brew's recipe plan for the last reminder. Reading it never stops the reminder: without it, the
+        reminder goes up without the planned OG."""
+        if self.plan is None:
+            return None
+        try:
+            return self.plan()
+        except Exception:  # Any failure means the same: the reminder has no planned OG.
+            logger.exception("Could not read the recipe plan for the last BrewScribe reminder")
+            return None
+
     def on_event(self, event, snapshot):
         self._cancel_waits()
         try:
@@ -286,7 +316,8 @@ class NativeReminders:
             if not finished and not any(step["status"] == "A" or step["id"] == snapshot.get("held_id")
                                         for step in steps):
                 return
-            immediate, scheduled, timed = _checkpoints(snapshot)
+            waiting = finished and FINISH_KEY not in self.handles and FINISH_KEY not in self.state["acknowledged"]
+            immediate, scheduled, timed = _checkpoints(snapshot, self._recipe_plan() if waiting else None)
             relevant = {item[0] for item in immediate} | timed
             for key in list(self.handles):
                 if key not in relevant:

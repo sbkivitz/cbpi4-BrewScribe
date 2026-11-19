@@ -452,6 +452,8 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-m
 .reading-adjustment input[type="range"]:disabled::-moz-range-thumb { background: var(--control-line); }
 .legend-hint { margin-left: .5rem; color: var(--muted); font-size: .9rem; font-weight: 400; }
 .last-saved { margin: -.35rem 0 .6rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* At Final volume / transfer: the saved OG against the plan's, on its own line, so it never runs on after the time. */
+.last-against { display: block; }
 #ph, #gravity, #volume { font-size: 1.75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 #gravity-temperature, #ph-temperature { font-size: 1.2rem; font-weight: 500; }
 .adjustment-help { display: block; font-size: .8rem; font-weight: 400; color: var(--muted); margin: .25rem 0 .75rem; }
@@ -471,6 +473,16 @@ dialog { width: min(36rem, calc(100% - 1.5rem)); max-height: calc(100dvh - 2rem)
 dialog::backdrop { background: rgb(3 6 9 / .75); }
 #instrument-form > label { margin-top: 1rem; }
 .dialog-actions { margin-top: 1.25rem; }
+/* Finish brew day…: what isn't saved yet at Final volume / transfer, in amber, or what is, then what finishing does. */
+#finish-dialog h2 { margin: 0 0 1rem; }
+.finish-missing { margin: 0 0 1rem; font-size: 1rem; }
+.finish-missing-title { margin: 0 0 .4rem; font-weight: 600; }
+.finish-missing ul { margin: 0; padding-left: 1.2rem; }
+.finish-missing li + li { margin-top: .5rem; }
+.finish-saved { margin: 0 0 1rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-muted); font-variant-numeric: tabular-nums; }
+#finish-unsaved { margin: 0 0 1rem; font-size: 1rem; }
+#finish-closes { margin: 0 0 .5rem; font-weight: 600; }
+#finish-more { margin: 0; }
 #instrument-error { color: var(--error); background: var(--error-soft); padding: .8rem; }
 .save-row { position: sticky; top: var(--navigation-height); z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .5rem; padding-block: .25rem; border-bottom: 1px solid var(--line); background: var(--surface); }
 #save { min-width: 9rem; }
@@ -650,6 +662,9 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
   .save-row .save-status { font-size: .85rem; }
   .support-column > :first-child { grid-column: auto; }
   .actions button { flex: 1 1 100%; }
+  /* Finish brew day…: the blue and slate buttons full width, and Cancel centred under them */
+  #finish-dialog { padding: 1.1rem; }
+  #finish-dialog .dialog-actions button.quiet { flex: 0 0 auto; margin: 0 auto; }
   #start-form button { width: 100%; }
   .log-overview { grid-template-columns: minmax(0, 1fr); }
   .log-overview > .actions { grid-column: 1; grid-row: auto; }

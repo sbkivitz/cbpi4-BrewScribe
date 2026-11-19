@@ -59,11 +59,17 @@ class CraftBeerPiBridge:
             reminder=self._reminder,
         )
         self.lock = asyncio.Lock()
-        self.checkpoints = NativeReminders(cbpi, store.path.parent / "native-checkpoints.json")
+        self.checkpoints = NativeReminders(cbpi, store.path.parent / "native-checkpoints.json", plan=self._open_plan)
         self._recipe_events = deque()
         self._event_writer = None
         self._last_native_recipe = None
         self._lifecycle_registered = False
+
+    def _open_plan(self):
+        """The open brew's recipe plan, for the last reminder: its planned OG and whether top-up water is added. None
+        with no open log."""
+        day = self.service.store.open_day()
+        return None if day is None else self.service.summaries.recipe_plan(day.day_id)
 
     def _kettle_temperature_sources(self, unit):
         items = getattr(getattr(self.cbpi, "kettle", None), "data", None)

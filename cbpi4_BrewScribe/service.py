@@ -269,6 +269,15 @@ class BrewDayService:
         with self._recipe_lock:
             return self._observe_recipe(raw, native_observation)
 
+    def _recipe_plan(self, day_id):
+        """An open brew's planned OG and top-up water, which the page keeps with the brew so it shows offline too. A
+        recipe file that can't be read only costs the page its planned OG, never the brew's entries."""
+        try:
+            return self.summaries.recipe_plan(day_id)
+        except Exception:  # Every failure here means the same to the page: no plan.
+            logger.exception("Could not read the recipe file's plan for an open brew")
+            return None
+
     def _observe_recipe(self, raw, native_observation=None):
         if self.recipe is None:
             raise APIError(503, "No CraftBeerPi recipe connection. Start a log manually; recipe activity is not being recorded.")
@@ -477,6 +486,7 @@ class BrewDayService:
                 "clock_revision": snapshot["clock_revision"],
                 "recipe_prompts": snapshot["recipe_prompts"],
                 "recipe_link": snapshot["recipe_link"],
+                "recipe_plan": None if snapshot["day"].status == "finished" else self._recipe_plan(day_id),
             }
         action = parts[3]
         if action == "recipe-link":

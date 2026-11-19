@@ -11,14 +11,15 @@ import base64
 import html
 import math
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib.resources import files
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .report_data import (
-    BOIL_STAGES, KNOCK_OUT_STAGES, LATE_AFTER_BOIL_MINUTES, LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES,
-    MASHED, NO_STAGE, OLD_STAGES, STAGES, STEP_GAP_SECONDS, Sheet, build, clock_text, date_text, degrees, duration, hm,
-    minutes, number, span, text, trim, weekday_text,
+    BEERSMITH_START_RATING, BOIL_STAGES, KNOCK_OUT_STAGES, LATE_AFTER_BOIL_MINUTES, LEAVE_OUT_BEERSMITH_STARTING_VALUES,
+    LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES, MASHED, NO_STAGE, OLD_STAGES, STAGES, STEP_GAP_SECONDS,
+    Sheet, build, clock_text, date_text, degrees, duration, hm, minutes, number, span, starting_gravities, text, trim,
+    weekday_text,
 )
 
 FONT_FACES = (
@@ -121,8 +122,10 @@ def joined(items) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def box(title, body, aside="", cls="") -> str:
-    heading = "h-" + "".join(character for character in title.lower() if character.isalnum())
+def box(title, body, aside="", cls="", heading="") -> str:
+    """A ruled box with a heading bar. Its heading id comes from its title, unless heading gives one: two boxes with the
+    same title need their own."""
+    heading = heading or "h-" + "".join(character for character in title.lower() if character.isalnum())
     aside = f'<span class="aside">{aside}</span>' if aside else ""
     return (f'<section class="{f"box {cls}".strip()}" aria-labelledby="{heading}"><h2 id="{heading}"><span>'
             f'{esc(title)}</span>{aside}</h2>{body}</section>')
@@ -171,6 +174,32 @@ def equipment_name(name) -> str:
     if len(parts) > 2:
         shown += f' <span class="nw">({esc(", ".join(parts[2:]))})</span>'
     return shown
+
+
+def calories_text(calories) -> str:
+    """BeerSmith's CALORIES in words: "168.2 kcal/12oz" as "168.2 kcal per 12 oz", any other unit as written."""
+    value, word = calories
+    if word.replace(" ", "").lower() == "kcal/12oz":
+        word = "kcal per 12 oz"
+    return f"{trim(value)} {word}".strip()
+
+
+# Room to write on the printed sheet. BrewScribe records nothing after the log closes, so what the brewer measures
+# later has a box on paper beside the value or date it's measured against. Boxes print only: on screen there's nothing
+# to type into.
+
+def write_box(kind, extra="") -> str:
+    """An empty box to write a value in: kind sets its width, "sg" for a gravity, "date" or "score"."""
+    return f'<span class="{f"wb {kind} {extra}".strip()}"></span>'
+
+
+def write_field(label, kind, after="") -> str:
+    """A box with its label before it and, when it has one, its unit after it: "SCORE [  ] of 50"."""
+    return f'<span class="wf"><span class="lab">{label}</span>{write_box(kind)}{after}</span>'
+
+
+# A date in a plan, as dates_html marks it: "Mon 23 Nov", with the year when it isn't the brew's.
+PLAN_DATE = re.compile(r"((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [A-Z][a-z]{2}(?: \d{4})?)")
 
 
 class Page:
@@ -244,26 +273,35 @@ class Page:
     # Header ----------------------------------------------------------------------------------------------------
 
     def header(self) -> str:
-        """The brew's own fields (name, date, log open, length), then the recipe file's: the recipe with its method,
-        the style with its ranges, the yeast and the equipment. With no recipe file for the brew, one line under
-        Recipe says so in place of the last three."""
+        """The brew's own fields (name, date, log open, length), then the recipe file's: the brewer beside Date, the
+        recipe with its method, the style with its ranges, the yeast and the equipment. With no recipe file for the
+        brew, one line under Recipe says so in place of the rest."""
         sheet = self.sheet
         start, close = sheet.local(sheet.start_wall), sheet.local(sheet.close_wall)
         closed = clock_text(close)
         if start is not None and close is not None and close.date() != start.date():
             closed = f"{weekday_text(close)} {closed}"
+        with_file = sheet.recipe is not None
         fields = [
             ("big", "Name", f'<h1 class="val">{esc(sheet.name)}</h1>'),
             ("", "Date", f'<span class="val">{esc(date_text(start))}</span>'),
-            ("", "Log open", f'<span class="val">{esc(clock_text(start))} to {esc(closed)}</span>'),
+        ]
+        if with_file:
+            fields.append(("brw", "Brewer", self.brewer_field()))
+        fields += [
+            # Each time stays whole, so a narrow field breaks after "to", never inside "3:13 PM" (report.css .lo)
+            ("", "Log open", f'<span class="val lo"><span class="nw">{esc(clock_text(start))}</span> to <span class="nw">'
+                             f'{esc(closed)}</span></span>'),
             ("", "Length", f'<span class="val">{span(0, sheet.close)} <span class="u">CraftBeerPi\'s clock</span></span>'),
             ("rec", "Recipe", self.recipe_field()),
         ]
-        if sheet.recipe is not None:
+        if with_file:
             fields += [("full", "Style", self.style_field()), ("pair", "Yeast", self.yeast_field()),
                        ("pair", "Equipment", self.equipment_field())]
-        head = "".join(f'<div class="{f"fl {cls}".strip()}"><span class="lab">{label}</span>{value}</div>'
-                       for cls, label, value in fields)
+        # In print the name shares its row with Date, so its length sets its printed size (report.css)
+        chars = f' style="--chars:{len(sheet.name)}"' if with_file else ""
+        head = "".join(f'<div class="{f"fl {cls}".strip()}"{chars if label == "Name" else ""}><span class="lab">'
+                       f'{label}</span>{value}</div>' for cls, label, value in fields)
         note = ""
         if sheet.simulator:
             faster = sheet.rate >= 1
@@ -273,7 +311,24 @@ class Page:
                     f'than real time, so this {span(0, real)} session reads as {span(0, sheet.close)}, and your own '
                     f'waits look {factor}× {"longer" if faster else "shorter"}. Times on this sheet are h:mm since the '
                     f'start of the log (0:00 is {esc(clock_text(start))}).</p>')
-        return f'<header class="sheet-head">{head}</header>{note}'
+        return f'<header class="sheet-head{" with-file" if with_file else ""}">{head}</header>{note}'
+
+    def brewer_field(self) -> str:
+        """BREWER, then the assistant in grey: "Example Brewer assisted by Example Assistant". The brewer comes from the
+        file the report uses, as BeerSmith fills in the same brewer on every recipe; the assistant from the copy kept
+        when the brew started only, as a current file's may have helped with another brew of the recipe."""
+        sheet = self.sheet
+        brewer = sheet.recipe["brewer"]
+        assistant = sheet.recipe["assistant"] if sheet.recipe_origin == "snapshot" else ""
+        if brewer and assistant:
+            value = f'{esc(brewer)} <span class="sfx who">assisted by {esc(assistant)}</span>'
+        elif brewer:
+            value = esc(brewer)
+        elif assistant:
+            value = f'{esc(assistant)} <span class="sfx who">assistant brewer</span>'
+        else:
+            value = none("Not in the recipe file")
+        return f'<span class="val">{value}</span>'
 
     # The recipe file's details: style, yeast, water profile, equipment profile, BeerSmith's measured values ------
 
@@ -296,7 +351,7 @@ class Page:
         if not sheet.recipe_names:
             return f'<span class="val">{none("No recipe")}</span>'
         return (f'<div class="val rfv"><span class="item"><span class="v">{esc(sheet.recipe_name)}</span><span '
-                f'class="more">{NO_RECIPE_FILE}, so its method, style, yeast and equipment aren\'t known.</span>'
+                f'class="more">{NO_RECIPE_FILE}, so its brewer, method, style, yeast and equipment aren\'t known.</span>'
                 '</span></div>')
 
     def style_field(self) -> str:
@@ -393,12 +448,20 @@ class Page:
 
     def measured_values(self) -> list[str]:
         """BeerSmith's measured values, from the copy kept when the brew started only: a current file's may belong
-        to any brew of the recipe. EFFICIENCY is the planned brewhouse efficiency and ACTUAL_EFFICIENCY the measured
-        one, so it's called brewhouse efficiency."""
+        to any brew of the recipe."""
         sheet = self.sheet
         if sheet.recipe is None or sheet.recipe_origin != "snapshot":
             return []
-        measured, found = sheet.recipe["measured"], []
+        return self.beersmith_values()
+
+    def beersmith_values(self) -> list[str]:
+        """The measured values BeerSmith saved in the recipe file, then the calories it works out from them.
+        EFFICIENCY is the planned brewhouse efficiency and ACTUAL_EFFICIENCY the measured one, so it's called
+        brewhouse efficiency. While the OG and FG are still BeerSmith's starting values, none of them is this
+        recipe's, so nothing shows."""
+        measured, found = self.sheet.recipe["measured"], []
+        if LEAVE_OUT_BEERSMITH_STARTING_VALUES and starting_gravities(measured):
+            return []
         if measured["og"] is not None:
             found.append(f'OG {measured["og"]:.3f}')
         if measured["fg"] is not None:
@@ -407,7 +470,14 @@ class Page:
             found.append(f'ABV {trim(measured["abv"])} %')
         if measured["efficiency"] is not None:
             found.append(f'brewhouse efficiency {trim(measured["efficiency"])} %')
+        if found and self.sheet.recipe["calories"] is not None:
+            found.append(calories_text(self.sheet.recipe["calories"]))
         return found
+
+    def taste_rating(self):
+        """BeerSmith's taste rating, out of 50, or None while it's BeerSmith's starting value of 30."""
+        rating = self.sheet.recipe["taste_rating"]
+        return None if LEAVE_OUT_BEERSMITH_STARTING_VALUES and rating == BEERSMITH_START_RATING else rating
 
     def style_line(self, og, rough) -> str:
         """Where the brewed OG sits in the style's OG range, judged on the OG as printed, so the words agree with the
@@ -429,11 +499,14 @@ class Page:
     # Targets ---------------------------------------------------------------------------------------------------
 
     @staticmethod
-    def cell(title, planned, brewed, diff="", source="", cls="") -> str:
+    def cell(title, planned, brewed, diff="", source="", cls="", more="") -> str:
+        """A target cell: Planned beside Brewed, then the difference and where the brewed value came from. more goes
+        after Brewed, in the same row."""
         brewed = brewed or none("Not recorded")
         return (f'<div class="{f"tc {cls}".strip()}"><h3>{title}</h3><div class="pv"><div class="pl"><span class="lab">'
                 f'Planned</span><span class="num">{planned}</span></div><div class="br"><span class="lab">Brewed</span>'
-                f'<span class="num">{brewed}</span></div></div><p class="df">{diff}</p><p class="src">{source}</p></div>')
+                f'<span class="num">{brewed}</span></div>{more}</div><p class="df">{diff}</p><p class="src">{source}</p>'
+                '</div>')
 
     def volume_cell(self, title, litres, reading, source) -> str:
         """Planned and brewed volume, the planned one in the unit of the reading it's compared with."""
@@ -478,8 +551,11 @@ class Page:
         ) if part]
         planned = ('<span class="trio">' + "".join(f"<span>{esc(part)}</span>" for part in expected) + "</span>"
                    if expected else none("Not in the recipe file"))
+        # On paper, a box for the FG beside the planned one: BrewScribe records nothing after brew day.
+        fg_box = (f'<div class="br print-only"><span class="lab">Brewed</span><span class="num"><span class="wl">FG</span>'
+                  f'{write_box("sg")}</span></div>')
         cells.append(f'<div class="tc after wide"><h3>After fermentation</h3><div class="pv"><div class="pl"><span '
-                     f'class="lab">Planned</span><span class="num">{planned}</span></div></div><p class="df"></p>'
+                     f'class="lab">Planned</span><span class="num">{planned}</span></div>{fg_box}</div><p class="df"></p>'
                      f'<p class="src">BrewScribe doesn\'t record fermentation.</p></div>')
         return box("Targets", f'<div class="targets">{"".join(cells)}</div>',
                    "planned in the recipe · brewed from your readings")
@@ -647,13 +723,20 @@ class Page:
         return self.cell("Boil-off", planned, brewed, diff, source + self.rough_words(figure))
 
     def gravity_cell(self) -> str:
+        """The OG: the newest gravity at Final volume / transfer, else at After boil. On paper the cell has room to
+        write the OG going into the fermenter whenever none was saved at Final volume / transfer: with no gravity at
+        all the Brewed side is the box; with only an After boil gravity, which is often hot or worked out from Brix,
+        the box follows it as "Into the fermenter". A gravity saved at Final volume / transfer, even a rough one from
+        Brix, is the brew's OG: no box. The screen shows no box."""
         sheet, recipe = self.sheet, self.sheet.recipe or {}
         og = recipe.get("og")
         planned = f"{og:.3f}" if og is not None else none("Not in the recipe file")
-        readings = sheet.stage_readings("transfer", "gravity") or sheet.stage_readings("post_boil", "gravity")
+        transfer = sheet.stage_readings("transfer", "gravity")
+        readings = transfer or sheet.stage_readings("post_boil", "gravity")
         if not readings:
             source = f'Nothing saved at {stage(STAGES["transfer"])} or {stage("After boil")}.'
-            return self.cell("Original gravity", planned, "", "", source)
+            brewed = f'<span class="screen-only">{none("Not recorded")}</span>{write_box("sg", "print-only")}'
+            return self.cell("Original gravity", planned, brewed, "", source)
         reading = readings[-1]
         where = f'{stage(STAGES[reading.stage])}, {self.since(reading.t)}'
         about = False
@@ -673,11 +756,14 @@ class Page:
             if points == 0:
                 diff = "About the same as planned" if about else "Same as planned"
             else:
-                diff = f'{"about " if about else ""}{abs(points)} points {"over" if points > 0 else "under"}'
+                diff = (f'{"about " if about else ""}{abs(points)} point{"" if abs(points) == 1 else "s"} '
+                        f'{"over" if points > 0 else "under"}')
         line = self.style_line(value, about)
         if line:
             diff += f'<span class="sty">{line}</span>'
-        return self.cell("Original gravity", planned, brewed, diff, source)
+        into = "" if transfer else (f'<div class="br into print-only"><span class="lab">Into the fermenter</span>'
+                                    f'<span class="num">{write_box("sg")}</span></div>')
+        return self.cell("Original gravity", planned, brewed, diff, source, more=into)
 
     def ph_cell(self) -> str:
         sheet, recipe = self.sheet, self.sheet.recipe or {}
@@ -1435,10 +1521,163 @@ class Page:
 
     # Notes and the record --------------------------------------------------------------------------------------
 
-    def notes(self) -> str:
+    # Fermentation and packaging: BeerSmith's plan after knock out ----------------------------------------------
+
+    def plan_date(self, days) -> str:
+        """The day the log closed plus the planned days, as a date: "Mon 23 Nov", with the year when it isn't the year
+        the brew started. Closing the log ends the brew day, after knock out, when the yeast goes in."""
         sheet = self.sheet
+        start, closed = sheet.local(sheet.start_wall), sheet.local(sheet.close_wall)
+        if closed is None:
+            return ""
+        moment = closed + timedelta(days=days)
+        shown = date_text(moment)
+        return shown[:-5] if start is not None and moment.year == start.year else shown
+
+    def plan_temperature(self, celsius) -> str:
+        """A planned temperature in the recipe's unit, as the sheet's other recipe temperatures: "65 °F"."""
+        value = self.sheet.recipe_temperature(celsius)
+        return "" if value is None else f"{trim(value)} {degrees(self.sheet.recipe_temperature_unit)}"
+
+    def plan_days(self, days, celsius) -> str:
+        """"10 days at 65 °F", or "1 day" with no temperature."""
+        count = trim(days)
+        shown = f"{count} day{'' if count == '1' else 's'}"
+        temperature = self.plan_temperature(celsius)
+        return f"{shown} at {temperature}" if temperature else shown
+
+    def plan_rows(self):
+        """BeerSmith's plan after knock out, in brewing order, as (stage, plan, dates, kind) rows: each fermentation
+        stage ("stage"), packaging with its carbonation ("packaging"), then ageing ("ageing"). Dates count from the day
+        the log closed, and stop at the first stage without days. Also returns the planned days from knock out to the
+        end of the stages and to the end of ageing, each None when it isn't known."""
+        recipe = self.sheet.recipe
+        plan, carbonation = recipe["fermentation"], recipe["carbonation"]
+        rows, elapsed = [], 0.0
+        for step in plan["stages"]:
+            days, celsius = step["days"], step["celsius"]
+            if days is None:
+                # As on the packaging row: what the file gives in bold, what it lacks in grey after it
+                temperature = self.plan_temperature(celsius)
+                shown = (f'<span class="v">{esc(temperature)}</span><span class="more">length not in the recipe file'
+                         '</span>' if temperature else none("Not in the recipe file"))
+                dates, elapsed = "", None
+            else:
+                shown = esc(self.plan_days(days, celsius))
+                dates = "" if elapsed is None else f"{self.plan_date(elapsed)} to {self.plan_date(elapsed + days)}"
+                if elapsed is not None:
+                    elapsed += days
+            rows.append((step["name"], shown, dates, "stage"))
+        after_stages = elapsed if plan["stages"] else None
+        if carbonation is not None:
+            details = []
+            if carbonation["volumes"] is not None:
+                details.append(f'{trim(carbonation["volumes"], 2)} volumes of CO2')
+            temperature = self.plan_temperature(carbonation["celsius"])
+            if temperature:
+                details.append(f"beer at {temperature}")
+            if carbonation["used"]:
+                shown = f'<span class="v">{esc(carbonation["used"])}</span>'
+                shown += f'<span class="more">{self.details(details)}</span>' if details else ""
+            else:
+                shown = f'<span class="v">{self.details(details)}</span>'
+            rows.append(("Packaging", shown, self.plan_date(after_stages) if after_stages is not None else "",
+                         "packaging"))
+        after_ageing = after_stages
+        if plan["ageing"] is not None:
+            days, celsius = plan["ageing"]["days"], plan["ageing"]["celsius"]
+            dates = ""
+            if after_stages is not None:
+                dates = f"{self.plan_date(after_stages)} to {self.plan_date(after_stages + days)}"
+                after_ageing = after_stages + days
+            rows.append(("Ageing", esc(self.plan_days(days, celsius)), dates, "ageing"))
+        return rows, after_stages, after_ageing
+
+    @staticmethod
+    def dates_html(dates) -> str:
+        """Planned dates with each date kept whole, so a narrow column breaks after "to", never inside "Mon 23 Nov"."""
+        return PLAN_DATE.sub(r'<span class="nw">\1</span>', esc(dates))
+
+    def fermentation(self) -> str:
+        """The plan on screen, after Knock out. It never prints: the printed sheet ends with write_in() instead, the
+        same plan with room to write what happened."""
+        sheet = self.sheet
+        if sheet.recipe is None and not sheet.recipe_names:
+            return ""
+        if sheet.recipe is None:
+            return self.plan_box(NO_RECIPE_FILE + ".")
+        rows, _, _ = self.plan_rows()
+        if not rows:
+            return self.plan_box("Not in the recipe file")
+        body = "".join(f'<tr><th scope="row" class="sg">{name}</th><td class="pln">{plan}</td>'
+                       f'<td class="d">{self.dates_html(dates)}</td></tr>' for name, plan, dates, _ in rows)
+        # No column headings: each cell says what it is, and the heading bar says the dates are planned
+        return box("Fermentation and packaging", f'<table class="sheet fp"><tbody>{body}</tbody></table>',
+                   "BeerSmith's plan · dates count from knock out", cls="ferm screen-only")
+
+    @staticmethod
+    def plan_box(missing) -> str:
+        return box("Fermentation and packaging", f'<p class="pad none">{esc(missing)}</p>',
+                   "BeerSmith's plan · dates count from knock out", cls="ferm screen-only")
+
+    def write_in(self) -> str:
+        """The printed sheet's last box: BeerSmith's plan with room beside each step to write what happened after brew
+        day, then the tasting. Every brew gets it, plan or not: each is fermented, packaged and tasted. It doesn't
+        split, so it moves whole to a new page when the last page hasn't room for it."""
+        sheet = self.sheet
+        rows, after_stages, after_ageing = [], None, None
+        if sheet.recipe is not None:
+            rows, after_stages, after_ageing = self.plan_rows()
+        if rows:
+            aside = "BeerSmith's plan · dates count from knock out · write in what happened"
+            if not any(kind == "stage" for *_, kind in rows):
+                rows.insert(0, ("Primary", none("Not in the recipe file"), "", "stage"))
+            if not any(kind == "packaging" for *_, kind in rows):
+                where = next((index for index, row in enumerate(rows) if row[3] == "ageing"), len(rows))
+                rows.insert(where, ("Packaging", none("Not in the recipe file"),
+                                    self.plan_date(after_stages) if after_stages is not None else "", "packaging"))
+            rows.append(("Tasting", "", f"from {self.plan_date(after_ageing)}" if after_ageing is not None else "",
+                         "tasting"))
+        else:
+            if sheet.recipe is not None:
+                aside = "No plan in the recipe file · write in what happened"
+            elif sheet.recipe_names:
+                aside = f"{NO_RECIPE_FILE} · write in what happened"
+            else:
+                aside = "Write in what happened"
+            rows = [("Primary", "", "", "stage"), ("Secondary", "", "", "stage"), ("Packaging", "", "", "packaging"),
+                    ("Tasting", "", "", "tasting")]
+        planned = any(plan or dates for _, plan, dates, _ in rows)
+        cells = []
+        for index, (name, plan, dates, kind) in enumerate(rows):
+            if kind == "stage":
+                what = (write_field("Pitched", "date") if index == 0 else
+                        write_field("Racked", "date") + write_field("SG", "sg"))
+            elif kind == "packaging":
+                what = write_field("Packaged", "date") + '<span class="wh">Write the FG in Targets</span>'
+            elif kind == "tasting":
+                what = write_field("Tasted", "date") + write_field("Score", "score", '<span class="u">of 50</span>')
+            else:
+                what = ""
+            plan_cells = (f'<td class="pln">{plan}</td><td class="d">{self.dates_html(dates)}</td>' if planned
+                          else "")
+            cells.append(f'<tr><th scope="row" class="sg">{name}</th>{plan_cells}<td class="act">{what}</td></tr>')
+        notes = '<span class="wn"><span></span><span></span><span></span></span>'
+        cells.append(f'<tr><th scope="row" class="sg">Taste notes</th><td class="act" colspan="{3 if planned else 1}">'
+                     f'{notes}</td></tr>')
+        table = f'<table class="sheet fp wi{"" if planned else " np"}"><tbody>{"".join(cells)}</tbody></table>'
+        return box("Fermentation and packaging", table, aside, cls="ferm-sheet print-only",
+                   heading="h-fermentationandpackaging-sheet")
+
+    def notes(self) -> str:
+        """The brewer's own notes, in time order, then BeerSmith's recipe notes and tasting, ruled off. A box with
+        neither only says nothing was saved, which tells nothing on paper, so like the Water line it shows on screen
+        only."""
+        sheet = self.sheet
+        beersmith = self.beersmith_notes()
         if not sheet.notes:
-            return box("Notes", '<p class="pad none">No notes were saved for this brew.</p>', cls="notes")
+            body = '<p class="pad none">No notes were saved for this brew.</p>'
+            return box("Notes", body + beersmith, cls="notes" if beersmith else "notes screen-only")
         items = []
         for entry in sheet.notes:
             where = STAGES.get(entry.data.get("measurement_stage"))
@@ -1448,7 +1687,27 @@ class Page:
             label = f"{stage(where)} · " if where else ""
             items.append(f'<p class="note">{label}{self.since(entry.t)} · <span class="nx">'
                          f'{esc(text(entry.data.get("text")).strip())}</span></p>')
-        return box("Notes", f'<div class="pad">{"".join(items)}</div>', cls="notes")
+        return box("Notes", f'<div class="pad">{"".join(items)}</div>{beersmith}', cls="notes")
+
+    def beersmith_notes(self) -> str:
+        """BeerSmith's recipe notes, taste notes and taste rating, from the copy kept when the brew started only:
+        BeerSmith saved them before this brew, so they're about the recipe and earlier brews, and a current file's may
+        come from a later one."""
+        sheet = self.sheet
+        if sheet.recipe is None or sheet.recipe_origin != "snapshot":
+            return ""
+        recipe, rating, lines = sheet.recipe, self.taste_rating(), []
+        if recipe["notes"]:
+            lines.append(("Recipe notes", f'<span class="nx">{esc(recipe["notes"])}</span>'))
+        if recipe["taste_notes"]:
+            lines.append(("Taste notes", f'<span class="nx">{esc(recipe["taste_notes"])}</span>'))
+        if rating is not None:
+            lines.append(("Taste rating", f"{esc(trim(rating))} of 50"))
+        if not lines:
+            return ""
+        listed = "".join(f"<div><dt>{label}</dt><dd>{value}</dd></div>" for label, value in lines)
+        return ('<div class="bsn"><p class="cap">From BeerSmith: saved before this brew started, so they\'re about the '
+                f'recipe and earlier brews, not this one.</p><dl class="facts">{listed}</dl></div>')
 
     def about(self) -> str:
         sheet = self.sheet
@@ -1521,23 +1780,28 @@ class Page:
                 "drawn.")
 
     def recipe_file_source(self) -> str:
-        """Which recipe file the report used, and what it gave; or, with none, why."""
+        """Which recipe file the report used; or, with none, why. With CraftBeerPi's current file, the parts that may
+        come from another brew of the recipe, and so are left out, are named: the assistant brewer, and BeerSmith's
+        notes, tasting and measured values."""
         sheet, recipe = self.sheet, self.sheet.recipe
         if recipe is not None:
             dated = f" (dated {esc(recipe['date'])})" if recipe["date"] else ""
             words = f"beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from{dated}."
             if sheet.recipe_origin == "snapshot":
-                words += " BrewScribe kept a copy of it when the brew started."
-            else:
-                words += (" BrewScribe kept no copy when this brew started, so this is the recipe file CraftBeerPi has "
-                          "now; its recipe has the same name.")
-            gave = ["targets"]
-            gave += ["style"] if recipe["style"] is not None else []
-            gave += ["yeast"] if recipe["yeasts"] else []
-            gave += ["water profile"] if recipe["waters"] else []
-            gave += ["equipment profile"] if recipe["equipment_profile"]["present"] else []
-            gave += ["BeerSmith's measured values"] if self.measured_values() else []
-            return f"{words} The {joined(gave)} come from it."
+                return f"{words} BrewScribe kept a copy of it when the brew started."
+            words += (" BrewScribe kept no copy when this brew started, so this is the recipe file CraftBeerPi has now; "
+                      "its recipe has the same name.")
+            beersmith = [label for label, present in (
+                ("recipe notes", recipe["notes"]), ("taste notes", recipe["taste_notes"]),
+                ("taste rating", self.taste_rating() is not None), ("measured values", self.beersmith_values()),
+            ) if present]
+            left_out = ["the assistant brewer"] if recipe["assistant"] else []
+            if beersmith:
+                left_out.append("BeerSmith's " + joined(beersmith))
+            if left_out:
+                words += (" This sheet leaves out what may come from another brew of the recipe: "
+                          f"{', and '.join(left_out)}.")
+            return words
         if not sheet.recipe_names:
             return "None: this brew didn't follow a CraftBeerPi recipe."
         if sheet.recipe_origin == "snapshot":
@@ -1650,9 +1914,11 @@ class Page:
             f'<div class="row2">{self.boil_schedule()}<div class="stack">'
             f'{box("Kettle boil", self.readings_table(BOIL_STAGES, "boil"))}'
             f'{box("Knock out", self.readings_table(KNOCK_OUT_STAGES, "knock_out"), "into the fermenter")}'
+            f'{self.fermentation()}'
             "</div></div>",
             self.notes(),
             self.about(),
+            self.write_in(),
         ])
 
 

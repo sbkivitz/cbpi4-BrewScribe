@@ -327,6 +327,11 @@ try {
     }
     await viewport(1280, 900);
     await click(await point("close"));
+    // Finish asks first, in BrewScribe's own dialog; nothing is saved at Final volume / transfer in this brew
+    await waitFor('document.getElementById("finish-dialog").open && document.activeElement===document.getElementById("finish-record")',
+      "Finish brew day… didn't ask first, with the cursor on Record them");
+    await shot("finish-dialog-missing-1280");
+    await click(await point("finish-confirm"));
     result = await suite("closed");
     const beforeReviewDownloads = downloads.length;
     await shot("review-finished-native-target");
@@ -710,8 +715,35 @@ try {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Kettle app did not load");
     let matrix;
-    for (const name of ["recipe-free", "recipe-and-overrides", "duplicates", "renames", "roles-and-stale"]) {
+    for (const name of ["recipe-free", "recipe-and-overrides", "duplicates", "renames", "finish-dialog", "roles-and-stale"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/kettle.js");return suite.runKettleCase(${JSON.stringify(name)});})()`);
+      if (name === "finish-dialog") {
+        // Finish brew day… at its longest, the OG and a note typed but nothing saved, on a monitor and a phone. On a
+        // phone the blue and slate buttons are full width, with Cancel centred under them.
+        for (const [width, height] of [[1290, 900], [800, 900], [390, 844]]) {
+          // A phone's scrollbars take no width
+          if (width <= 540) {
+            await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 2, mobile: true});
+            await evaluate("document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))");
+          } else await viewport(width, height);
+          const view = await evaluate(`(()=>{const d=document.getElementById("finish-dialog"),rect=n=>{const b=n.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width};};
+            return {open:d.open,box:rect(d),sideways:document.documentElement.scrollWidth>innerWidth+1,
+              form:rect(d.querySelector("form")),record:rect(document.getElementById("finish-record")),confirm:rect(document.getElementById("finish-confirm")),cancel:rect(document.getElementById("finish-cancel"))};})()`);
+          // Everything in it, Cancel too, is in view without scrolling it or the page sideways
+          check(view.open && view.box.top >= 0 && view.box.bottom <= height && view.cancel.bottom <= view.box.bottom &&
+            view.confirm.bottom <= view.box.bottom && !view.sideways,
+            `Finish brew day… doesn't fit at ${width} × ${height}: ${JSON.stringify(view)}`);
+          if (width <= 540) {
+            const full = box => Math.abs(box.width - view.form.width) < 1, middle = box => (box.left + box.right) / 2;
+            check(full(view.record) && full(view.confirm) && !full(view.cancel) && view.cancel.top >= view.confirm.bottom &&
+              Math.abs(middle(view.cancel) - middle(view.form)) < 1,
+              `On a phone Finish brew day…'s buttons aren't full width with Cancel centred under them: ${JSON.stringify(view)}`);
+          }
+          await shot(`finish-dialog-${width}`);
+        }
+        await viewport(1280, 900);
+        matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/kettle.js");return suite.runKettleCase("finish-dialog-record");})()`);
+      }
       await evaluate('document.getElementById("volume-group").scrollIntoView({block:"center"});true');
       await shot(`kettle-${name}`);
     }
@@ -801,7 +833,7 @@ try {
       check(actual && isDeepStrictEqual(actual.data, original.data) && actual.occurred_at === original.occurred_at, "Later role tests rewrote historical actuals");
     }
     await viewport(1280, 900);
-    await evaluate('document.getElementById("close").click();true');
+    await evaluate('document.getElementById("close").click();document.getElementById("finish-confirm").click();true');
     await waitFor(`!document.getElementById("start-panel").hidden && document.getElementById("selected-log").hidden && !(await ${stateExpression}).commands.length && (await ${stateExpression}).selected===""`, "Kettle log Finish did not return to a new-day start state");
     const zip = await evaluate(`(async()=>{const r=await fetch("/api/days/${matrix.offlineExpected.dayId}/summary/download?time_zone=America%2FLos_Angeles");if(!r.ok||r.headers.get("Content-Type")!=="application/zip")throw new Error("Kettle ZIP missing");const a=new Uint8Array(await r.arrayBuffer());let s="";for(const b of a)s+=String.fromCharCode(b);return btoa(s);})()`);
     if (output) await writeFile(join(output, "kettle-summary.zip"), Buffer.from(zip, "base64"));
@@ -937,23 +969,31 @@ try {
     await waitFor('!document.getElementById("error").hidden && document.getElementById("error").textContent.includes("invalid JSON") && document.getElementById("error").textContent.includes("retry connection")', "Malformed JSON was hidden or not actionable");
     await evaluate(`window.fetch=window.__nativeFetch;window.dispatchEvent(new Event("online"));true`);
     await waitFor('document.getElementById("status").textContent.startsWith("BrewScribe server: connected.") && document.getElementById("error").hidden', "Protocol recovery failed");
-    // Finishing warns only for meaningful drafts, does not submit them, and keeps equipment boundaries.
+    // Finishing names what's typed but not saved, saves none of it, and says what it leaves running.
     await evaluate(`(()=>{const $=id=>document.getElementById(id);$("note").value="Unsubmitted native finish draft";$("note").dispatchEvent(new Event("input",{bubbles:true}));$("close").scrollIntoView({block:"center"});return true;})()`);
     await sleep(100);
     const finish = await evaluate(`(()=>{const b=document.getElementById("close").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()`);
     const finishedId = (await evaluate(stateExpression)).selected;
-    acceptDialogs = false;
     await click(finish);
+    await waitFor('document.getElementById("finish-dialog").open', "Finish brew day… didn't ask first");
+    const asked = await evaluate('document.getElementById("finish-dialog").textContent.replace(/\\s+/g," ")');
+    // Esc closes it and changes nothing, as Cancel does
+    await call("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27});
+    await call("Input.dispatchKeyEvent", {type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27});
+    await waitFor('!document.getElementById("finish-dialog").open', "Esc didn't close Finish brew day…");
     check(await evaluate(`(async()=>!(await ${stateExpression}).commands.length && (await ${stateExpression}).selected===${JSON.stringify(finishedId)} &&
       !document.getElementById("close").disabled && document.getElementById("start-panel").hidden)()`),
       "Cancel Finish changed the selected day or exposed a new-day form");
-    acceptDialogs = true;
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await click(finish);
+    await waitFor('document.getElementById("finish-dialog").open', "Offline Finish brew day… didn't ask first");
+    await click(await evaluate(`(()=>{const b=document.getElementById("finish-confirm").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()`));
     await waitFor(`!document.getElementById("start-panel").hidden && document.getElementById("selected-log").hidden &&
       !(document.getElementById("finished-day").hidden) && document.getElementById("download-finished").disabled &&
       (await ${stateExpression}).selected===""`, "Offline Finish did not make starting the next day primary");
-    check(dialogs.some(text => text.includes("unsaved fields") && text.includes("does not stop CraftBeerPi")), "Finish omitted unsaved draft/equipment warning");
+    check(asked.includes("Typed in this tab but not saved: a note at") && asked.includes("CraftBeerPi and your equipment keep running"),
+      "Finish omitted unsaved draft/equipment warning");
+    check(!dialogs.some(text => text.includes("Finish")), "Finish used the browser's own dialog");
     check(await evaluate(`document.activeElement===document.getElementById("brew-name") &&
       document.getElementById("brew-workspace").hidden &&
       !location.hash &&

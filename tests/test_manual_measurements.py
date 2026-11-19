@@ -271,6 +271,9 @@ class ManualMeasurementTests(unittest.TestCase):
         self.assertFalse(result["suitable_for_advice"])
         self.assertEqual(result["temperature_status"], "needs_temperature")
         self.assertEqual(len(result["warnings"]), 2)
+        # The page sets a Brix OG against the plan with these same SGs (tests/browser_math.test.mjs)
+        self.assertEqual(refractometer_estimate(12.4)["estimated_sg"], 1.0500618564954323)
+        self.assertEqual(refractometer_estimate(15.3)["estimated_sg"], 1.0624125831866809)
 
     def test_atc_requires_confirmed_conditions_and_is_not_applied_twice(self):
         pending = refractometer_estimate(12, 1.04, temperature_compensation="yes")

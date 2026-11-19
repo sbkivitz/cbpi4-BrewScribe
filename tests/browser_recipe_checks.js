@@ -1,6 +1,6 @@
 // Only browser_runner.py's private origin: no controller or user records.
 import * as storage from "/storage.js";
-import {chooseWorksheet, currentStage} from "/__tests__/stages.js";
+import {chooseWorksheet, currentStage, finishBrewDay} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let db, checks = 0, dayId, confirmedId;
 const protectedEntries = [];
@@ -147,7 +147,7 @@ export async function runRecipeCase(name) {
     await wait(async () => (await manual()).length === before.size + 1 && await synced(), "Manual note after stopping was not saved");
     check(!(await manual()).find(entry => !before.has(entry.entry_id)).data.recipe_link_id, "Stopping following silently tagged new manual entries with an old recipe");
   } else if (name === "auto-sparge") {
-    $("close").click();
+    finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Previous private log did not close");
     const imported = {basic: {name: "Imported multi-rest sparge"}, steps: [
       {id: "protein", name: "Protein rest", type: "MashStep", status: "D", props: {Kettle: "recipe-mash"}},
@@ -188,7 +188,7 @@ export async function runRecipeCase(name) {
       "Recipe progress relabelled an already saved first-runnings sample");
   } else if (name === "reminder-stage-until-next-step") {
     // RECORD on a reminder and Brew Day's #stage= links both open a stage this way.
-    $("close").click();
+    finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Sparge log did not finish normally");
     const linked = {basic: {name: "Reminder stage links"}, steps: [
       {id: "rest", name: "Saccharification", type: "MashStep", status: "A", props: {Kettle: "recipe-mash"}},
@@ -249,7 +249,7 @@ export async function runRecipeCase(name) {
     $("follow-current-step").click();
     await wait(() => currentStage() === "boil", "Follow did not return to the running boil");
   } else if (name === "prepare-offline") {
-    $("close").click();
+    finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Recipe log did not finish normally");
     const offline = {basic: {name: "Offline confirmed recipe"}, steps: [
       {id: "heat", name: "Heat strike", type: "HeatStep", status: "I", props: {Kettle: "recipe-hlt"}},

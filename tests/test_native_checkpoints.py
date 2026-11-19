@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import copy
 import json
 import re
@@ -98,6 +99,25 @@ class PlanTests(unittest.TestCase):
         value["steps"][1].update(type="WaitStep", name="Conversion hold")
         self.assertEqual(checkpoint_plan(value)[1][0][0], 4300)
         self.assertEqual(checkpoint_plan(value)[1][0][3][0], "mash_ph_end")
+
+    def test_the_last_reminder_asks_for_the_kettle_volume_and_the_og_against_the_recipes_plan(self):
+        done = snapshot("cool")
+        for step in done["steps"]:
+            step["status"] = "D"
+        cooled = "from the cooled wort going into the fermenter"
+        topped_up = "in the fermenter once the top-up water is mixed in"
+        for plan, take in (
+            ({"og": 1.022, "top_up": False}, f"{cooled}; the recipe plans 1.022"),
+            ({"og": 1.0494, "top_up": True}, f"{topped_up}; the recipe plans 1.049"),
+            ({"og": None, "top_up": True}, topped_up),
+            ({"og": None, "top_up": False}, cooled),
+            (None, cooled),
+        ):
+            with self.subTest(plan=plan):
+                self.assertEqual(checkpoint_plan(done, plan)[0], [(
+                    "finish", "Record final volume and OG",
+                    f"Before the wort leaves the kettle, read its volume. Take the OG {take}. Then finish your "
+                    "BrewScribe log.")])
 
     def test_every_checkpoint_reminder_title_has_a_stage_for_record_on_the_page(self):
         # BrewScribe's page offers RECORD on these reminders by their title (web/alarms.js REMINDER_TARGETS).
@@ -353,6 +373,38 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
         await fresh.start()
         self.addAsyncCleanup(fresh.stop)
         self.assertEqual(self.retained(), [])
+
+    async def test_the_last_reminder_reads_the_open_brews_plan_once_every_step_is_done(self):
+        await self.native.stop()
+        failure = Mock(side_effect=OSError("private test failure"))
+        for plan, planned in ((lambda: {"og": 1.049, "top_up": False}, "; the recipe plans 1.049."), (failure, ".")):
+            with self.subTest(planned=planned):
+                self.path.unlink(missing_ok=True)
+                self.messages.clear()
+                self.open.clear()
+                calls = Mock(side_effect=plan)
+                self.steps.value = snapshot()
+                native = NativeReminders(self.cbpi, self.path, plan=calls)
+                await native.start()
+                self.steps.value = snapshot("cool")
+                self.steps.value["steps"][3]["status"] = "D"
+                self.steps.emit("step_started")
+                calls.assert_not_called()
+                for step in self.steps.value["steps"]:
+                    step["status"] = "D"
+                self.steps.value["active_id"] = None
+                # Without the plan the reminder still goes up, without the planned OG
+                with (self.assertLogs("cbpi4_BrewScribe.native_reminders", level="ERROR") if plan is failure
+                      else contextlib.nullcontext()):
+                    self.steps.emit("step_done")
+                self.steps.emit("timer_changed")
+                last = [item for item in self.open.values() if item["title"] == "BrewScribe: Record final volume and OG"]
+                self.assertEqual(len(last), 1)
+                self.assertTrue(last[0]["message"].endswith(f"going into the fermenter{planned} Then finish your "
+                                                            "BrewScribe log."))
+                # Asked once: the reminder already up isn't worked out again
+                self.assertEqual(calls.call_count, 1)
+                await native.stop()
 
     async def test_ack_survives_plugin_restart_and_reset_allows_a_new_brew(self):
         self.steps.value = snapshot("out")
