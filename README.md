@@ -364,13 +364,14 @@ without it, along with anything typed but not saved. **Record them** (or
 **Record the OG**, **Record the volume**) opens Final volume / transfer with
 the cursor in the first missing box, **Finish without them** finishes anyway,
 and **Cancel** changes nothing. With both saved, it shows them, against the
-planned OG, and the cursor starts on **Keep recording**. Finishing never
-stops CraftBeerPi or any equipment. When you finish, BrewScribe copies the
-brew's part of CraftBeerPi's temperature logs: from the point the logs had
-reached when the brew started to the point they've reached when it finishes.
-Entries that a disconnected device sends later still join the finished brew.
-After that, BrewScribe records nothing more for the brew: the printed report
-has boxes to write in what you measure later.
+planned OG, and the cursor starts on **Keep recording**. On a screen too small
+for the whole box, it opens at its heading instead, so you read what's missing
+first. Finishing never stops CraftBeerPi or any equipment. When you finish,
+BrewScribe copies the brew's part of CraftBeerPi's temperature logs: from the
+point the logs had reached when the brew started to the point they've reached
+when it finishes. Entries that a disconnected device sends later still join
+the finished brew. After that, BrewScribe records nothing more for the brew:
+the printed report has boxes to write in what you measure later.
 
 ### The finished-brew report
 

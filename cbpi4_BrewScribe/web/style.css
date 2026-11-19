@@ -662,8 +662,11 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
   .save-row .save-status { font-size: .85rem; }
   .support-column > :first-child { grid-column: auto; }
   .actions button { flex: 1 1 100%; }
-  /* Finish brew day…: the blue and slate buttons full width, and Cancel centred under them */
-  #finish-dialog { padding: 1.1rem; }
+  /* Finish brew day…: the blue and slate buttons full width, and Cancel centred under them. Its gaps are a little
+     smaller, and it reaches nearer the top and bottom of the screen, so its longest case fits a 390 × 844 phone. */
+  #finish-dialog { max-height: calc(100dvh - 1rem); padding: 1.1rem; }
+  #finish-dialog h2, .finish-missing, #finish-unsaved { margin-bottom: .75rem; }
+  #finish-dialog .dialog-actions { margin-top: 1rem; }
   #finish-dialog .dialog-actions button.quiet { flex: 0 0 auto; margin: 0 auto; }
   #start-form button { width: 100%; }
   .log-overview { grid-template-columns: minmax(0, 1fr); }

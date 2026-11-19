@@ -715,33 +715,71 @@ try {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Kettle app did not load");
     let matrix;
+    const finishSizes = [];
     for (const name of ["recipe-free", "recipe-and-overrides", "duplicates", "renames", "finish-dialog", "roles-and-stale"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/kettle.js");return suite.runKettleCase(${JSON.stringify(name)});})()`);
       if (name === "finish-dialog") {
-        // Finish brew day… at its longest, the OG and a note typed but nothing saved, on a monitor and a phone. On a
-        // phone the blue and slate buttons are full width, with Cancel centred under them.
-        for (const [width, height] of [[1290, 900], [800, 900], [390, 844]]) {
+        /* Finish brew day… at its longest, the OG and a note typed but nothing saved, on monitors and on phones, upright
+           and sideways. It opens afresh at each size, because where the cursor starts depends on whether the whole
+           dialog fits the screen: where it fits, the cursor starts on the blue button; where it's taller, the dialog
+           opens at its heading, with the cursor there. On a phone the blue and slate buttons are full width, with Cancel
+           centred under them. */
+        const reopenFinish = async (width, height) => {
+          await evaluate('document.getElementById("finish-cancel").click();true');
+          await waitFor('!document.getElementById("finish-dialog").open', "Cancel didn't close Finish brew day…");
           // A phone's scrollbars take no width
-          if (width <= 540) {
+          if (Math.min(width, height) <= 540) {
             await call("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 2, mobile: true});
             await evaluate("document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))");
           } else await viewport(width, height);
-          const view = await evaluate(`(()=>{const d=document.getElementById("finish-dialog"),rect=n=>{const b=n.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width};};
-            return {open:d.open,box:rect(d),sideways:document.documentElement.scrollWidth>innerWidth+1,
-              form:rect(d.querySelector("form")),record:rect(document.getElementById("finish-record")),confirm:rect(document.getElementById("finish-confirm")),cancel:rect(document.getElementById("finish-cancel"))};})()`);
-          // Everything in it, Cancel too, is in view without scrolling it or the page sideways
-          check(view.open && view.box.top >= 0 && view.box.bottom <= height && view.cancel.bottom <= view.box.bottom &&
-            view.confirm.bottom <= view.box.bottom && !view.sideways,
-            `Finish brew day… doesn't fit at ${width} × ${height}: ${JSON.stringify(view)}`);
+          await evaluate('document.getElementById("close").click();true');
+          return evaluate(`(()=>{const d=document.getElementById("finish-dialog"),rect=n=>{const b=n.getBoundingClientRect();return {left:b.left,top:b.top,right:b.right,bottom:b.bottom,width:b.width};};
+            return {open:d.open,fits:d.scrollHeight<=d.clientHeight,content:d.scrollHeight,room:d.clientHeight,scrollTop:d.scrollTop,
+              focus:document.activeElement?.id||"",box:rect(d),title:rect(document.getElementById("finish-title")),
+              sideways:document.documentElement.scrollWidth>innerWidth+1,form:rect(d.querySelector("form")),
+              record:rect(document.getElementById("finish-record")),confirm:rect(document.getElementById("finish-confirm")),cancel:rect(document.getElementById("finish-cancel"))};})()`);
+        };
+        const inside = (item, box) => item.top >= box.top && item.bottom <= box.bottom;
+        for (const [width, height, fits] of [[1290, 900, true], [800, 900, true], [390, 844, true], [390, 664, false], [360, 640, false], [844, 390, false]]) {
+          const view = await reopenFinish(width, height);
+          check(view.open && view.fits === fits && view.box.top >= 0 && view.box.bottom <= height && !view.sideways,
+            `Finish brew day… at ${width} × ${height} isn't in view, or ${fits ? "doesn't fit" : "fits"}: ${JSON.stringify(view)}`);
+          if (fits) {
+            // Everything in it, Cancel too, is in view without scrolling, and the cursor starts on the blue button
+            check(view.focus === "finish-record" && inside(view.confirm, view.box) && inside(view.cancel, view.box),
+              `Finish brew day… at ${width} × ${height} doesn't start on Record them, or a button is out of view: ${JSON.stringify(view)}`);
+          } else {
+            // It opens at its heading, with the cursor there, so what's missing is read first
+            check(view.focus === "finish-title" && view.scrollTop === 0 && inside(view.title, view.box),
+              `Finish brew day… at ${width} × ${height} doesn't open at its heading with the cursor there: ${JSON.stringify(view)}`);
+          }
           if (width <= 540) {
             const full = box => Math.abs(box.width - view.form.width) < 1, middle = box => (box.left + box.right) / 2;
             check(full(view.record) && full(view.confirm) && !full(view.cancel) && view.cancel.top >= view.confirm.bottom &&
               Math.abs(middle(view.cancel) - middle(view.form)) < 1,
               `On a phone Finish brew day…'s buttons aren't full width with Cancel centred under them: ${JSON.stringify(view)}`);
           }
-          await shot(`finish-dialog-${width}`);
+          await shot(`finish-dialog-${width}x${height}`);
+          if (!fits) {
+            // From the heading, Tab moves the cursor to Record them and brings it into view
+            for (const type of ["keyDown", "keyUp"]) await call("Input.dispatchKeyEvent", {type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9});
+            const tabbed = await evaluate(`(()=>{const box=document.getElementById("finish-dialog").getBoundingClientRect(),record=document.getElementById("finish-record").getBoundingClientRect();
+              return {focus:document.activeElement?.id||"",box:{top:box.top,bottom:box.bottom},record:{top:record.top,bottom:record.bottom}};})()`);
+            check(tabbed.focus === "finish-record" && inside(tabbed.record, tabbed.box),
+              `Finish brew day… at ${width} × ${height}: Tab from the heading doesn't bring the cursor to Record them: ${JSON.stringify(tabbed)}`);
+            // Scrolled to its end, Cancel is in view
+            const end = await evaluate(`(()=>{const d=document.getElementById("finish-dialog");d.scrollTop=d.scrollHeight;
+              const box=d.getBoundingClientRect(),cancel=document.getElementById("finish-cancel").getBoundingClientRect();
+              return {box:{top:box.top,bottom:box.bottom},cancel:{top:cancel.top,bottom:cancel.bottom}};})()`);
+            check(inside(end.cancel, end.box), `Finish brew day… at ${width} × ${height} doesn't scroll to Cancel: ${JSON.stringify(end)}`);
+            await shot(`finish-dialog-${width}x${height}-end`);
+          }
+          finishSizes.push({width, height, fits: view.fits, content: view.content, room: view.room, focus: view.focus});
         }
-        await viewport(1280, 900);
+        // Opened again where it fits, the cursor still starts on the blue button
+        const again = await reopenFinish(1280, 900);
+        check(again.open && again.fits && again.focus === "finish-record",
+          `Finish brew day… opened again at 1280 × 900 doesn't start on Record them: ${JSON.stringify(again)}`);
         matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/kettle.js");return suite.runKettleCase("finish-dialog-record");})()`);
       }
       await evaluate('document.getElementById("volume-group").scrollIntoView({block:"center"});true');
@@ -839,13 +877,13 @@ try {
     if (output) await writeFile(join(output, "kettle-summary.zip"), Buffer.from(zip, "base64"));
     await shot("kettle-finished");
     const result = {...matrix, passed: true, native, nativeIncompleteDraft: true, offlineReopen: true,
-      explicitOfflineReload: true, exactAtomicReconnect: true,
+      explicitOfflineReload: true, exactAtomicReconnect: true, finishSizes,
       timestampRepresentation: "Existing server UTC microsecond representation; original queued ISO milliseconds and identical capture instant verified. No timestamp repair or storage change.",
       summaryZip: output ? join(output, "kettle-summary.zip") : "fetched"};
     if (output) await writeFile(join(output, "kettle-evidence.json"), JSON.stringify(result, null, 2));
     console.log(JSON.stringify({kettleDefaults: {passed: true, checks: matrix.checks, cases: matrix.cases,
       defaultStages: matrix.stageMatrix.length, mappedStages: matrix.roleMatrix.length,
-      nativeWidths: native.map(item => item.width), offlineReopen: true, exactAtomicReconnect: true, summaryZip: result.summaryZip}}));
+      nativeWidths: native.map(item => item.width), finishSizes, offlineReopen: true, exactAtomicReconnect: true, summaryZip: result.summaryZip}}));
   } else {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "App did not load");
@@ -987,7 +1025,8 @@ try {
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await click(finish);
     await waitFor('document.getElementById("finish-dialog").open', "Offline Finish brew day… didn't ask first");
-    await click(await evaluate(`(()=>{const b=document.getElementById("finish-confirm").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()`));
+    // Taller than this window, the dialog opens at its heading: scroll down to the finish button, as a brewer would
+    await click(await evaluate(`(()=>{const button=document.getElementById("finish-confirm");button.scrollIntoView({block:"nearest"});const b=button.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()`));
     await waitFor(`!document.getElementById("start-panel").hidden && document.getElementById("selected-log").hidden &&
       !(document.getElementById("finished-day").hidden) && document.getElementById("download-finished").disabled &&
       (await ${stateExpression}).selected===""`, "Offline Finish did not make starting the next day primary");

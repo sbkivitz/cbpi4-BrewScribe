@@ -679,7 +679,13 @@ function askToFinish(unsaved) {
   return new Promise(resolve => {
     dialog.addEventListener("close", () => resolve({action: dialog.returnValue, focus: gravity ? "volume" : "gravity"}), {once: true});
     dialog.showModal();
-    (missing.length ? record : cancel).focus();
+    /* Where it's taller than the screen, the dialog opens at its heading, with the cursor there, so what's missing is
+       read first. showModal() has already put the cursor in the first button and scrolled down to it, so the scroll
+       goes back to the top. Where it fits, the cursor goes on the button named above. */
+    const title = $("finish-title");
+    title.tabIndex = -1;
+    if (dialog.scrollHeight > dialog.clientHeight) { title.focus({preventScroll: true}); dialog.scrollTop = 0; }
+    else (missing.length ? record : cancel).focus();
   });
 }
 function updateStageNavigation(entries, recipe) {

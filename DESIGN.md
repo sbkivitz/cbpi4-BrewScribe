@@ -370,10 +370,12 @@ notice lists what's missing, the OG first, with what the report will do
 without it, and anything typed but not saved; the blue button records them,
 with the cursor in the first missing box, the slate one finishes without them,
 and a quiet Cancel changes nothing. When both are saved, the dialog shows
-them, the blue button finishes, and the cursor starts on Keep recording. It
-always says that finishing closes the log for good. On a phone the blue and
-slate buttons are full width, with Cancel centred under them. Withdraw, inside
-the Correct dialog, has an amber outline.
+them, the blue button finishes, and the cursor starts on Keep recording. When
+the dialog is taller than the screen, it opens at its heading, with the cursor
+there, so what's missing is read first. It always says that finishing closes
+the log for good. On a phone the blue and slate buttons are full width, with
+Cancel centred under them. Withdraw, inside the Correct dialog, has an amber
+outline.
 
 A recipe addition already recorded reads "✓ Recorded: Magnum · 1.00 oz",
 greyed but focusable; pressing it again does nothing. After a one-click record
