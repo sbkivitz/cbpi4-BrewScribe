@@ -509,6 +509,26 @@ up through STOP, START and a failed step, and through NEXT while they still
 apply, so they are never withdrawn and asked again. Their OK, a reset, another
 recipe, or the brew moving past their stage takes them down.
 
+### Tab and home-screen icon
+
+BrewScribe's icon is a white fountain-pen nib on a blue tile (`action-hover`).
+It shows on BrewScribe's browser tab, on the finished-brew report's tab and on
+a phone's home screen.
+
+- It differs from CraftBeerPi's lime hop in colour, lightness and outline at
+  once, so BrewScribe's tab is found at a glance in a light or dark tab strip,
+  even by someone who can't tell some colours apart.
+- The nib says "scribe", the part of the name the hop doesn't. Blue ink suits
+  a log whose saved entries are never rubbed out.
+- One drawing serves light and dark browser themes. It never changes colour:
+  green, amber, red and grey belong to the Brew Day button and the alarm line.
+- `icon.svg` is drawn on a 16-unit grid to read at 16 to 32 pixels, using fill
+  colours only, because the report carries it inside the page. The larger
+  icons add the nib's collar and a finer slit.
+- The iPhone icon and Android's maskable icon are square and opaque, because
+  each phone cuts its own shape: iPhones round the corners, and Android crops
+  the maskable icon, so the nib stays inside the central circle.
+
 ### Offline bar
 
 When BrewScribe's server can't be reached, an amber bar in the sticky top says
@@ -711,9 +731,10 @@ brew-day screen uses for measured and set temperatures.
 - **"Nothing recorded"** stands in place, in grey, wherever a stage or step
   has nothing saved, so the gap shows where it happened.
 - **Type:** Barlow for text, Barlow Condensed for labels, headings and
-  figures, embedded as `data:` URLs (the page's policy is `default-src 'none';
-  style-src 'unsafe-inline'; font-src data:`). Figures use tabular numbers.
-  The smallest text is .75rem on screen and 7.5pt in print.
+  figures, embedded as `data:` URLs, as is the tab icon (the page's policy is
+  `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src
+  data:`). Figures use tabular numbers. The smallest text is .75rem on screen
+  and 7.5pt in print.
 - **Print:** Letter, 12mm margins, root font 13.5px, the one-column layout.
   Page 1 holds the header and the whole Targets box. The one known exception
   is a simulator brew whose recipe names its style and has two yeasts: its

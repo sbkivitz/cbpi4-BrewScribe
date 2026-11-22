@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -86,6 +87,18 @@ class HTTPTests(unittest.TestCase):
                 elif name.endswith(".txt"):
                     self.assertIn(b"SIL OPEN FONT LICENSE Version 1.1", content)
         self.assertEqual(self.request("GET", "/fonts/not-a-font.woff2")[0], 404)
+
+    def test_icons_and_manifest_are_served_with_their_types_and_exact_bytes(self):
+        web = files("cbpi4_BrewScribe").joinpath("web")
+        for name, content_type in (
+            ("icon.svg", "image/svg+xml"), ("icon-32.png", "image/png"), ("apple-touch-icon.png", "image/png"),
+            ("icon-192.png", "image/png"), ("icon-512.png", "image/png"), ("icon-maskable-512.png", "image/png"),
+            ("manifest.webmanifest", "application/manifest+json"),
+        ):
+            with self.subTest(name=name):
+                status, content, headers = self.request("GET", "/" + name)
+                self.assertEqual((status, headers["Content-Type"]), (200, content_type))
+                self.assertEqual(content, web.joinpath(name).read_bytes())
 
     def test_cross_origin_and_rebound_host_requests_are_rejected(self):
         status, _, _ = self.request(

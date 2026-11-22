@@ -26,3 +26,21 @@ test("offline shell includes in-page anchors but never caches record APIs or ano
   assert.equal(await fetch("http://127.0.0.1:55555/brewscribe/", "POST"), null);
   assert.deepEqual(network, []);
 });
+
+test("offline shell caches the icons and the manifest, so the tab icon shows offline", async () => {
+  const source = await readFile(new URL("../cbpi4_BrewScribe/web/service-worker.js", import.meta.url), "utf8");
+  const scope = "http://127.0.0.1:55555/brewscribe/", handlers = new Map();
+  let cached = [], installing;
+  vm.runInNewContext(source, {
+    URL, encodeURIComponent,
+    self: {registration: {scope}, addEventListener: (name, handler) => handlers.set(name, handler), skipWaiting: async () => {}},
+    caches: {open: async () => ({addAll: async list => { cached = list; }})},
+  });
+  handlers.get("install")({waitUntil: promise => { installing = promise; }});
+  await installing;
+  const urls = new Set(cached.map(path => new URL(path, scope).href));
+  for (const name of ["icon.svg", "icon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
+    "icon-maskable-512.png", "manifest.webmanifest"]) {
+    assert.ok(urls.has(scope + name), name);
+  }
+});

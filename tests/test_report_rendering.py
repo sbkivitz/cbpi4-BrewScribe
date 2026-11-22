@@ -12,9 +12,11 @@ from array import array
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import unquote
 from uuid import uuid4
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -889,6 +891,20 @@ class PrintTests(SheetTestCase):
         plain = render_plain_report({"brewscribe_version": "9.8.7", "day": {"name": "Plain", "day_id": DAY}})
         self.assertIn("This log sheet couldn't be drawn by BrewScribe 9.8.7.", words(plain))
         self.assertNotIn("<footer", plain)
+
+
+class TabIconTests(SheetTestCase):
+    def test_the_tab_icon_is_the_packaged_svg_inside_the_page_and_its_policy_allows_it(self):
+        brew = Brew()
+        brew.close(600)
+        page = self.page(brew)
+        policy = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]*)">', page)
+        icon = re.search(r'<link rel="icon" href="data:image/svg\+xml,([^"]*)">', page)
+        self.assertIn("img-src data:", [directive.strip() for directive in policy.group(1).split(";")])
+        # A policy in the page governs only what comes after it.
+        self.assertLess(policy.end(), icon.start())
+        svg = files("cbpi4_BrewScribe").joinpath("web").joinpath("icon.svg").read_text(encoding="utf-8")
+        self.assertEqual(unquote(icon.group(1)), svg)
 
 
 class ReportDownloadTests(unittest.TestCase):

@@ -17,4 +17,5 @@ packages = ["cbpi4_BrewScribe"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-cbpi4_BrewScribe = ["report.css", "web/*.html", "web/*.js", "web/*.css", "web/fonts/*"]
+cbpi4_BrewScribe = ["report.css", "web/*.html", "web/*.js", "web/*.css", "web/*.svg", "web/*.png", "web/*.webmanifest",
+                    "web/fonts/*"]

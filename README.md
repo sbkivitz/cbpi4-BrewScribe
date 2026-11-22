@@ -206,6 +206,12 @@ Open CraftBeerPi's address followed by `/brewscribe/`, for example
 as for CraftBeerPi's own pages. The page works on a laptop beside the kettle
 and on a phone.
 
+The browser tab shows BrewScribe's own icon, a pen nib on a blue tile, so
+it's easy to find beside CraftBeerPi's. A phone can also add BrewScribe to
+its home screen with the same icon, from the browser's menu or share button.
+On an iPhone, switch off **Open as Web App** when adding it: BrewScribe then
+opens in a Safari tab and can still switch to CraftBeerPi's.
+
 The **Brew Day** button at the right of the top bar goes to
 [Brew Day](#optional-craftbeerpi-capabilities), or to CraftBeerPi's usual
 start page where there's no Brew Day. Its colour and caption say whether
@@ -429,8 +435,8 @@ step boxes always show h:mm alone.
 On screen the report uses BrewScribe's dark colours. Printed, it's a white
 paper sheet on Letter pages, with the timeline on a page of its own; its
 shading prints even when the browser's "Background graphics" option is off.
-The report is one file with its styles, graphs and fonts inside it. It runs no
-scripts and loads nothing from anywhere else.
+The report is one file with its styles, graphs, fonts and icon inside it. It
+runs no scripts and loads nothing from anywhere else.
 
 Printed, the report also has boxes to write in what you measure after brew
 day, as BrewScribe records nothing once the log is closed. In Targets, After

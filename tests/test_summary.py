@@ -72,6 +72,7 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("frame-ancestors 'self'", view.content_security_policy)
         self.assertIn("default-src 'none'", view.content_security_policy)
         self.assertIn("font-src data:", view.content_security_policy)
+        self.assertIn("img-src data:", view.content_security_policy)
         download = self.summaries.download(self.day_id, "America/Los_Angeles")
         with zipfile.ZipFile(download.path) as bundle:
             self.assertEqual(view.content, bundle.read("summary.html"))

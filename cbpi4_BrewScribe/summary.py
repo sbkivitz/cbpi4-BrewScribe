@@ -36,7 +36,7 @@ from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 
 logger = logging.getLogger(__name__)
 REPORT_CONTENT_SECURITY_POLICY = (
-    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; "
+    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; "
     "form-action 'none'; frame-ancestors 'self'"
 )
 # A finished brew's figures for Past brews are kept in its archive folder, so its temperatures aren't read again.

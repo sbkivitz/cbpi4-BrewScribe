@@ -1,8 +1,8 @@
 """The finished-brew report: the brewer's log sheet, filled in, as one self-contained, script-free HTML page.
 
 It is dark on screen, like the rest of BrewScribe, and prints as a white paper sheet. The page carries its own CSS,
-SVG graphs and fonts (as data: URLs), so it works offline and fetches nothing. Every value that comes from saved data
-or the recipe file is escaped. Display formatting never changes records.
+SVG graphs, fonts and tab icon (the fonts and icon as data: URLs), so it works offline and fetches nothing. Every
+value that comes from saved data or the recipe file is escaped. Display formatting never changes records.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 from importlib.resources import files
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .report_data import (
@@ -27,7 +28,7 @@ FONT_FACES = (
     ("Barlow Condensed", 500, "BarlowCondensed-500-latin"), ("Barlow Condensed", 600, "BarlowCondensed-600-latin"),
     ("Barlow Condensed", 700, "BarlowCondensed-700-latin"),
 )
-CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; font-src data:"
+CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:"
 LEADER_HEIGHT = 40
 # Leaders link cards to their dots while a row has room: up to six cards above 1100 px and four at 641-1100 px.
 # A fuller row wraps two across without them.
@@ -1932,12 +1933,20 @@ def fonts() -> str:
     return "\n".join(faces)
 
 
+def icon() -> str:
+    """The packaged icon.svg as a data: URL for the report's tab, since the report fetches nothing. Characters with a
+    meaning in an HTML attribute or a URL (quotes, &, <, >, #, %) and line breaks are percent-encoded."""
+    svg = files(__package__).joinpath("web").joinpath("icon.svg").read_text(encoding="utf-8")
+    return "data:image/svg+xml," + quote(svg, safe=" /:=;,'()")
+
+
 def document(name: str, day_id: str, body: str) -> str:
     css = files(__package__).joinpath("report.css").read_text(encoding="utf-8")
     return (
         '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f'<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}">\n'
+        f'<link rel="icon" href="{icon()}">\n'
         f'<title>{esc(name)} · brew log · BrewScribe</title>\n<style>\n{fonts()}\n{css}</style></head>\n'
         f'<body>\n<main data-brewscribe-report="1" data-day-id="{esc(day_id)}">\n{body}\n</main>\n</body></html>\n'
     )

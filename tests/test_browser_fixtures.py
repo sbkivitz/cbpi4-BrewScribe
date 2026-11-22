@@ -1,10 +1,34 @@
+import json
 import unittest
 import re
+import struct
+from html.parser import HTMLParser
 from unittest.mock import patch
+from urllib.parse import urljoin
 
 from browser_runner import BrowserCheckHandler
 from cbpi4_BrewScribe import __version__
 from cbpi4_BrewScribe.assets import read_asset
+
+
+class Links(HTMLParser):
+    """The page's <link> elements, each as a dict of its attributes."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.found = []
+        self.feed(page.decode("utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "link":
+            self.found.append(dict(attrs))
+
+
+def png_size(data):
+    """A PNG's width and height, from its header."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError("Not a PNG")
+    return struct.unpack(">II", data[16:24])
 
 
 class BrowserFixtureTests(unittest.TestCase):
@@ -54,6 +78,32 @@ class BrowserFixtureTests(unittest.TestCase):
                 self.assertEqual(read_asset(f"/fonts/{name}").content_type, "font/woff2")
         for path in ("/fonts/../store.py", "/fonts/../../pyproject.toml", "/fonts/unknown.css"):
             self.assertIsNone(read_asset(path))
+
+    def test_page_links_its_icons_and_manifest_by_relative_address(self):
+        found = Links(read_asset("/").content).found
+        for link in (
+            {"rel": "icon", "href": "./icon.svg", "type": "image/svg+xml"},
+            {"rel": "icon", "href": "./icon-32.png", "sizes": "32x32", "type": "image/png"},
+            {"rel": "apple-touch-icon", "href": "./apple-touch-icon.png"},
+            {"rel": "manifest", "href": "./manifest.webmanifest"},
+        ):
+            with self.subTest(href=link["href"]):
+                self.assertIn(link, found)
+                self.assertIsNotNone(read_asset(urljoin("/", link["href"])))
+        self.assertEqual(png_size(read_asset("/icon-32.png").content), (32, 32))
+        # The size iPhones and iPads use for a home-screen icon.
+        self.assertEqual(png_size(read_asset("/apple-touch-icon.png").content), (180, 180))
+
+    def test_every_icon_the_manifest_names_is_a_png_of_the_size_it_claims(self):
+        manifest = json.loads(read_asset("/manifest.webmanifest").content)
+        self.assertTrue(manifest["icons"])
+        for icon in manifest["icons"]:
+            with self.subTest(icon=icon["src"]):
+                asset = read_asset(urljoin("/manifest.webmanifest", icon["src"]))
+                self.assertIsNotNone(asset)
+                self.assertEqual(asset.content_type, icon["type"])
+                width, height = (int(side) for side in icon["sizes"].split("x"))
+                self.assertEqual(png_size(asset.content), (width, height))
 
 
 if __name__ == "__main__":
