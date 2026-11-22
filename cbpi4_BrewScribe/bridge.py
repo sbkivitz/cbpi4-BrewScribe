@@ -247,6 +247,15 @@ class CraftBeerPiBridge:
                     for selected in self.service.summaries.temperatures.sensors
                 ]
             parts = path.strip("/").split("/")
+            if path == "/api/brew-day/readings":
+                # As for a recipe link, CraftBeerPi's recipe is copied here, on its event loop. A recipe that can't be
+                # read leaves BrewScribe unable to tell a reading's vessel, which the answer then says.
+                try:
+                    snapshot = self._recipe()
+                except (OSError, ValueError, TypeError, AttributeError):
+                    logger.exception("Could not copy CraftBeerPi's current recipe for a reading from Brew Day")
+                    snapshot = None
+                return await asyncio.to_thread(self.service.handle, method, target, body, recipe_snapshot=snapshot)
             if method == "POST" and len(parts) == 4 and parts[:2] == ["api", "days"] and parts[-1] == "recipe-link":
                 try:
                     previous = await asyncio.to_thread(self.service.recipe_link_retry, parts[2], body)

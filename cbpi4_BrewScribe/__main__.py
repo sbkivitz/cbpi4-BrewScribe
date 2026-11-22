@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body() if writing else None
             status, value = self.server.service.handle(self.command, self.path, body)
         except APIError as error:
-            status, value = error.status, {"error": str(error)}
+            status, value = error.status, error.body()
         except sqlite3.Error:
             logger.exception("BrewScribe could not access its local database")
             status, value = 500, {"error": "The local brew-day database could not be accessed"}

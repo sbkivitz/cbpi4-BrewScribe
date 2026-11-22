@@ -319,7 +319,8 @@ then warnings, then everything else. "N more waiting" opens the rest.
   cursor in that reading's box. Once the reading is saved, it says so ("✓ pH
   5.42 recorded"). A reminder that asks for two readings, such as "Record final
   volume and OG", puts the cursor in the first one not yet saved, and says so
-  only once both are saved ("✓ 11.4 US gal · 1.053 SG recorded").
+  only once both are saved ("✓ 11.4 US gal · 1.053 SG recorded"). A reading
+  saved in Brew Day's own pop-up shows here like any other.
 - **Record** on a hop alert opens Boil (Before boil for first-wort hops) at
   that hop's recipe button. It records nothing by itself.
 - **Answer in Brew Day** switches to Brew Day, or to CraftBeerPi's usual start
@@ -856,6 +857,8 @@ on a CraftBeerPi without it, such as stock CraftBeerPi 4, and name what is
 missing. `tests/test_cbpi_http.py` and `tests/test_native_checkpoints.py` need
 the simulated-time clock (`cbpi.api.clock`);
 `tests/test_native_checkpoints_core.py` also needs the step listener hook.
+`tests/test_reminder_readings.py` reads the page's own list of reminders with
+Node.js, and skips that check without it.
 
 ### Node tests
 
@@ -971,6 +974,28 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
 - `GET /api/vessels`, `/api/recipe`, `/api/settings`, `/api/clock`,
   `/api/reminder` and `/api/temperature-status`: what BrewScribe knows about
   CraftBeerPi and the server.
+- `GET /api/brew-day/readings`: the reminders whose reading Brew Day's pop-up
+  can save here: CraftBeerPi's `Check mash pH` (Early mash) and `BrewScribe:
+  Check mash pH before mash-out` (End of mash). `log` is the open brew
+  (`day_id` and `name`), or `null` with `why_not`, a sentence for the brewer.
+  `temperature_unit` is CraftBeerPi's setting, `c` or `f` (`null` if it can't
+  be read). Each of `reminders` gives its `title`, `stage` and `stage_name`,
+  the `vessel` BrewScribe would save the reading against or `vessel_problem`
+  saying why it can't tell, a `page` link to that stage on BrewScribe's page,
+  and its `readings`: each reading's `kind`, `label`, `min` and `max`,
+  `decimals`, `sample_temperature`, and `saved`, the reading standing in that
+  stage now (`entry_id`, `value`, `text` and `occurred_at`) or `null`.
+- `POST /api/brew-day/readings`: save one, with `entry_id` (a UUID chosen by
+  the client), `day_id` (the open brew's), `title` (the reminder's), `kind`
+  (`ph`), `value`, and optionally `temperature` with `temperature_unit`.
+  BrewScribe saves it in the open brew as its page would after **Record** on
+  that reminder, timed when it arrives, with the `source_id` `brew-day`. It
+  answers 201 with `entry_id`, `day_id`, `stage`, `vessel` and `text`, and
+  the same body sent again gets 200 and the same answer. Something wrong in
+  the body returns 400, and a reading that can't be saved as asked returns 409
+  with a `reason`: `no_open_log`, `log_changed`, `entry_id_reused` (that ID
+  was saved with different content) or `vessel_unknown`. Each `error` is a
+  sentence for the brewer.
 - `GET /brewscribe/status/reminder` (inside CraftBeerPi only): just whether
   CraftBeerPi's mash pH reminder is enabled, and its state.
 

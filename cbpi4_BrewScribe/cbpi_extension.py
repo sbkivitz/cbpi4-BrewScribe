@@ -90,6 +90,11 @@ class BrewScribeExtension(CBPiExtension):
                     for key in ("download_url", "view_url") if key in summary
                 },
             }}
+        if isinstance(value, dict) and isinstance(value.get("reminders"), list):
+            # Brew Day's links into BrewScribe's page, which CraftBeerPi serves at /brewscribe/.
+            value = {**value, "reminders": [
+                {**reminder, "page": "/brewscribe" + reminder["page"]} for reminder in value["reminders"]
+            ]}
         return web.json_response(value, status=status, headers=headers, dumps=lambda item: json.dumps(item, allow_nan=False))
 
     @request_mapping(path="/", auth_required=False)
@@ -167,7 +172,7 @@ class BrewScribeExtension(CBPiExtension):
             status, value = await self.bridge.handle(request.method, target, body)
             return self._response(status, value)
         except APIError as error:
-            return self._response(error.status, {"error": str(error)})
+            return self._response(error.status, error.body())
         except (sqlite3.Error, OSError):
             logger.exception("BrewScribe could not access its local storage")
             return self._response(503, {"error": "BrewScribe storage is unavailable; retry the operation"})

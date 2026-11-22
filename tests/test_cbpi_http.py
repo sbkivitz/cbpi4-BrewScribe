@@ -119,7 +119,8 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/brewscribe/alarms.js")).status, 200)
         # No CraftBeerPi login, as its own pages never sign in; other websites are refused instead.
         for path in ("/brewscribe/api/days", "/brewscribe/api/vessels", "/brewscribe/api/recipe",
-                     "/brewscribe/api/settings", "/brewscribe/api/reminder", "/brewscribe/api/history"):
+                     "/brewscribe/api/settings", "/brewscribe/api/reminder", "/brewscribe/api/history",
+                     "/brewscribe/api/brew-day/readings"):
             self.assertEqual((await self.client.get(path)).status, 200, path)
             for site in ("same-origin", "none"):
                 self.assertEqual((await self.client.get(path, headers={"Sec-Fetch-Site": site})).status, 200, (path, site))
@@ -305,6 +306,32 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
             }, headers=headers)
             self.assertEqual(response.status, 403, headers)
         self.assertIsNone(self.extension.bridge.service.store.open_day())
+
+    async def test_brew_day_saves_a_reading_with_craftbeerpis_recipe_and_kettles(self):
+        from cbpi.api.dataclasses import Step, Props
+        from cbpi.api.step import StepState
+
+        cbpi, store = self.extension.cbpi, self.extension.bridge.service.store
+        cbpi.kettle.data.append(SimpleNamespace(id="copper-id", name="Copper"))
+        cbpi.step.profile = [Step("rest", "Rest", type="MashStep", status=StepState.ACTIVE,
+                                  props=Props({"Kettle": "copper-id"}))]
+        day = store.start_day()
+        response = await self.client.get("/brewscribe/api/brew-day/readings")
+        self.assertEqual(response.status, 200)
+        answer = await response.json()
+        self.assertEqual((answer["log"]["day_id"], answer["temperature_unit"]), (day.day_id, "f"))
+        self.assertEqual([(item["vessel"], item["page"]) for item in answer["reminders"]], [
+            ("Copper", "/brewscribe/#stage=mash_start&focus=ph"), ("Copper", "/brewscribe/#stage=mash_end&focus=ph")])
+        reading = {"entry_id": str(uuid4()), "day_id": day.day_id, "title": "Check mash pH", "kind": "ph", "value": 5.42}
+        for headers in ({"Origin": "https://unrelated.invalid"}, {"Sec-Fetch-Site": "cross-site"}):
+            response = await self.client.post("/brewscribe/api/brew-day/readings", json=reading, headers=headers)
+            self.assertEqual(response.status, 403, headers)
+        self.assertIsNone(store.entry(reading["entry_id"]))
+        response = await self.client.post("/brewscribe/api/brew-day/readings", json=reading)
+        self.assertEqual((response.status, (await response.json())["vessel"]), (201, "Copper"))
+        self.assertEqual(store.entry(reading["entry_id"]).data["vessel_id"], "copper-id")
+        response = await self.client.post("/brewscribe/api/brew-day/readings", json={**reading, "value": 5.5})
+        self.assertEqual((response.status, (await response.json())["reason"]), (409, "entry_id_reused"))
 
     async def test_duplicate_json_keys_and_oversized_uploads_are_rejected(self):
         response = await self.client.post(

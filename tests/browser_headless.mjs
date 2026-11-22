@@ -180,6 +180,18 @@ try {
     }
     if (output) await writeFile(join(output, "reminder-status-evidence.json"), JSON.stringify({...result, views}, null, 2));
     console.log(JSON.stringify({nativeReminderStatus: {...result, views}}));
+    // The same reminder's pH saved from Brew Day's pop-up, with BrewScribe's page open beside Brew Day.
+    const errorsBefore = pageErrors.length;
+    await viewport(1280, 900);
+    await call("Page.navigate", {url: origin + "/?brew-day"});
+    await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")',
+      "BrewScribe's page beside Brew Day did not load");
+    const brewDay = await evaluate('(async()=>{const s=await import("/__tests__/reminder.js");return s.runBrewDayReadingChecks();})()');
+    await evaluate('window.scrollTo(0,0);new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    await shot("brew-day-reading-alarm-line");
+    check(pageErrors.length === errorsBefore, pageErrors.slice(errorsBefore).join("; "));
+    if (output) await writeFile(join(output, "brew-day-reading-evidence.json"), JSON.stringify(brewDay, null, 2));
+    console.log(JSON.stringify({brewDayReadings: brewDay}));
   } else if (loggerOnly) {
     const suite = name => evaluate(`(async()=>{const module=await import("/__tests__/logger.js");return module.runLoggerCase(${JSON.stringify(name)});})()`);
     const point = async id => evaluate(`(async()=>{const e=document.getElementById(${JSON.stringify(id)});e.scrollIntoView({block:"center"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=e.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;if(document.elementFromPoint(x,y)!==e)throw new Error("Logger native hit target unavailable: "+e.id);return {x,y};})()`);

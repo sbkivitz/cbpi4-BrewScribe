@@ -24,6 +24,14 @@ class NotFoundError(LookupError):
     """The requested brew day does not exist."""
 
 
+class NotOpenError(ConflictError):
+    """The brew log named isn't the open one. open_day_id is the open log's ID, or None when no log is open."""
+
+    def __init__(self, open_day_id: Optional[str]):
+        super().__init__("Only the open brew log takes this entry")
+        self.open_day_id = open_day_id
+
+
 ENTRY_KINDS = frozenset(
     {"volume", "gravity", "ph", "addition", "note", "withdrawal", "sensor", "step", "equipment", "calibration"}
 )
@@ -652,23 +660,53 @@ class BrewDayStore:
         with self._connection(write=True) as db:
             self._require_day(db, day_id)
             reading = self._record_clock(db, reading)
-            result = []
-            for entry in entries:
-                if entry.kind == "lifecycle":
-                    raise ValueError("Lifecycle entries are owned by the server")
-                if entry.kind == HISTORY_KIND:
-                    raise ValueError("Leave a brew out of the BeerSmith figures, or count it again, from Past brews")
-                if isinstance(entry.data, dict) and "recipe_link_id" in entry.data:
-                    link_id = _identifier(_text(entry.data["recipe_link_id"], "Recipe link ID"))
-                    linked = db.execute("SELECT * FROM entries WHERE entry_id=?", (link_id,)).fetchone()
-                    if (
-                        linked is None or linked["day_id"] != day_id
-                        or not self._is_recipe_link(db, linked)
-                        or json.loads(linked["data"])["event"] != "recipe_link_confirmed"
-                    ):
-                        raise ValueError("The recipe link must be a confirmed recipe in this brew log")
-                result.append(self._insert_entry(db, day_id, entry, reading))
-            return result
+            return self._append(db, day_id, entries, reading)
+
+    def _append(self, db, day_id: str, entries: Iterable[Entry], reading: ClockReading,
+                source_clock_trusted: bool = False) -> list[StoredEntry]:
+        result = []
+        for entry in entries:
+            if entry.kind == "lifecycle":
+                raise ValueError("Lifecycle entries are owned by the server")
+            if entry.kind == HISTORY_KIND:
+                raise ValueError("Leave a brew out of the BeerSmith figures, or count it again, from Past brews")
+            if isinstance(entry.data, dict) and "recipe_link_id" in entry.data:
+                link_id = _identifier(_text(entry.data["recipe_link_id"], "Recipe link ID"))
+                linked = db.execute("SELECT * FROM entries WHERE entry_id=?", (link_id,)).fetchone()
+                if (
+                    linked is None or linked["day_id"] != day_id
+                    or not self._is_recipe_link(db, linked)
+                    or json.loads(linked["data"])["event"] != "recipe_link_confirmed"
+                ):
+                    raise ValueError("The recipe link must be a confirmed recipe in this brew log")
+            result.append(self._insert_entry(db, day_id, entry, reading, source_clock_trusted))
+        return result
+
+    def entry(self, entry_id: str) -> Optional[StoredEntry]:
+        """One entry by its ID, in whichever brew log it was saved, or None."""
+        entry_id = _identifier(entry_id)
+        with self._connection() as db:
+            row = db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
+            return None if row is None else self._entry(db, row)
+
+    def append_on_receipt(
+        self, day_id: str, entry_id: str, kind: str, source_id: str, data: dict,
+    ) -> tuple[StoredEntry, bool]:
+        """Save an entry into the open brew log, timed when the server receives it, as the server's own entries are,
+        and checked by the same rules as append. Returns the entry and whether it is new: an entry ID already saved
+        returns that entry unchanged, for the caller to compare. Raises NotOpenError when day_id isn't the open log."""
+        day_id, entry_id = _identifier(day_id), _identifier(entry_id)
+        reading = self.time_source.capture()
+        with self._connection(write=True) as db:
+            previous = db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
+            if previous is not None:
+                return self._entry(db, previous), False
+            open_day = db.execute("SELECT day_id FROM brew_days WHERE status != 'finished'").fetchone()
+            if open_day is None or open_day["day_id"] != day_id:
+                raise NotOpenError(None if open_day is None else open_day["day_id"])
+            reading = self._record_clock(db, reading)
+            entry = Entry(entry_id, kind, reading.wall_time, source_id, data, reading.context())
+            return self._append(db, day_id, [entry], reading, source_clock_trusted=True)[0], True
 
     @staticmethod
     def _is_recipe_link(db, row):

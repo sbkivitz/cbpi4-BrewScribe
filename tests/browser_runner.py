@@ -1,6 +1,11 @@
 """Serve real-browser IndexedDB regression checks without extra dependencies."""
 
 import sys
+import json
+import queue
+import base64
+import select
+import hashlib
 import argparse
 from uuid import uuid4
 from pathlib import Path
@@ -18,8 +23,8 @@ from cbpi4_BrewScribe.temperature_logs import TemperatureLogs
 
 class BrowserCheckHandler(Handler):
     @staticmethod
-    def dashboard():
-        page = read_asset("/")
+    def dashboard(craftbeerpi_root=""):
+        page = read_asset("/", craftbeerpi_root=craftbeerpi_root)
         content = page.content.replace(
             b"<title>BrewScribe</title>", b"<title>BrewScribe - isolated test data</title>"
         ).replace(
@@ -30,6 +35,31 @@ class BrowserCheckHandler(Handler):
         )
         return Asset(content, page.content_type)
 
+    def alarm_socket(self):
+        """A stand-in for CraftBeerPi's /ws, which Brew Day's alarms come from: it tells the page it's connected, then
+        sends it whatever a check posts to /__tests__/alarms. The page sends nothing on it but its close."""
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+            self._send(400, {"error": "Only a WebSocket connects here"})
+            return
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+        self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                         b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+        self.close_connection = True
+        outbox = queue.Queue()
+        outbox.put({"topic": "connection/success"})
+        self.server.alarm_pages.add(outbox)
+        try:
+            while not select.select([self.connection], [], [], 0.1)[0]:
+                while not outbox.empty():
+                    data = json.dumps(outbox.get()).encode()
+                    length = bytes([len(data)]) if len(data) < 126 else bytes([126]) + len(data).to_bytes(2, "big")
+                    self.wfile.write(b"\x81" + length + data)
+        except OSError:
+            pass
+        finally:
+            self.server.alarm_pages.discard(outbox)
+
     def send_header(self, keyword, value):
         if self.path == "/__tests__/layout" and keyword == "Content-Security-Policy":
             # Only this isolated fixture permits same-origin responsive test frames.
@@ -39,6 +69,11 @@ class BrowserCheckHandler(Handler):
     def do_GET(self):
         if self.path == "/":
             self._send(200, self.dashboard())
+        elif self.path == "/?brew-day":
+            # The page as CraftBeerPi serves it beside Brew Day: its alarm line listens on this fixture's /ws.
+            self._send(200, self.dashboard(craftbeerpi_root="/"))
+        elif self.path == "/ws":
+            self.alarm_socket()
         elif self.path == "/__tests__/":
             page = (
                 '<!doctype html><meta charset="utf-8"><title>BrewScribe browser checks</title>'
@@ -71,6 +106,22 @@ class BrowserCheckHandler(Handler):
             super().do_GET()
 
     def do_POST(self):
+        if self.path == "/__tests__/alarms":
+            # Made-up CraftBeerPi messages for every page listening on /ws. Answers how many pages are listening.
+            try:
+                self._check_origin(True)
+                body = self._body()
+                messages = body.get("messages") if isinstance(body, dict) else None
+                if not isinstance(messages, list) or not all(isinstance(message, dict) for message in messages):
+                    raise APIError(400, "Send made-up CraftBeerPi messages as a list of objects")
+                pages = list(self.server.alarm_pages)
+                for page in pages:
+                    for message in messages:
+                        page.put(message)
+                self._send(200, {"pages": len(pages)})
+            except APIError as error:
+                self._send(error.status, {"error": str(error)})
+            return
         if self.path == "/__tests__/recipe-file":
             # The BeerXML file CraftBeerPi would hold as its current recipe file, made up by the check.
             try:
@@ -152,6 +203,7 @@ if __name__ == "__main__":
         server.fixture = fixture
         server.temperature_fixture = temperature_path
         server.recipe_file = recipe_file
+        server.alarm_pages = set()
         server.RequestHandlerClass = BrowserCheckHandler
         print(f"http://127.0.0.1:{server.server_port}/__tests__/", flush=True)
         print(f"UI checks: open http://127.0.0.1:{server.server_port}/ and import /__tests__/ui.js in the browser console.", flush=True)

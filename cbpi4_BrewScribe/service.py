@@ -9,23 +9,41 @@ import sqlite3
 import threading
 from dataclasses import asdict
 from urllib.parse import parse_qs, urlsplit
-from typing import Union
+from typing import Optional, Union
 
 from .clocks import validate_clock_context
 from .assets import Asset, read_asset
 from .host import vessel_list, reminder_status
 from .recipes import recipe_definition, recipe_state
-from .store import BrewDayStore, ConflictError, Entry, NotFoundError, _identifier, _same_json
+from .reminder_readings import (
+    READINGS, READING_REMINDERS, reading_data, reading_receipt, reading_target, reminder_answer,
+)
+from .store import BrewDayStore, ConflictError, Entry, NotFoundError, NotOpenError, _identifier, _same_json
 from .summary import Download, SummaryError, SummaryManager
 
 logger = logging.getLogger(__name__)
 _RECIPE_NOT_SUPPLIED = object()
+# The source of a reading saved from Brew Day's reminder pop-up. It shows only where every entry's source does: the
+# download's events.csv and summary.json, and the raw Record details under an entry on BrewScribe's page.
+BREW_DAY_SOURCE = "brew-day"
+# Why a reading from Brew Day can't be saved, in words Brew Day can show the brewer as they are.
+NO_OPEN_LOG = "No BrewScribe log is open, so there's nowhere to save it. Start one on BrewScribe's page."
+LOG_CHANGED = "BrewScribe's open log has changed, so this reading wasn't saved. Check BrewScribe's page, then try again."
+ENTRY_ID_REUSED = "BrewScribe already has a different reading saved under this one's ID, so this one wasn't saved."
+HOST_UNREADABLE = ("BrewScribe can't read CraftBeerPi's kettles and recipe just now, so it can't tell which vessel to "
+                   "save the reading against.")
+VESSEL_UNKNOWN = "This reading wasn't saved: record it on BrewScribe's page."
 
 
 class APIError(ValueError):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, reason: Optional[str] = None):
         super().__init__(message)
         self.status = status
+        # Which conflict it is, for a caller that acts on it rather than showing the sentence.
+        self.reason = reason
+
+    def body(self) -> dict:
+        return {"error": str(self), **({"reason": self.reason} if self.reason else {})}
 
 
 def _object(value, allowed, required=()):
@@ -114,7 +132,12 @@ def validate_manual_entry(value: dict) -> Entry:
     )
     if "source_clock" in value:
         validate_clock_context(value["source_clock"])
-    kind, data = value["kind"], value["data"]
+    validate_manual_data(value["kind"], value["data"])
+    return Entry(**value)
+
+
+def validate_manual_data(kind, data):
+    """The rules for a reading, addition, note or withdrawal, however it reaches BrewScribe."""
     # A correction is a new entry naming the one it replaces; the log itself is never edited.
     correction = {"replaces"}
     if kind == "volume":
@@ -236,7 +259,6 @@ def validate_manual_entry(value: dict) -> Entry:
             "pre_boil", "boil", "post_boil", "transfer",
         ):
             raise ValueError("Choose a supported manual measurement stage")
-    return Entry(**value)
 
 
 def _temperature(data):
@@ -250,6 +272,44 @@ def _temperature(data):
         value = _finite(data["temperature"], "Temperature")
         if value < (-273.15 if data["temperature_unit"] == "c" else -459.67):
             raise ValueError("Temperature cannot be below absolute zero")
+
+
+def _uuid(value, field):
+    try:
+        return _identifier(value)
+    except ValueError:
+        raise ValueError(f"{field} must be a UUID") from None
+
+
+def _brew_day_reading(body) -> dict:
+    """A reading Brew Day sends from a reminder's pop-up, checked, with its IDs written as BrewScribe writes them."""
+    if not isinstance(body, dict):
+        raise ValueError("Send the reading as a JSON object")
+    unknown = sorted(set(body) - {"entry_id", "day_id", "title", "kind", "value", "temperature", "temperature_unit"})
+    if unknown:
+        raise ValueError(f"BrewScribe doesn't take {', '.join(unknown)} with a reading")
+    missing = [field for field in ("entry_id", "day_id", "title", "kind", "value") if field not in body]
+    if missing:
+        raise ValueError(f"The reading is missing {', '.join(missing)}")
+    reading = {**body, "entry_id": _uuid(body["entry_id"], "entry_id"), "day_id": _uuid(body["day_id"], "day_id")}
+    reminder = READING_REMINDERS.get(body["title"]) if isinstance(body["title"], str) else None
+    if reminder is None:
+        raise ValueError("BrewScribe takes no readings for that reminder")
+    if body["kind"] not in reminder["readings"]:
+        labels = " and ".join(READINGS[kind]["label"] for kind in reminder["readings"])
+        raise ValueError(f"BrewScribe saves only {labels} for that reminder")
+    accepted = READINGS[body["kind"]]
+    if not accepted["min"] <= _finite(body["value"], accepted["label"]) <= accepted["max"]:
+        raise ValueError(f"{accepted['label']} must be between {accepted['min']} and {accepted['max']}")
+    _temperature({key: body[key] for key in ("temperature", "temperature_unit") if key in body})
+    return reading
+
+
+def _not_open(open_day_id) -> APIError:
+    """Why a reading from Brew Day wasn't saved when its brew log isn't the open one."""
+    if open_day_id is None:
+        return APIError(409, NO_OPEN_LOG, "no_open_log")
+    return APIError(409, LOG_CHANGED, "log_changed")
 
 
 class BrewDayService:
@@ -344,6 +404,98 @@ class BrewDayService:
             })
         return {**result, "brews": brews}
 
+    def _check_recipe_prompts(self, day_id, data):
+        """Each entry's recipe reminder, if it names one, must be one of this brew log's."""
+        prompt_ids = {prompt["prompt_id"] for prompt in self.store.recipe_prompts(day_id)}
+        if any(item.get("recipe_prompt_id") is not None and item["recipe_prompt_id"] not in prompt_ids for item in data):
+            raise ValueError("The recipe checkpoint does not belong to this brew log")
+
+    def _temperature_unit(self):
+        """CraftBeerPi's Celsius or Fahrenheit setting, which BrewScribe's page uses for sample temperatures, or None
+        when it can't be read."""
+        if self.settings is None:
+            return None
+        try:
+            supplied = self.settings()
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not read CraftBeerPi's temperature setting for Brew Day")
+            return None
+        unit = supplied.get("temperature_unit") if isinstance(supplied, dict) else None
+        return unit if unit in ("c", "f") else None
+
+    def _reading_targets(self, snapshot, raw_recipe) -> dict:
+        """What BrewScribe's page would save a reading in each reminder's stage with, by stage, from CraftBeerPi's
+        kettles and current recipe and the open log's recipe link and reminders."""
+        host = None
+        if self.vessels is not None and (raw_recipe is not _RECIPE_NOT_SUPPLIED or self.recipe is not None):
+            try:
+                host = (vessel_list(self.vessels()),
+                        recipe_state(self.recipe() if raw_recipe is _RECIPE_NOT_SUPPLIED else raw_recipe))
+            except (OSError, ValueError, TypeError):
+                logger.exception("Could not read CraftBeerPi's kettles or recipe for a reading from Brew Day")
+        targets = {}
+        for reminder in READING_REMINDERS.values():
+            stage = reminder["stage"]
+            targets[stage] = (
+                reading_target(stage, *host, snapshot["recipe_link"], snapshot["recipe_prompts"]) if host
+                else {"recipe_link_id": None, "recipe_prompt_id": None, "vessel": None, "vessel_problem": HOST_UNREADABLE}
+            )
+        return targets
+
+    def _brew_day_readings(self, raw_recipe):
+        """What Brew Day can save from its reminders now, and what BrewScribe would save each reading as."""
+        unit = self._temperature_unit()
+        day = self.store.open_day()
+        if day is None:
+            return 200, {"log": None, "why_not": NO_OPEN_LOG, "temperature_unit": unit,
+                         "reminders": [reminder_answer(title) for title in READING_REMINDERS]}
+        snapshot = self.store.snapshot(day.day_id)
+        targets = self._reading_targets(snapshot, raw_recipe)
+        return 200, {
+            "log": {"day_id": snapshot["day"].day_id, "name": snapshot["day"].name}, "why_not": None,
+            "temperature_unit": unit,
+            "reminders": [reminder_answer(title, targets[reminder["stage"]], snapshot["entries"])
+                          for title, reminder in READING_REMINDERS.items()],
+        }
+
+    def _save_brew_day_reading(self, body, raw_recipe):
+        """A reading from Brew Day's reminder pop-up, saved in the open log as BrewScribe's page would save it after
+        RECORD on the same reminder, and through the same checks as the page's own entries."""
+        reading = _brew_day_reading(body)
+        previous = self.store.entry(reading["entry_id"])
+        if previous is not None:
+            return self._brew_day_reading_again(previous, reading)
+        day = self.store.open_day()
+        if day is None or day.day_id != reading["day_id"]:
+            raise _not_open(None if day is None else day.day_id)
+        stage = READING_REMINDERS[reading["title"]]["stage"]
+        target = self._reading_targets(self.store.snapshot(day.day_id), raw_recipe)[stage]
+        if target["vessel"] is None:
+            raise APIError(409, f"{target['vessel_problem']} {VESSEL_UNKNOWN}", "vessel_unknown")
+        data = reading_data(stage, reading, target)
+        validate_manual_data(reading["kind"], data)
+        self._check_recipe_prompts(day.day_id, [data])
+        try:
+            entry, new = self.store.append_on_receipt(
+                day.day_id, reading["entry_id"], reading["kind"], BREW_DAY_SOURCE, data,
+            )
+        except NotOpenError as error:
+            raise _not_open(error.open_day_id) from error
+        return (201, reading_receipt(entry)) if new else self._brew_day_reading_again(entry, reading)
+
+    @staticmethod
+    def _brew_day_reading_again(entry, reading):
+        """A reading sent again with an entry ID already saved: the same answer if it's the same reading, else 409."""
+        fields = ("value", "temperature", "temperature_unit")
+        if (
+            entry.day_id != reading["day_id"] or entry.kind != reading["kind"] or entry.source_id != BREW_DAY_SOURCE
+            or entry.data.get("measurement_stage") != READING_REMINDERS[reading["title"]]["stage"]
+            or not _same_json({key: entry.data[key] for key in fields if key in entry.data},
+                              {key: reading[key] for key in fields if key in reading})
+        ):
+            raise APIError(409, ENTRY_ID_REUSED, "entry_id_reused")
+        return 200, reading_receipt(entry)
+
     def handle(
         self, method: str, target: str, body=None, *,
         recipe_snapshot=_RECIPE_NOT_SUPPLIED,
@@ -435,6 +587,14 @@ class BrewDayService:
                 **self.store.observe_clock(),
                 "observations": self.store.clock_observations(),
             }
+        if parts == ["api", "brew-day", "readings"]:
+            if query:
+                raise ValueError("Brew Day's readings route does not accept query parameters")
+            if method == "GET":
+                return self._brew_day_readings(recipe_snapshot)
+            if method == "POST":
+                return self._save_brew_day_reading(body, recipe_snapshot)
+            raise APIError(405, "Method not allowed")
         if parts == ["api", "days"]:
             if method == "GET":
                 return 200, {"days": [asdict(day) for day in self.store.list_days()]}
@@ -524,9 +684,7 @@ class BrewDayService:
             if not isinstance(body["entries"], list) or not 1 <= len(body["entries"]) <= 200:
                 raise ValueError("A sync request must contain from 1 to 200 entries")
             entries = [validate_manual_entry(entry) for entry in body["entries"]]
-            prompt_ids = {prompt["prompt_id"] for prompt in self.store.recipe_prompts(day_id)}
-            if any(entry.data.get("recipe_prompt_id") is not None and entry.data["recipe_prompt_id"] not in prompt_ids for entry in entries):
-                raise ValueError("The recipe checkpoint does not belong to this brew log")
+            self._check_recipe_prompts(day_id, [entry.data for entry in entries])
             return 200, {
                 "entries": [
                     asdict(entry) for entry in self.store.append(day_id, entries)

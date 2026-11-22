@@ -1,5 +1,6 @@
 // Status-only synthetic fixture. Actual native timing and pop-up acceptance are separate.
 import * as storage from "/storage.js";
+import {finishBrewDay} from "/__tests__/stages.js";
 const $ = id => document.getElementById(id);
 let checks = 0;
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
@@ -86,5 +87,155 @@ export async function runReminderChecks() {
       "Reminder status advanced the recipe or invented a measurement stage");
     return {passed: true, checks, statusOnlyFixture: true, noMeasurementSaved: true,
       noBrowserArmingEndpoint: true, heatingNotConfirmation: true};
+  } finally { db.close(); }
+}
+
+/* A mash pH saved from Brew Day's reminder pop-up through BrewScribe's own call, with BrewScribe's page open beside
+   Brew Day (/?brew-day), its alarm line fed by the fixture's stand-in for CraftBeerPi's /ws. The page must pick the
+   reading up on its own, show it as it shows its own, and let Correct… and Withdraw work on it. Each reading is also
+   saved on the page after RECORD in the same situation, and the two entries must carry the same data. */
+export async function runBrewDayReadingChecks() {
+  const db = await storage.openDatabase("brewscribe:/");
+  const early = "Check mash pH", late = "BrewScribe: Check mash pH before mash-out";
+  const recipe = {basic: {name: "Brew Day readings"}, steps: [
+    {id: "dough", name: "Dough in", type: "MashInStep", status: "D", props: {Kettle: "test-mash"}},
+    {id: "rest", name: "Saccharification", type: "MashStep", status: "A", props: {Kettle: "test-mash"}},
+    {id: "mash-out", name: "Mash out", type: "HeatStep", status: "I", props: {Kettle: "test-hlt"}},
+    {id: "boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "test-bk"}},
+  ]};
+  try {
+    const state = () => storage.localState(db);
+    const synced = async () => !(await state()).commands.length &&
+      $("status").getAttribute("aria-busy") === "false" && $("status").textContent.startsWith("BrewScribe server: connected.");
+    const input = (id, value) => {
+      $(id).value = value;
+      $(id).dispatchEvent(new Event("input", {bubbles: true}));
+    };
+    const json = async response => ({status: response.status, body: await response.json()});
+    const readings = body => fetch("/api/brew-day/readings", body ? {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : undefined).then(json);
+    const alarms = async messages => (await fetch("/__tests__/alarms", {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({messages})}).then(json)).body.pages;
+    const reminder = (id, title) => ({topic: "notifiaction", id, type: "info", title, message: "Check the mash pH.",
+      action: [{id: "ok", label: "OK"}]});
+    const sorted = value => JSON.stringify(Object.keys(value).sort().map(key => [key, value[key]]));
+    let dayId;
+    const onServer = async id => (await (await fetch(`/api/days/${dayId}`)).json()).entries.find(entry => entry.entry_id === id);
+    const prompt = async (step, phase) => (await state()).prompts[dayId]?.find(item => item.step_id === step && item.phase === phase);
+    const saved = async title => (await readings()).body.reminders.find(item => item.title === title).readings[0].saved;
+    // Saved on the page with the stage RECORD opened, then from Brew Day with the same reminder: the same data.
+    const samePair = async (title, value, sample = "") => {
+      const before = new Set((await state()).entries.map(entry => entry.entry_id));
+      const mine = entry => entry.kind === "ph" && entry.source_id !== "brew-day" && !before.has(entry.entry_id);
+      input("ph", String(value)); input("ph-temperature", sample);
+      $("entry-form").requestSubmit();
+      await wait(async () => (await state()).entries.some(entry => mine(entry) && !entry.pending) && await synced(),
+        `The page didn't save pH ${value}`);
+      const typed = (await state()).entries.find(mine);
+      const sent = {entry_id: storage.uuid(), day_id: dayId, title, kind: "ph", value,
+        ...(sample ? {temperature: Number(sample), temperature_unit: "f"} : {})};
+      const answer = await readings(sent);
+      check(answer.status === 201 && answer.body.entry_id === sent.entry_id, `Brew Day's pH ${value} wasn't saved: ${JSON.stringify(answer)}`);
+      const page = await onServer(typed.entry_id), brewDay = await onServer(sent.entry_id);
+      check(brewDay.kind === "ph" && brewDay.source_id === "brew-day" && sorted(brewDay.data) === sorted(page.data),
+        `Brew Day saved ${JSON.stringify(brewDay.data)} where the page saved ${JSON.stringify(page.data)}`);
+      return {sent, answer: answer.body, typed: page, data: brewDay.data};
+    };
+
+    if ((await state()).days.some(day => day.status !== "finished")) {
+      await wait(async () => !$("brew-workspace").hidden && await synced(), "The reminder-status brew didn't reopen");
+      finishBrewDay();
+      await wait(async () => !$("start-panel").hidden && await synced(), "The reminder-status brew didn't finish");
+    }
+    await host({recipe, vessels: [{id: "test-hlt", name: "HLT"}, {id: "test-mash", name: "Mash Tun"},
+      {id: "test-bk", name: "Boil Kettle"}]});
+    await wait(async () => (await state()).recipe?.name === recipe.basic.name && await synced() &&
+      $("start-recipe-label").textContent.includes(recipe.basic.name), "The mash recipe didn't load");
+    check((await readings()).body.log === null, "Brew Day was offered a log before one was started");
+    $("start-use-recipe").checked = true;
+    $("start-form").requestSubmit();
+    await wait(async () => {
+      const now = await state();
+      dayId = now.selected;
+      return $("composer").dataset.stage === "mash_start" && now.recipeLinks[dayId]?.pending === false &&
+        $("composer").dataset.context === `recipe:${(await prompt("rest", "A"))?.prompt_id}:mash_start` && await synced();
+    }, "The brew didn't start at Early mash, following the rest");
+
+    await wait(async () => await alarms([]) > 0, "The page didn't connect to the stand-in for CraftBeerPi's /ws");
+    await alarms([reminder("early", early), reminder("late", late)]);
+    await wait(() => $("cbpi-alarm-title").textContent === "CHECK MASH pH" && !$("cbpi-alarm-record").hidden,
+      "Brew Day's Check mash pH reminder didn't show with Record");
+    const answer = (await readings()).body;
+    check(answer.log?.day_id === dayId && answer.temperature_unit === "f" &&
+      answer.reminders.map(item => `${item.title}: ${item.vessel} ${item.page}`).join() ===
+        `${early}: Mash Tun /#stage=mash_start&focus=ph,${late}: Mash Tun /#stage=mash_end&focus=ph`,
+      `Brew Day wasn't offered both reminders at the mash: ${JSON.stringify(answer)}`);
+
+    // RECORD on the reminder, as the brewer does on this page, then the same reading from Brew Day.
+    $("cbpi-alarm-record").click();
+    await wait(() => document.activeElement === $("ph") && $("composer").dataset.stage === "mash_start",
+      "Record didn't open Early mash with the cursor in pH");
+    const first = await samePair(early, 5.38, "68");
+    await wait(() => $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.38 recorded"), "The page's own pH wasn't ticked");
+    const sent = {entry_id: storage.uuid(), day_id: dayId, title: early, kind: "ph", value: 5.42, temperature: 68,
+      temperature_unit: "f"};
+    const posted = await readings(sent), again = await readings(sent);
+    check(posted.status === 201 && posted.body.text === "pH 5.42 saved in BrewScribe (Early mash, Mash Tun)" &&
+      again.status === 200 && JSON.stringify(again.body) === JSON.stringify(posted.body),
+      `Brew Day's pH, or the same one sent again, got ${JSON.stringify([posted, again])}`);
+    // Nothing here asks the page to sync: its own check, every 15 seconds, must find the reading.
+    const sentAt = performance.now();
+    await wait(() => $("stage-records").textContent.includes("pH 5.42") &&
+      $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.42 recorded"),
+      "Within its sync interval, the page didn't show Brew Day's pH in Early mash's readings and the alarm line");
+    const pickedUpMs = Math.round(performance.now() - sentAt);
+    check((await saved(early))?.entry_id === sent.entry_id, "Brew Day isn't told its own pH is the one standing");
+
+    // Correct… and then Withdraw on it, from the page's list of entries.
+    const correct = async id => {
+      const button = $("entries").querySelector(`button[data-correct="${id}"]`);
+      check(!!button, "The reading has no Correct… in the page's list of entries");
+      button.click();
+      await wait(() => $("correct-dialog").open && !$("correct-form").hidden, "Correct… didn't open");
+    };
+    await correct(sent.entry_id);
+    $("correct-value").value = "5.45";
+    $("correct-form").requestSubmit();
+    let correction;
+    await wait(async () => {
+      correction = (await state()).entries.find(entry => entry.data?.replaces === sent.entry_id && !entry.pending);
+      return correction && await synced() && $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.45 recorded");
+    }, "Correct… didn't replace Brew Day's pH on the server and in the alarm line");
+    check((await saved(early))?.entry_id === correction.entry_id && correction.data.value === 5.45 &&
+      correction.data.measurement_stage === "mash_start" && correction.data.vessel_id === "test-mash",
+      "The correction of Brew Day's pH isn't the reading standing in Early mash");
+    await correct(correction.entry_id);
+    $("correct-withdraw").click();
+    await wait(async () => (await state()).entries.some(entry => entry.kind === "withdrawal" && !entry.pending &&
+      entry.data.withdraws.includes(correction.entry_id)) && await synced() &&
+      $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.38 recorded"), "Withdraw didn't take the corrected pH back");
+    // Brew Day's own 5.38, saved after the page's, is the newest reading left standing.
+    check((await saved(early))?.entry_id === first.sent.entry_id, "After the withdrawal, Brew Day isn't told which pH stands");
+
+    // At mash-out the page follows the recipe to End of mash. Record its reminder there, then Early mash's by link.
+    recipe.steps[1].status = "D"; recipe.steps[2].status = "A";
+    await host({recipe});
+    await wait(async () => $("composer").dataset.stage === "mash_end" &&
+      $("composer").dataset.context === `recipe:${(await prompt("mash-out", "A"))?.prompt_id}:mash_end` && await synced(),
+      "The page didn't follow the recipe to End of mash at mash-out");
+    $("cbpi-alarm-more").click();
+    $("cbpi-alarm-list").querySelector('button[data-alarm="prompt:late"][data-action="record"]').click();
+    await wait(() => document.activeElement === $("ph") && $("composer").dataset.stage === "mash_end",
+      "Record on the end-of-mash reminder didn't open End of mash with the cursor in pH");
+    const mashOut = await samePair(late, 5.31);
+    check(mashOut.data.recipe_prompt_id === (await prompt("mash-out", "A")).prompt_id && mashOut.data.vessel_id === "test-mash",
+      "At mash-out, the end-of-mash pH lost mash-out's reminder or took the heating vessel");
+    location.hash = "#stage=mash_start&focus=ph";
+    await wait(() => document.activeElement === $("ph") && $("composer").dataset.stage === "mash_start" && !location.hash,
+      "The link to Early mash didn't open it with the cursor in pH");
+    const lateEarly = await samePair(early, 5.36);
+    check(lateEarly.data.recipe_prompt_id === first.data.recipe_prompt_id, "A late early-mash pH lost the rest's reminder");
+    return {passed: true, checks, dayId, pickedUpMs, answer, saved: [first, mashOut, lateEarly].map(item => item.data),
+      correction: correction.data};
   } finally { db.close(); }
 }

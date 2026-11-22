@@ -108,6 +108,26 @@ class HTTPTests(unittest.TestCase):
         status, _, _ = self.request("GET", "/api/health", headers={"Host": "unrelated.invalid"})
         self.assertEqual(status, 403)
 
+    def test_brew_day_saves_a_reading_and_other_websites_are_refused(self):
+        service = self.server.service
+        service.vessels = lambda: [{"id": "mash-id", "name": "Mash Tun"}]
+        service.recipe = lambda: {"basic": {"name": ""}, "steps": []}
+        day = service.store.start_day()
+        reading = {"entry_id": str(uuid4()), "day_id": day.day_id, "title": "Check mash pH", "kind": "ph", "value": 5.42}
+        status, _, _ = self.request("POST", "/api/brew-day/readings", reading,
+                                    headers={"Origin": "https://unrelated.invalid"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.request("GET", "/api/brew-day/readings", headers={"Host": "unrelated.invalid"})[0], 403)
+        self.assertIsNone(service.store.entry(reading["entry_id"]))
+        status, receipt, headers = self.request("POST", "/api/brew-day/readings", reading)
+        self.assertEqual((status, receipt["text"], headers["Cache-Control"]),
+                         (201, "pH 5.42 saved in BrewScribe (Early mash, Mash Tun)", "no-store"))
+        status, answer, _ = self.request("GET", "/api/brew-day/readings")
+        self.assertEqual((status, answer["reminders"][0]["page"], answer["reminders"][0]["readings"][0]["saved"]["value"]),
+                         (200, "/#stage=mash_start&focus=ph", 5.42))
+        status, refused, _ = self.request("POST", "/api/brew-day/readings", {**reading, "value": 5.5})
+        self.assertEqual((status, refused["reason"]), (409, "entry_id_reused"))
+
     def test_past_brews_and_leaving_a_brew_out_are_refused_to_other_websites(self):
         status, result, _ = self.request("GET", "/api/history")
         self.assertEqual((status, result["brews"], result["complete"]), (200, [], True))
