@@ -983,14 +983,16 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   the `vessel` BrewScribe would save the reading against or `vessel_problem`
   saying why it can't tell, a `page` link to that stage on BrewScribe's page,
   and its `readings`. Each reading has its `kind`, `label`, `min` and `max`,
-  and `decimals`. `sample_temperature` is `asked` where the reminder's words
-  ask for the sample's temperature and `optional` otherwise; either way a
-  temperature is taken, never needed. `sample_usual` is the range of cooled
-  sample temperatures BrewScribe's page takes without asking you to check
-  them, as `min` and `max` in `temperature_unit` (`null` without a unit).
-  `target` is the recipe's mash pH target, which the page shows beside its pH
-  box, or `null`. `saved` is the reading standing in that stage now
-  (`entry_id`, `value`, `text` and `occurred_at`) or `null`.
+  and `decimals`, the fewest decimals BrewScribe writes it with: a pH of 5.4
+  is "pH 5.40" in `text` and on BrewScribe's page. `sample_temperature` is
+  `asked` where the reminder's words ask for the sample's temperature and
+  `optional` otherwise; either way a temperature is taken, never needed.
+  `sample_usual` is the range of cooled sample temperatures BrewScribe's page
+  takes without asking you to check them, as `min` and `max` in
+  `temperature_unit` (`null` without a unit). `target` is the recipe's mash pH
+  target, which the page shows beside its pH box, or `null`. `saved` is the
+  reading standing in that stage now (`entry_id`, `value`, `text` and
+  `occurred_at`) or `null`.
 - `POST /api/brew-day/readings`: save one, with `entry_id` (a UUID chosen by
   the client), `day_id` (the open brew's), `title` (the reminder's), `kind`
   (`ph`), `value`, and optionally `temperature` with `temperature_unit`.

@@ -7,7 +7,7 @@ import {
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg} from "./math.js";
+import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS} from "./math.js";
 import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, newestEntry, reminderRecorded, reminderStillNeeded, shout, stageLink} from "./alarms.js";
 import {beerSmithIntro, brewCounts, brewTime, countWords, countingChange, leaveOutEffect, newestFirst, statusText} from "./history.js";
 
@@ -526,12 +526,12 @@ function stageNavigation() {
     (recordingPrompt ? {name: recordingPrompt.step_name} : undefined);
   return worksheetNavigation(manualCheckpoints.map(item => item.id), stage, recipeForFollowing, step);
 }
-// Short forms of saved values for the stage list and the open stage: "pH 5.42", "7.5 US gal", "12.8 °Bx".
+// Short forms of saved values for the stage list and the open stage: "pH 5.40", "7.5 US gal", "12.8 °Bx".
 function entryValue(entry, withSample = false) {
   const data = entry.data;
   const sample = withSample && data.temperature !== undefined
     ? ` (${data.temperature} °${String(data.temperature_unit).toUpperCase()})` : "";
-  if (entry.kind === "ph") return `pH ${data.value}${sample}`;
+  if (entry.kind === "ph") return `pH ${readingNumber(data.value, PH_DECIMALS)}${sample}`;
   if (entry.kind === "volume") return `${data.value} ${unit(data.unit)}`;
   if (entry.kind === "gravity") return `${data.value} ${gravityLabel(data.scale)}${sample}`;
   if (entry.kind === "addition") return `${data.name} ${data.amount} ${unit(data.unit, data.amount)}`;
@@ -1587,7 +1587,7 @@ function describe(entry) {
       return `${raw}; estimated SG ${estimate.estimated_sg.toFixed(3)}${estimate.suitable_for_advice ? "" : " (uncorrected or temperature not confirmed)"}`;
     } catch (error) { return `${raw}; SG estimate unavailable: ${error.message}`; }
   }
-  if (entry.kind === "ph") return `${data.vessel}: pH ${data.value}${data.temperature !== undefined ? ` at ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
+  if (entry.kind === "ph") return `${data.vessel}: pH ${readingNumber(data.value, PH_DECIMALS)}${data.temperature !== undefined ? ` at ${data.temperature} ${data.temperature_unit.toUpperCase()}` : ""}`;
   if (entry.kind === "addition") return `${data.vessel}: added ${data.amount} ${unit(data.unit, data.amount)} ${data.name}${data.alpha_acid_percent !== undefined ? ` (${data.alpha_acid_percent}% alpha acid)` : ""}`;
   if (entry.kind === "note") return data.text;
   if (entry.kind === "withdrawal") return `Took back ${counted(data.withdraws?.length || 0, "entry", "entries")}. They stay in the log, marked as withdrawn.`;

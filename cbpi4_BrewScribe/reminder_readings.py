@@ -32,7 +32,8 @@ READING_REMINDERS = {
 }
 # The stages' names as BrewScribe's page shows them (manualCheckpoints in web/app.js).
 STAGE_NAMES = {"mash_start": "Early mash", "mash_end": "End of mash"}
-# Each kind of reading: its label, the values BrewScribe accepts, and how many decimals it shows.
+# Each kind of reading: its label, the values BrewScribe accepts, and the fewest decimals it's written with, here and on
+# BrewScribe's page (PH_DECIMALS in web/math.js): 5.40, as Brew Day's pH box shows it.
 READINGS = {"ph": {"label": "pH", "min": 0, "max": 14, "decimals": 2}}
 # The cooled-sample temperatures BrewScribe's page takes without asking the brewer to check them, by temperature unit,
 # bounds included: sampleTemperatureWarning in web/math.js warns below 10 °C and above 35 °C.
@@ -238,9 +239,18 @@ def number_text(value) -> str:
     return f"{mantissa}e{'+' if int(power) > 0 else '-'}{abs(int(power))}"
 
 
+def reading_number(value, decimals: int) -> str:
+    """A reading's number for the brewer to read, as BrewScribe's page writes it (readingNumber in web/math.js): as
+    saved, with zeros added up to `decimals` places but never rounded, so 5.4 is "5.40" and 5.425 stays "5.425". A
+    number written with an exponent, such as 1e-7, stays as it is."""
+    text = number_text(value)
+    whole, _, fraction = text.partition(".")
+    return text if "e" in text or len(fraction) >= decimals else f"{whole}.{fraction.ljust(decimals, '0')}"
+
+
 def reading_text(kind: str, value) -> str:
-    """A reading's value as the page shows it in its stage and in "✓ pH 5.42 recorded" (entryValue in app.js)."""
-    return f"{READINGS[kind]['label']} {number_text(value)}"
+    """A reading's value as the page shows it in its stage and in "✓ pH 5.40 recorded" (entryValue in app.js)."""
+    return f"{READINGS[kind]['label']} {reading_number(value, READINGS[kind]['decimals'])}"
 
 
 def standing_reading(entries, stage: str, kind: str):

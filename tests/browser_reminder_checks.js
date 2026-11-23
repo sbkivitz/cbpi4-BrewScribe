@@ -177,25 +177,33 @@ export async function runBrewDayReadingChecks() {
       boxes.every(box => box.sample_usual?.min === 50 && box.sample_usual?.max === 95),
       `Brew Day's pH boxes ${JSON.stringify(boxes)} don't match the page's "${$("ph-usual-range").textContent}"`);
 
-    // RECORD on the reminder, as the brewer does on this page, then the same reading from Brew Day.
+    // RECORD on the reminder, as the brewer does on this page, then the same reading from Brew Day. Both end in 0, as
+    // readings from a box that steps from 5.40 often do, and both are written with 2 decimals wherever they're read.
     $("cbpi-alarm-record").click();
     await wait(() => document.activeElement === $("ph") && $("composer").dataset.stage === "mash_start",
       "Record didn't open Early mash with the cursor in pH");
-    const first = await samePair(early, 5.38, "68");
-    await wait(() => $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.38 recorded"), "The page's own pH wasn't ticked");
-    const sent = {entry_id: storage.uuid(), day_id: dayId, title: early, kind: "ph", value: 5.42, temperature: 68,
+    const first = await samePair(early, 5.3, "68");
+    await wait(() => $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.30 recorded"), "The page's own pH wasn't ticked");
+    check($("save-status-brief").textContent.includes("pH 5.30 (68 °F) in Mash Tun") &&
+      $("ph-last").textContent.startsWith("Last saved here: 5.30 (68 °F)") &&
+      first.answer.text === "pH 5.30 saved in BrewScribe (Early mash, Mash Tun)" && (await saved(early))?.text === "pH 5.30",
+      `A pH of 5.3 isn't written as 5.30: "${$("save-status-brief").textContent}", "${$("ph-last").textContent}", ` +
+      `${JSON.stringify(first.answer)}`);
+    const sent = {entry_id: storage.uuid(), day_id: dayId, title: early, kind: "ph", value: 5.4, temperature: 68,
       temperature_unit: "f"};
     const posted = await readings(sent), again = await readings(sent);
-    check(posted.status === 201 && posted.body.text === "pH 5.42 saved in BrewScribe (Early mash, Mash Tun)" &&
+    check(posted.status === 201 && posted.body.text === "pH 5.40 saved in BrewScribe (Early mash, Mash Tun)" &&
       again.status === 200 && JSON.stringify(again.body) === JSON.stringify(posted.body),
       `Brew Day's pH, or the same one sent again, got ${JSON.stringify([posted, again])}`);
     // Nothing here asks the page to sync: its own check, every 15 seconds, must find the reading.
     const sentAt = performance.now();
-    await wait(() => $("stage-records").textContent.includes("pH 5.42") &&
-      $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.42 recorded"),
+    await wait(() => $("stage-records").textContent.includes("pH 5.40") &&
+      $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.40 recorded"),
       "Within its sync interval, the page didn't show Brew Day's pH in Early mash's readings and the alarm line");
     const pickedUpMs = Math.round(performance.now() - sentAt);
     check((await saved(early))?.entry_id === sent.entry_id, "Brew Day isn't told its own pH is the one standing");
+    const logged = $("entries").querySelector(`li[data-entry-id="${sent.entry_id}"] .entry-data`)?.textContent;
+    check(logged === "Mash Tun: pH 5.40 at 68 F", `The entry log writes Brew Day's pH as "${logged}"`);
 
     // Correct… and then Withdraw on it, from the page's list of entries.
     const correct = async id => {
@@ -205,6 +213,8 @@ export async function runBrewDayReadingChecks() {
       await wait(() => $("correct-dialog").open && !$("correct-form").hidden, "Correct… didn't open");
     };
     await correct(sent.entry_id);
+    check($("correct-original").textContent.endsWith(": pH 5.40 (68 °F)"),
+      `Correct… names Brew Day's pH as "${$("correct-original").textContent}"`);
     $("correct-value").value = "5.45";
     $("correct-form").requestSubmit();
     let correction;
@@ -219,8 +229,8 @@ export async function runBrewDayReadingChecks() {
     $("correct-withdraw").click();
     await wait(async () => (await state()).entries.some(entry => entry.kind === "withdrawal" && !entry.pending &&
       entry.data.withdraws.includes(correction.entry_id)) && await synced() &&
-      $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.38 recorded"), "Withdraw didn't take the corrected pH back");
-    // Brew Day's own 5.38, saved after the page's, is the newest reading left standing.
+      $("cbpi-alarm-done").textContent.startsWith("\u2713 pH 5.30 recorded"), "Withdraw didn't take the corrected pH back");
+    // Brew Day's own 5.30, saved after the page's, is the newest reading left standing.
     check((await saved(early))?.entry_id === first.sent.entry_id, "After the withdrawal, Brew Day isn't told which pH stands");
 
     // At mash-out the page follows the recipe to End of mash. Record its reminder there, then Early mash's by link.

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from cbpi4_BrewScribe.native_reminders import checkpoint_plan
 from cbpi4_BrewScribe.recipes import recipe_state
-from cbpi4_BrewScribe.reminder_readings import READING_REMINDERS, STAGE_NAMES
+from cbpi4_BrewScribe.reminder_readings import READINGS, READING_REMINDERS, STAGE_NAMES, reading_text
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore
 
@@ -110,6 +110,16 @@ class ReminderReadingTests(unittest.TestCase):
         page = (WEB / "app.js").read_text(encoding="utf-8")
         for stage, name in STAGE_NAMES.items():
             self.assertTrue(f'{{id: "{stage}", name: "{name}"' in page, f"BrewScribe's page doesn't call {stage} {name!r}")
+
+    def test_a_ph_is_written_as_brewscribes_page_writes_it(self):
+        values = [5.4, 5.42, 5.425, 7, 0, 14, 5.1, 1e-7]
+        script = ("const page = await import(process.argv[1]); console.log(JSON.stringify({decimals: page.PH_DECIMALS, "
+                  "numbers: JSON.parse(process.argv[2]).map(value => page.readingNumber(value, page.PH_DECIMALS))}));")
+        page = self.node(script, (WEB / "math.js").as_uri(), json.dumps(values))
+        self.assertEqual(page["decimals"], READINGS["ph"]["decimals"])
+        written = ["5.40", "5.42", "5.425", "7.00", "0.00", "14.00", "5.10", "1e-7"]
+        self.assertEqual(page["numbers"], written)
+        self.assertEqual([reading_text("ph", value) for value in values], [f"pH {number}" for number in written])
 
     def test_with_no_open_log_every_reminder_is_listed_and_nothing_can_be_saved(self):
         answer = self.readings()
@@ -242,7 +252,7 @@ class ReminderReadingTests(unittest.TestCase):
         original = self.store.entry(body["entry_id"])
         corrected = self.page_entry(day_id, "ph", {**original.data, "value": 5.4, "replaces": body["entry_id"]},
                                     original.occurred_at)
-        self.assertEqual((saved()["entry_id"], saved()["text"]), (corrected, "pH 5.4"))
+        self.assertEqual((saved()["entry_id"], saved()["text"]), (corrected, "pH 5.40"))
         self.page_entry(day_id, "withdrawal", {"withdraws": [corrected]})
         self.assertEqual(saved()["entry_id"], typed)
         self.page_entry(day_id, "withdrawal", {"withdraws": [typed]})
@@ -253,7 +263,7 @@ class ReminderReadingTests(unittest.TestCase):
         body, (status, receipt) = self.post(day_id, value=5, temperature=68.5, temperature_unit="f")
         self.assertEqual((status, receipt), (201, {
             "entry_id": body["entry_id"], "day_id": day_id, "stage": "mash_start", "vessel": "Mash Tun",
-            "text": "pH 5 saved in BrewScribe (Early mash, Mash Tun)",
+            "text": "pH 5.00 saved in BrewScribe (Early mash, Mash Tun)",
         }))
         entry = self.store.entry(body["entry_id"])
         self.assertEqual((entry.source_id, entry.occurred_at, entry.received_at),

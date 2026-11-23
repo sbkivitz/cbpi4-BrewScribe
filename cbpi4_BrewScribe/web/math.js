@@ -205,6 +205,16 @@ export function readingSg(data) {
 export function ogText(reading) {
   return `${reading.rough ? "≈" : ""}${fixed3(reading.sg)}`;
 }
+// The fewest decimals a pH reading is written with: 5.40, as the report prints it and Brew Day's pH box shows it. The
+// server writes Brew Day's answers with the same number (READINGS in reminder_readings.py).
+export const PH_DECIMALS = 2;
+/* A reading's number for the brewer to read: as saved, with zeros added up to `decimals` places but never rounded, so
+   5.4 is "5.40" and 5.425 stays "5.425". A number written with an exponent, such as 1e-7, stays as it is. */
+export function readingNumber(value, decimals) {
+  const text = String(value), [whole, fraction = ""] = text.split(".");
+  return !Number.isFinite(value) || text.includes("e") || fraction.length >= decimals
+    ? text : `${whole}.${fraction.padEnd(decimals, "0")}`;
+}
 /* A gravity reading against the planned OG, in the report's words, with the plan named: "4 points over the planned
    1.049", or "≈1.050 SG, about 1 point over the planned 1.049" from Brix. Points come from the unrounded SG, as the
    report's do. Empty for °P, Brix from a hydrometer, or with no planned OG. */
