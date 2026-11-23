@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from cbpi4_BrewScribe.native_reminders import checkpoint_plan
 from cbpi4_BrewScribe.recipes import recipe_state
 from cbpi4_BrewScribe.reminder_readings import READING_REMINDERS, STAGE_NAMES
 from cbpi4_BrewScribe.service import APIError, BrewDayService
@@ -87,20 +88,25 @@ class ReminderReadingTests(unittest.TestCase):
     def ph_entries(self):
         return [entry for day in self.store.list_days() for entry in self.store.entries(day.day_id) if entry.kind == "ph"]
 
-    def test_the_reminders_are_the_ones_brewscribes_page_records_from(self):
+    def node(self, script, *arguments):
+        """What a script, run as a module in Node.js with these arguments, printed as JSON."""
         node = shutil.which("node")
         if node is None:
-            self.skipTest("Needs Node.js to read the page's own list of reminders (web/alarms.js)")
-        script = "const page = await import(process.argv[1]); console.log(JSON.stringify(page.REMINDER_TARGETS));"
-        result = subprocess.run([node, "--input-type=module", "-e", script, (WEB / "alarms.js").as_uri()],
+            self.skipTest("Needs Node.js to run BrewScribe's page code")
+        result = subprocess.run([node, "--input-type=module", "-e", script, *arguments],
                                 capture_output=True, text=True, timeout=60, check=True,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        targets = json.loads(result.stdout)
+        return json.loads(result.stdout)
+
+    def test_the_reminders_are_the_ones_brewscribes_page_records_from(self):
+        script = "const page = await import(process.argv[1]); console.log(JSON.stringify(page.REMINDER_TARGETS));"
+        page_reminders = self.node(script, (WEB / "alarms.js").as_uri())
         for title, reminder in READING_REMINDERS.items():
             with self.subTest(title=title):
-                self.assertIn(title, targets)
-                self.assertEqual(targets[title]["stage"], reminder["stage"])
-                self.assertEqual(targets[title].get("needs") or [targets[title]["focus"]], list(reminder["readings"]))
+                self.assertIn(title, page_reminders)
+                self.assertEqual(page_reminders[title]["stage"], reminder["stage"])
+                self.assertEqual(page_reminders[title].get("needs") or [page_reminders[title]["focus"]],
+                                 list(reminder["readings"]))
         page = (WEB / "app.js").read_text(encoding="utf-8")
         for stage, name in STAGE_NAMES.items():
             self.assertTrue(f'{{id: "{stage}", name: "{name}"' in page, f"BrewScribe's page doesn't call {stage} {name!r}")
@@ -120,19 +126,81 @@ class ReminderReadingTests(unittest.TestCase):
 
     def test_an_open_log_answers_each_reminder_with_its_stage_vessel_and_page(self):
         day_id = self.start()
-        reading = {"kind": "ph", "label": "pH", "min": 0, "max": 14, "decimals": 2, "sample_temperature": "optional",
-                   "saved": None}
+
+        def reading(sample):
+            return {"kind": "ph", "label": "pH", "min": 0, "max": 14, "decimals": 2, "sample_temperature": sample,
+                    "sample_usual": {"min": 50, "max": 95}, "target": None, "saved": None}
+
         self.assertEqual(self.readings(), {
             "log": {"day_id": day_id, "name": "Pale ale"}, "why_not": None, "temperature_unit": "f",
             "reminders": [
                 {"title": EARLY, "stage": "mash_start", "stage_name": "Early mash", "vessel": "Mash Tun",
-                 "vessel_problem": None, "page": "/#stage=mash_start&focus=ph", "readings": [reading]},
+                 "vessel_problem": None, "page": "/#stage=mash_start&focus=ph", "readings": [reading("optional")]},
                 {"title": LATE, "stage": "mash_end", "stage_name": "End of mash", "vessel": "Mash Tun",
-                 "vessel_problem": None, "page": "/#stage=mash_end&focus=ph", "readings": [reading]},
+                 "vessel_problem": None, "page": "/#stage=mash_end&focus=ph", "readings": [reading("asked")]},
             ],
         })
         self.service.settings = lambda: {"temperature_unit": "c"}
-        self.assertEqual(self.readings()["temperature_unit"], "c")
+        answer = self.readings()
+        self.assertEqual((answer["temperature_unit"], answer["reminders"][0]["readings"][0]["sample_usual"]),
+                         ("c", {"min": 10, "max": 35}))
+
+    def test_only_the_reminder_whose_words_ask_for_the_samples_temperature_asks_for_it(self):
+        day_id = self.start()
+        self.assertEqual([item["readings"][0]["sample_temperature"] for item in self.readings()["reminders"]],
+                         ["optional", "asked"])
+        # BrewScribe's end-of-mash reminder says to record the sample's temperature. CraftBeerPi's early one doesn't.
+        now, _ = checkpoint_plan({"steps": [step("rest", "Rest", "MashStep", "D"), step("out", "Mash out", "HeatStep", "A")]})
+        self.assertIn("record its actual temperature",
+                      next(message for _, title, message in now if f"BrewScribe: {title}" == LATE))
+        # Asked or not, a temperature is taken and never needed.
+        for title, sample in ((EARLY, {"temperature": 68, "temperature_unit": "f"}), (LATE, {})):
+            self.assertEqual(self.post(day_id, title, **sample)[1][0], 201)
+
+    def test_sample_usual_is_the_usual_range_in_the_answers_temperature_unit(self):
+        for settings, unit, usual in (
+            (lambda: {"temperature_unit": "f"}, "f", {"min": 50, "max": 95}),
+            (lambda: {"temperature_unit": "c"}, "c", {"min": 10, "max": 35}),
+            (None, None, None), (lambda: {"temperature_unit": "K"}, None, None),
+        ):
+            with self.subTest(unit=unit):
+                self.service.settings = settings
+                answer = self.readings()
+                self.assertEqual(answer["temperature_unit"], unit)
+                self.assertEqual([item["readings"][0]["sample_usual"] for item in answer["reminders"]], [usual, usual])
+
+    def test_the_usual_sample_range_is_the_one_brewscribes_page_takes_without_asking(self):
+        cases = []
+        for unit in ("f", "c"):
+            self.service.settings = lambda unit=unit: {"temperature_unit": unit}
+            usual = self.reminder(LATE)["readings"][0]["sample_usual"]
+            cases += [[usual["min"], unit], [usual["max"], unit], [usual["min"] - 0.1, unit], [usual["max"] + 0.1, unit]]
+        script = ("const page = await import(process.argv[1]); console.log(JSON.stringify(JSON.parse(process.argv[2])"
+                  ".map(([value, unit]) => Boolean(page.sampleTemperatureWarning(value, unit)))));")
+        self.assertEqual(self.node(script, (WEB / "math.js").as_uri(), json.dumps(cases)),
+                         [False, False, True, True] * 2, f"Warnings from the page's check for {cases}")
+
+    def test_target_is_the_mash_ph_target_of_the_logs_recipe(self):
+        def targets():
+            return [item["readings"][0]["target"] for item in self.readings()["reminders"]]
+
+        self.raw["basic"]["brewing_reference"] = {"mash_ph_target": 5.4}
+        self.assertEqual(targets(), [None, None])
+        day_id = self.start()
+        self.assertEqual(targets(), [5.4, 5.4])
+        # CraftBeerPi now has the recipe with another target, so it's another recipe: the log keeps the one it confirmed.
+        self.raw["basic"]["brewing_reference"] = {"mash_ph_target": 5.2}
+        self.assertEqual(targets(), [5.4, 5.4])
+        # A log that follows no recipe shows CraftBeerPi's target, and none when it's missing or not a number.
+        self.service.handle("POST", f"/api/days/{day_id}/finish", {})
+        self.start(link=False)
+        for reference, target in (({"mash_ph_target": 5.2}, 5.2), (None, None),
+                                  ({"mash_ph_target": "about 5.4"}, None), ({"mash_ph_target": True}, None)):
+            with self.subTest(reference=reference):
+                self.raw["basic"].pop("brewing_reference", None)
+                if reference is not None:
+                    self.raw["basic"]["brewing_reference"] = reference
+                self.assertEqual(targets(), [target, target])
 
     def test_the_vessel_is_the_recipes_mash_kettle_else_the_only_mash_tun(self):
         self.vessels.append({"id": "copper-id", "name": "Copper"})

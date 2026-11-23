@@ -10,6 +10,7 @@ page that follows the recipe, as the page does until the brewer says otherwise t
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -18,20 +19,26 @@ from typing import Optional
 from .recipes import recipe_definition, step_phase
 from .store import _same_json, superseded_entries
 
-# The reminders Brew Day may save a reading for, by the title CraftBeerPi shows: the stage BrewScribe saves it in, and
-# the readings it takes, in the order Brew Day asks for them. The same titles and stages as REMINDER_TARGETS in
-# web/alarms.js, where RECORD on BrewScribe's page puts the cursor in the same reading.
+# The reminders Brew Day may save a reading for, by the title CraftBeerPi shows: the stage BrewScribe saves it in, the
+# readings it takes, in the order Brew Day asks for them, and whether its words ask for the sample's temperature
+# ("asked") or not ("optional"). Either way BrewScribe takes a temperature and never needs one; Brew Day shows a box
+# for it only where asked. The same titles and stages as REMINDER_TARGETS in web/alarms.js, where RECORD on
+# BrewScribe's page puts the cursor in the same reading.
 READING_REMINDERS = {
     # CraftBeerPi's own early-mash reminder (StepController), which BrewScribe turns on at startup.
-    "Check mash pH": {"stage": "mash_start", "readings": ("ph",)},
-    # BrewScribe's own reminder (native_reminders.py).
-    "BrewScribe: Check mash pH before mash-out": {"stage": "mash_end", "readings": ("ph",)},
+    "Check mash pH": {"stage": "mash_start", "readings": ("ph",), "sample_temperature": "optional"},
+    # BrewScribe's own reminder (native_reminders.py), which says to record the cooled sample's temperature.
+    "BrewScribe: Check mash pH before mash-out": {"stage": "mash_end", "readings": ("ph",), "sample_temperature": "asked"},
 }
 # The stages' names as BrewScribe's page shows them (manualCheckpoints in web/app.js).
 STAGE_NAMES = {"mash_start": "Early mash", "mash_end": "End of mash"}
-# Each kind of reading: its label, the values BrewScribe accepts, how many decimals it shows, and whether a sample
-# temperature can go with it.
-READINGS = {"ph": {"label": "pH", "min": 0, "max": 14, "decimals": 2, "sample_temperature": "optional"}}
+# Each kind of reading: its label, the values BrewScribe accepts, and how many decimals it shows.
+READINGS = {"ph": {"label": "pH", "min": 0, "max": 14, "decimals": 2}}
+# The cooled-sample temperatures BrewScribe's page takes without asking the brewer to check them, by temperature unit,
+# bounds included: sampleTemperatureWarning in web/math.js warns below 10 °C and above 35 °C.
+SAMPLE_USUAL = {"c": {"min": 10, "max": 35}, "f": {"min": 50, "max": 95}}
+# The stages where BrewScribe's page shows the recipe's mash pH target beside its pH box (updateStageNavigation).
+MASH_STAGES = ("mash", "mash_start", "mash_end")
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
@@ -100,9 +107,10 @@ def _recipe_vessel(vessels, recipe, prompt, step_id):
     """The vessel the recipe gives a mash stage (vessels.js recipeVessel): (vessel, None), (None, why it can't tell),
     or None when the recipe doesn't say."""
     steps = recipe["steps"]
-    context = (prompt or {}).get("step_id") or step_id
-    linked = next((step for step in steps if step["id"] == context), None) if context else None
-    if context and (linked is None or (prompt or {}).get("recipe_name") and prompt["recipe_name"] != recipe["name"]):
+    context_step_id = (prompt or {}).get("step_id") or step_id
+    linked = next((step for step in steps if step["id"] == context_step_id), None) if context_step_id else None
+    if context_step_id and (
+            linked is None or (prompt or {}).get("recipe_name") and prompt["recipe_name"] != recipe["name"]):
         return None, ("The linked reminder is not an available step of the current recipe. Choose the actual vessel; "
                       "the reminder link has not been changed.")
     if linked is not None and linked["type"] != "MashStep" and step_phase(linked) == "mash_out":
@@ -153,9 +161,25 @@ def suggested_vessel(vessels: list, recipe: dict, stage: str, prompt: Optional[d
                   else "No unique Mash Tun is identified. Choose the actual vessel.")
 
 
-def reading_target(stage: str, vessels: list, current: dict, link: Optional[dict], prompts: list) -> dict:
+def log_recipe(link: Optional[dict], current: Optional[dict]) -> Optional[dict]:
+    """The recipe BrewScribe's page reads a log's vessels and targets from (recipeForLog in app.js): the one the log
+    confirmed, while it has one, even when CraftBeerPi has since loaded another; else CraftBeerPi's current recipe."""
+    return link["recipe"] if link and link["recipe"] is not None else current
+
+
+def recipe_target(kind: str, stage: str, recipe: Optional[dict]):
+    """The target BrewScribe's page shows beside a reading's box: in a mash stage, the recipe's mash pH target, as
+    "recipe target 5.4" (updateStageNavigation in app.js). None when the recipe has no finite one."""
+    if kind != "ph" or stage not in MASH_STAGES or recipe is None:
+        return None
+    values = recipe.get("reference_values")
+    value = values.get("mash_ph_target") if isinstance(values, dict) else None
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def reading_context(stage: str, vessels: list, current: dict, link: Optional[dict], prompts: list) -> dict:
     """What BrewScribe's page saves a reading in `stage` with, after RECORD on its reminder: the recipe link, the recipe
-    reminder and the vessel, or why it can't tell the vessel.
+    reminder and the vessel, or why it can't tell the vessel; and the log's recipe, which the vessel comes from.
 
     The page links a reading to the recipe the log follows while CraftBeerPi still has that recipe (restoreDraft and
     followConfirmedRecipe in app.js). RECORD on the stage the recipe is at keeps the recipe's current step and that
@@ -177,27 +201,26 @@ def reading_target(stage: str, vessels: list, current: dict, link: Optional[dict
                 prompt = shown
             else:
                 prompt = stage_recipe_prompt(current, prompts, stage)
-    # The log's recipe, once confirmed, decides the vessel even when CraftBeerPi has since loaded another (app.js
-    # render, recipeForLog).
-    vessel, problem = suggested_vessel(vessels, linked_recipe or current, stage, prompt, follow_step)
+    recipe = log_recipe(link, current)
+    vessel, problem = suggested_vessel(vessels, recipe, stage, prompt, follow_step)
     return {
         "recipe_link_id": link["entry_id"] if following else None,
         "recipe_prompt_id": prompt["prompt_id"] if prompt else None,
-        "vessel": vessel, "vessel_problem": problem,
+        "vessel": vessel, "vessel_problem": problem, "recipe": recipe,
     }
 
 
-def reading_data(stage: str, reading: dict, target: dict) -> dict:
+def reading_data(stage: str, reading: dict, context: dict) -> dict:
     """The entry's data, as saveEntries in app.js builds it: entryData's fields, then the recipe link, the recipe
     reminder and the stage."""
-    data = {"vessel": target["vessel"]["name"], "vessel_id": target["vessel"]["id"], "value": reading["value"]}
+    data = {"vessel": context["vessel"]["name"], "vessel_id": context["vessel"]["id"], "value": reading["value"]}
     if "temperature" in reading:
         data["temperature"] = reading["temperature"]
         data["temperature_unit"] = reading["temperature_unit"]
-    if target["recipe_link_id"]:
-        data["recipe_link_id"] = target["recipe_link_id"]
-    if target["recipe_prompt_id"]:
-        data["recipe_prompt_id"] = target["recipe_prompt_id"]
+    if context["recipe_link_id"]:
+        data["recipe_link_id"] = context["recipe_link_id"]
+    if context["recipe_prompt_id"]:
+        data["recipe_prompt_id"] = context["recipe_prompt_id"]
     data["measurement_stage"] = stage
     return data
 
@@ -234,21 +257,28 @@ def _milliseconds(entry):
     return (datetime.fromisoformat(entry.occurred_at.replace("Z", "+00:00")) - _EPOCH) // timedelta(milliseconds=1)
 
 
-def reminder_answer(title: str, target: Optional[dict] = None, entries=()) -> dict:
-    """One reminder in the answer to GET /api/brew-day/readings. Without a target there's no open log to save in."""
+def reminder_answer(title: str, temperature_unit: Optional[str], context: Optional[dict] = None, entries=()) -> dict:
+    """One reminder in the answer to GET /api/brew-day/readings, its sample temperatures in temperature_unit. Without
+    a context there's no open log to save in."""
     reminder = READING_REMINDERS[title]
     stage = reminder["stage"]
+    usual = SAMPLE_USUAL.get(temperature_unit)
     readings = []
     for kind in reminder["readings"]:
         saved = standing_reading(entries, stage, kind)
-        readings.append({"kind": kind, **READINGS[kind], "saved": None if saved is None else {
-            "entry_id": saved.entry_id, "value": saved.data["value"],
-            "text": reading_text(kind, saved.data["value"]), "occurred_at": saved.occurred_at,
-        }})
+        readings.append({
+            "kind": kind, **READINGS[kind], "sample_temperature": reminder["sample_temperature"],
+            "sample_usual": dict(usual) if usual else None,
+            "target": recipe_target(kind, stage, context["recipe"]) if context else None,
+            "saved": None if saved is None else {
+                "entry_id": saved.entry_id, "value": saved.data["value"],
+                "text": reading_text(kind, saved.data["value"]), "occurred_at": saved.occurred_at,
+            },
+        })
     return {
         "title": title, "stage": stage, "stage_name": STAGE_NAMES[stage],
-        "vessel": target["vessel"]["name"] if target and target["vessel"] else None,
-        "vessel_problem": target["vessel_problem"] if target else None,
+        "vessel": context["vessel"]["name"] if context and context["vessel"] else None,
+        "vessel_problem": context["vessel_problem"] if context else None,
         "page": f"/#stage={stage}&focus={reminder['readings'][0]}",
         "readings": readings,
     }

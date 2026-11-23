@@ -97,7 +97,7 @@ export async function runReminderChecks() {
 export async function runBrewDayReadingChecks() {
   const db = await storage.openDatabase("brewscribe:/");
   const early = "Check mash pH", late = "BrewScribe: Check mash pH before mash-out";
-  const recipe = {basic: {name: "Brew Day readings"}, steps: [
+  const recipe = {basic: {name: "Brew Day readings", brewing_reference: {mash_ph_target: 5.4}}, steps: [
     {id: "dough", name: "Dough in", type: "MashInStep", status: "D", props: {Kettle: "test-mash"}},
     {id: "rest", name: "Saccharification", type: "MashStep", status: "A", props: {Kettle: "test-mash"}},
     {id: "mash-out", name: "Mash out", type: "HeatStep", status: "I", props: {Kettle: "test-hlt"}},
@@ -170,6 +170,12 @@ export async function runBrewDayReadingChecks() {
       answer.reminders.map(item => `${item.title}: ${item.vessel} ${item.page}`).join() ===
         `${early}: Mash Tun /#stage=mash_start&focus=ph,${late}: Mash Tun /#stage=mash_end&focus=ph`,
       `Brew Day wasn't offered both reminders at the mash: ${JSON.stringify(answer)}`);
+    // Brew Day draws its pH box with what this page shows beside its own: the recipe's target, and the usual range.
+    const boxes = answer.reminders.map(item => item.readings[0]);
+    check($("ph-usual-range").textContent === `recipe target ${boxes[0].target}` && boxes.every(box => box.target === 5.4) &&
+      boxes.map(box => box.sample_temperature).join() === "optional,asked" &&
+      boxes.every(box => box.sample_usual?.min === 50 && box.sample_usual?.max === 95),
+      `Brew Day's pH boxes ${JSON.stringify(boxes)} don't match the page's "${$("ph-usual-range").textContent}"`);
 
     // RECORD on the reminder, as the brewer does on this page, then the same reading from Brew Day.
     $("cbpi-alarm-record").click();

@@ -16,7 +16,7 @@ from .assets import Asset, read_asset
 from .host import vessel_list, reminder_status
 from .recipes import recipe_definition, recipe_state
 from .reminder_readings import (
-    READINGS, READING_REMINDERS, reading_data, reading_receipt, reading_target, reminder_answer,
+    READINGS, READING_REMINDERS, log_recipe, reading_context, reading_data, reading_receipt, reminder_answer,
 )
 from .store import BrewDayStore, ConflictError, Entry, NotFoundError, NotOpenError, _identifier, _same_json
 from .summary import Download, SummaryError, SummaryManager
@@ -423,7 +423,7 @@ class BrewDayService:
         unit = supplied.get("temperature_unit") if isinstance(supplied, dict) else None
         return unit if unit in ("c", "f") else None
 
-    def _reading_targets(self, snapshot, raw_recipe) -> dict:
+    def _reading_contexts(self, snapshot, raw_recipe) -> dict:
         """What BrewScribe's page would save a reading in each reminder's stage with, by stage, from CraftBeerPi's
         kettles and current recipe and the open log's recipe link and reminders."""
         host = None
@@ -433,14 +433,16 @@ class BrewDayService:
                         recipe_state(self.recipe() if raw_recipe is _RECIPE_NOT_SUPPLIED else raw_recipe))
             except (OSError, ValueError, TypeError):
                 logger.exception("Could not read CraftBeerPi's kettles or recipe for a reading from Brew Day")
-        targets = {}
+        link = snapshot["recipe_link"]
+        contexts = {}
         for reminder in READING_REMINDERS.values():
             stage = reminder["stage"]
-            targets[stage] = (
-                reading_target(stage, *host, snapshot["recipe_link"], snapshot["recipe_prompts"]) if host
-                else {"recipe_link_id": None, "recipe_prompt_id": None, "vessel": None, "vessel_problem": HOST_UNREADABLE}
+            contexts[stage] = (
+                reading_context(stage, *host, link, snapshot["recipe_prompts"]) if host
+                else {"recipe_link_id": None, "recipe_prompt_id": None, "vessel": None,
+                      "vessel_problem": HOST_UNREADABLE, "recipe": log_recipe(link, None)}
             )
-        return targets
+        return contexts
 
     def _brew_day_readings(self, raw_recipe):
         """What Brew Day can save from its reminders now, and what BrewScribe would save each reading as."""
@@ -448,13 +450,13 @@ class BrewDayService:
         day = self.store.open_day()
         if day is None:
             return 200, {"log": None, "why_not": NO_OPEN_LOG, "temperature_unit": unit,
-                         "reminders": [reminder_answer(title) for title in READING_REMINDERS]}
+                         "reminders": [reminder_answer(title, unit) for title in READING_REMINDERS]}
         snapshot = self.store.snapshot(day.day_id)
-        targets = self._reading_targets(snapshot, raw_recipe)
+        contexts = self._reading_contexts(snapshot, raw_recipe)
         return 200, {
             "log": {"day_id": snapshot["day"].day_id, "name": snapshot["day"].name}, "why_not": None,
             "temperature_unit": unit,
-            "reminders": [reminder_answer(title, targets[reminder["stage"]], snapshot["entries"])
+            "reminders": [reminder_answer(title, unit, contexts[reminder["stage"]], snapshot["entries"])
                           for title, reminder in READING_REMINDERS.items()],
         }
 
@@ -469,10 +471,10 @@ class BrewDayService:
         if day is None or day.day_id != reading["day_id"]:
             raise _not_open(None if day is None else day.day_id)
         stage = READING_REMINDERS[reading["title"]]["stage"]
-        target = self._reading_targets(self.store.snapshot(day.day_id), raw_recipe)[stage]
-        if target["vessel"] is None:
-            raise APIError(409, f"{target['vessel_problem']} {VESSEL_UNKNOWN}", "vessel_unknown")
-        data = reading_data(stage, reading, target)
+        context = self._reading_contexts(self.store.snapshot(day.day_id), raw_recipe)[stage]
+        if context["vessel"] is None:
+            raise APIError(409, f"{context['vessel_problem']} {VESSEL_UNKNOWN}", "vessel_unknown")
+        data = reading_data(stage, reading, context)
         validate_manual_data(reading["kind"], data)
         self._check_recipe_prompts(day.day_id, [data])
         try:
