@@ -1,5 +1,5 @@
 const prefix = `brewscribe-shell-${encodeURIComponent(self.registration.scope)}-`;
-const cacheName = prefix + "0.1.0.dev52";
+const cacheName = prefix + "0.1.0.dev53";
 const assets = ["./", "./app.js", "./alarms.js", "./storage.js", "./math.js", "./vessels.js", "./recipe.js", "./history.js", "./style.css"];
 assets.push("./icon.svg", "./icon-32.png", "./apple-touch-icon.png", "./icon-192.png", "./icon-512.png",
   "./icon-maskable-512.png", "./manifest.webmanifest");
