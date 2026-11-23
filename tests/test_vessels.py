@@ -36,10 +36,10 @@ class VesselTests(unittest.TestCase):
         supplied = {"temperature_unit": "f", "unrelated": "not-exposed"}
         self.service.settings = lambda: supplied
         self.assertEqual(self.service.handle("GET", "/api/settings"),
-                         (200, {"temperature_unit": "f"}))
+                         (200, {"temperature_unit": "f", "clock_format": "24-hour"}))
         supplied["temperature_unit"] = "c"
         self.assertEqual(self.service.handle("GET", "/api/settings")[1],
-                         {"temperature_unit": "c"})
+                         {"temperature_unit": "c", "clock_format": "24-hour"})
         for invalid in (None, {}, {"temperature_unit": "F"}, {"temperature_unit": "unknown"}):
             self.service.settings = lambda: invalid
             with self.assertLogs("cbpi4_BrewScribe.service", level="ERROR"):
@@ -55,18 +55,38 @@ class VesselTests(unittest.TestCase):
                 self.service.handle(method, route)
             self.assertEqual(caught.exception.status, status)
 
+    def test_clock_setting_is_12_or_24_hour_and_24_hour_unless_craftbeerpi_says_otherwise(self):
+        for clock, expected in (("12-hour", "12-hour"), ("24-hour", "24-hour"), ("12-HOUR", "12-hour"),
+                                ("24-Hour", "24-hour"), (None, "24-hour"), ("", "24-hour"), ("12h", "24-hour"),
+                                ("noon", "24-hour"), (12, "24-hour")):
+            with self.subTest(clock=clock):
+                self.service.settings = lambda clock=clock: {"temperature_unit": "f", "clock_format": clock}
+                self.assertEqual(self.service.handle("GET", "/api/settings")[1],
+                                 {"temperature_unit": "f", "clock_format": expected})
+
     def test_local_harness_reads_host_units_with_get_and_does_not_expose_config(self):
         host = ReadOnlyCraftBeerPi("http://127.0.0.1:8000")
         for unit in ("F", "C"):
             with patch.object(host, "get", return_value={
                 "TEMP_UNIT": {"value": unit}, "unrelated": {"value": "not-exposed"},
             }) as get:
-                self.assertEqual(host.settings(), {"temperature_unit": unit.lower()})
+                self.assertEqual(host.settings(), {"temperature_unit": unit.lower(), "clock_format": "24-hour"})
             get.assert_called_once_with("/config/")
         for setting in (None, "F", {}, {"value": "unknown"}):
             with patch.object(host, "get", return_value={"TEMP_UNIT": setting}):
                 with self.assertRaises(ValueError):
                     host.settings()
+
+    def test_local_harness_reads_craftbeerpis_clock_setting_and_24_hour_without_one(self):
+        host = ReadOnlyCraftBeerPi("http://127.0.0.1:8010")
+        missing = object()
+        for clock, expected in (({"value": "12-hour"}, "12-hour"), ({"value": "24-hour"}, "24-hour"),
+                                ({"value": "12-HOUR"}, "12-hour"), (missing, "24-hour"), ({}, "24-hour"),
+                                ({"value": None}, "24-hour"), ({"value": "13-hour"}, "24-hour"),
+                                ("12-hour", "24-hour")):
+            config = {"TEMP_UNIT": {"value": "F"}, **({} if clock is missing else {"CLOCK_FORMAT": clock})}
+            with self.subTest(clock=clock), patch.object(host, "get", return_value=config):
+                self.assertEqual(host.settings(), {"temperature_unit": "f", "clock_format": expected})
 
     def test_missing_connection_or_invalid_configuration_is_not_a_fake_default_list(self):
         with self.assertRaises(APIError) as caught:

@@ -199,10 +199,34 @@ class ServiceTests(unittest.TestCase):
                 "GET", self.path + "/summary/download?time_zone=America%2FLos_Angeles",
             )
             self.assertEqual((status, response), (200, {"download": True}))
-            download.assert_called_once_with(self.day["day_id"], time_zone="America/Los_Angeles")
+            download.assert_called_once_with(self.day["day_id"], time_zone="America/Los_Angeles",
+                                             clock_format="24-hour")
         with patch.object(self.service.summaries, "download", return_value={"download": True}) as download:
             self.service.handle("GET", self.path + "/summary/download")
-            download.assert_called_once_with(self.day["day_id"], time_zone="UTC")
+            download.assert_called_once_with(self.day["day_id"], time_zone="UTC", clock_format="24-hour")
+
+    def test_the_report_follows_craftbeerpis_clock_setting_as_it_is_when_asked_for(self):
+        for settings, expected in (
+            (lambda: {"temperature_unit": "f", "clock_format": "12-hour"}, "12-hour"),
+            (lambda: {"temperature_unit": "f", "clock_format": "24-hour"}, "24-hour"),
+            (lambda: {"temperature_unit": "f"}, "24-hour"), (lambda: {"clock_format": "12-Hour"}, "12-hour"),
+            (lambda: {"temperature_unit": "f", "clock_format": "noon"}, "24-hour"), (None, "24-hour"),
+        ):
+            self.service.settings = settings
+            for route in ("download", "view"):
+                with self.subTest(expected=expected, route=route), \
+                        patch.object(self.service.summaries, route, return_value={"report": True}) as called:
+                    self.service.handle("GET", f"{self.path}/summary/{route}")
+                    called.assert_called_once_with(self.day["day_id"], time_zone="UTC", clock_format=expected)
+
+        def unreadable():
+            raise OSError("CraftBeerPi can't be reached")
+
+        self.service.settings = unreadable
+        with patch.object(self.service.summaries, "view", return_value={"report": True}) as view, \
+                self.assertLogs("cbpi4_BrewScribe.service", level="ERROR"):
+            self.service.handle("GET", f"{self.path}/summary/view")
+        view.assert_called_once_with(self.day["day_id"], time_zone="UTC", clock_format="24-hour")
 
     def test_summary_download_rejects_ambiguous_or_empty_zone_queries(self):
         with patch.object(self.service.summaries, "download") as download:

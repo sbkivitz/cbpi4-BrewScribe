@@ -19,9 +19,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .report_data import (
     BEERSMITH_START_RATING, BOIL_STAGES, KNOCK_OUT_STAGES, LATE_AFTER_BOIL_MINUTES, LEAVE_OUT_BEERSMITH_STARTING_VALUES,
     LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES, MASHED, NO_STAGE, OLD_STAGES, STAGES, STEP_GAP_SECONDS,
-    Sheet, build, clock_text, date_text, degrees, duration, hm, minutes, number, span, starting_gravities, text, trim,
-    weekday_text,
+    Sheet, build, date_text, degrees, duration, hm, minutes, number, span, starting_gravities, text, trim, weekday_text,
 )
+from .time_of_day import DEFAULT_CLOCK_FORMAT, TWENTY_FOUR_HOUR, clock_text, read_clock_format
 
 FONT_FACES = (
     ("Barlow", 400, "Barlow-400-latin"), ("Barlow", 500, "Barlow-500-latin"), ("Barlow", 600, "Barlow-600-latin"),
@@ -70,8 +70,9 @@ def display_zone(time_zone):
         raise RuntimeError("Time zone data could not be read; check the tzdata installation.") from error
 
 
-def display_timestamp(value, zone):
-    """Convert only offset-aware instants; never interpret naive source dates."""
+def display_timestamp(value, zone, clock_format=DEFAULT_CLOCK_FORMAT):
+    """An exact stamp, "2026-11-22 14:41:07 PST (UTC-08:00)", or "2026-11-22 2:41:07 PM PST (UTC-08:00)" when the clock
+    setting is 12-hour. Convert only offset-aware instants; never interpret naive source dates."""
     if value is None:
         return "Not recorded"
     try:
@@ -85,7 +86,7 @@ def display_timestamp(value, zone):
         return f"{value} — original value; time zone unknown or timestamp unreadable"
     offset = local.strftime("%z")
     offset = offset[:3] + ":" + offset[3:]
-    return f"{local:%Y-%m-%d %H:%M:%S} {local.tzname()} (UTC{offset})"
+    return f"{local:%Y-%m-%d} {clock_text(local, clock_format, seconds=True)} {local.tzname()} (UTC{offset})"
 
 
 def esc(value) -> str:
@@ -204,10 +205,11 @@ PLAN_DATE = re.compile(r"((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2} [A-Z][a-z]{2}(
 
 
 class Page:
-    """The HTML for one sheet."""
+    """The HTML for one sheet. Its times of day follow clock_format, CraftBeerPi's clock setting."""
 
-    def __init__(self, sheet: Sheet):
+    def __init__(self, sheet: Sheet, clock_format=DEFAULT_CLOCK_FORMAT):
         self.sheet = sheet
+        self.clock_format = read_clock_format(clock_format)
         self.deg = degrees(sheet.temperature_unit)
         self.planned = sheet.planned_additions()
         self.unmatched = sheet.match_additions(self.planned)
@@ -228,6 +230,10 @@ class Page:
 
     # Times -----------------------------------------------------------------------------------------------------
 
+    def time_text(self, moment) -> str:
+        """A time of day as the clock setting writes it: "3:30 PM", or "15:30" in 24-hour form."""
+        return clock_text(moment, self.clock_format)
+
     def clock_at(self, t):
         """The time of day printed with t: the log's start, rounded down to the minute, plus the h:mm printed for t.
         The minutes are added to the start's instant, so a change to or from daylight saving time is handled, 0:00
@@ -236,16 +242,17 @@ class Page:
         return sheet.local(math.floor(sheet.start_wall / 60) * 60 + minutes(t) * 60)
 
     def day_clock(self, moment) -> str:
-        """"3:30 PM", led by the weekday when it isn't the day the log opened, as Log open is."""
+        """"3:30 PM", led by the weekday when it isn't the day the log opened, as Log open is: "Sat 7:12 AM"."""
         start = self.sheet.local(self.sheet.start_wall)
-        shown = clock_text(moment)
+        shown = self.time_text(moment)
         if moment is not None and start is not None and moment.date() != start.date():
             shown = f"{weekday_text(moment)} {shown}"
         return shown
 
     def time_of_day(self, first, last=None) -> str:
         """What goes in the brackets: "3:30 PM", "Sat 7:12 AM", or a range sharing what it can, "3:30–3:48 PM",
-        "11:50 AM–12:08 PM", "11:50 PM–Sat 12:08 AM". Its spaces don't break, so the brackets never split."""
+        "11:50 AM–12:08 PM", "11:50 PM–Sat 12:08 AM". In 24-hour form they're "15:30", "Sat 07:12", "15:30–15:48",
+        "11:50–12:08" and "23:50–Sat 00:08". Its spaces don't break, so the brackets never split."""
         begin = self.clock_at(first)
         end = begin if last is None else self.clock_at(last)
         if begin is None or end is None:
@@ -253,8 +260,12 @@ class Page:
         opened, closed = self.day_clock(begin), self.day_clock(end)
         if opened == closed:
             day = opened
-        elif begin.date() == end.date() and opened[-2:] == closed[-2:]:
-            day = f"{opened[:-3]}–{clock_text(end)}"
+        elif begin.date() != end.date():
+            day = f"{opened}–{closed}"
+        elif self.clock_format == TWENTY_FOUR_HOUR:
+            day = f"{opened}–{self.time_text(end)}"
+        elif opened[-2:] == closed[-2:]:
+            day = f"{opened[:-3]}–{self.time_text(end)}"
         else:
             day = f"{opened}–{closed}"
         return day.replace(" ", "\u00a0")
@@ -279,7 +290,7 @@ class Page:
         brew, one line under Recipe says so in place of the rest."""
         sheet = self.sheet
         start, close = sheet.local(sheet.start_wall), sheet.local(sheet.close_wall)
-        closed = clock_text(close)
+        closed = self.time_text(close)
         if start is not None and close is not None and close.date() != start.date():
             closed = f"{weekday_text(close)} {closed}"
         with_file = sheet.recipe is not None
@@ -291,8 +302,8 @@ class Page:
             fields.append(("brw", "Brewer", self.brewer_field()))
         fields += [
             # Each time stays whole, so a narrow field breaks after "to", never inside "3:13 PM" (report.css .lo)
-            ("", "Log open", f'<span class="val lo"><span class="nw">{esc(clock_text(start))}</span> to <span class="nw">'
-                             f'{esc(closed)}</span></span>'),
+            ("", "Log open", f'<span class="val lo"><span class="nw">{esc(self.time_text(start))}</span> to '
+                             f'<span class="nw">{esc(closed)}</span></span>'),
             ("", "Length", f'<span class="val">{span(0, sheet.close)} <span class="u">CraftBeerPi\'s clock</span></span>'),
             ("rec", "Recipe", self.recipe_field()),
         ]
@@ -311,7 +322,7 @@ class Page:
             note = (f'<p class="simnote">Simulator: CraftBeerPi\'s clock ran {factor}× {"faster" if faster else "slower"} '
                     f'than real time, so this {span(0, real)} session reads as {span(0, sheet.close)}, and your own '
                     f'waits look {factor}× {"longer" if faster else "shorter"}. Times on this sheet are h:mm since the '
-                    f'start of the log (0:00 is {esc(clock_text(start))}).</p>')
+                    f'start of the log (0:00 is {esc(self.time_text(start))}).</p>')
         return f'<header class="sheet-head{" with-file" if with_file else ""}">{head}</header>{note}'
 
     def brewer_field(self) -> str:
@@ -1160,7 +1171,8 @@ class Page:
             factor = trim(sheet.rate if faster else 1 / sheet.rate, 1)
             label = f"h:mm since the start · CraftBeerPi's clock ran {factor}× {'faster' if faster else 'slower'}"
         else:
-            label = f"h:mm since the start at {esc(clock_text(sheet.local(sheet.start_wall)).replace(' ', chr(160)))}"
+            start = self.time_text(sheet.local(sheet.start_wall))
+            label = f"h:mm since the start at {esc(start.replace(' ', chr(160)))}"
         return label + (f" · {self.deg}" if self.deg != "°" else "")
 
     # Malt and liquor -------------------------------------------------------------------------------------------
@@ -1712,7 +1724,7 @@ class Page:
 
     def about(self) -> str:
         sheet = self.sheet
-        start = esc(clock_text(sheet.local(sheet.start_wall)))
+        start = esc(self.time_text(sheet.local(sheet.start_wall)))
         if sheet.simulator:
             faster = sheet.rate >= 1
             factor = trim(sheet.rate if faster else 1 / sheet.rate, 1)
@@ -1841,7 +1853,7 @@ class Page:
                     f" (withdrawn by {numbered(fate[1])})"
             t = sheet.at_brew_time(entry)
             moment = sheet.local(entry.wall) if entry.wall is not None else None
-            wall = clock_text(moment)
+            wall = self.time_text(moment)
             if moment is not None and first_day is not None and moment.date() != first_day.date():
                 wall = f"{weekday_text(moment)} {wall}"
             sequence = f"#{entry.sequence}" if entry.sequence is not None else ""
@@ -1953,12 +1965,13 @@ def document(name: str, day_id: str, body: str) -> str:
 
 
 def render_report(summary, zone, temperatures=None, boundaries=None, recipe_xml=None, recipe_origin=None,
-                  leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES) -> str:
+                  leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES, clock_format=DEFAULT_CLOCK_FORMAT) -> str:
     """The log sheet as one HTML page. temperatures is the archived CSV's path, boundaries the day's
     temperature-log boundaries, and recipe_xml the recipe file's bytes; recipe_origin says whether that file is
-    the copy kept when the brew started ("snapshot") or CraftBeerPi's file as it is now ("current")."""
+    the copy kept when the brew started ("snapshot") or CraftBeerPi's file as it is now ("current"). Its times of day
+    follow clock_format, CraftBeerPi's clock setting."""
     sheet = build(summary, zone, temperatures, boundaries, recipe_xml, recipe_origin, leave_out_quiet)
-    return document(sheet.name, sheet.day_id, Page(sheet).body())
+    return document(sheet.name, sheet.day_id, Page(sheet, clock_format).body())
 
 
 def render_plain_report(summary) -> str:

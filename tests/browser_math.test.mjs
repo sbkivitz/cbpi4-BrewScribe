@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, readingSg, roundHalfEven} from "../cbpi4_BrewScribe/web/math.js";
+import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, readingSg, roundHalfEven, stampText, timeOfDay} from "../cbpi4_BrewScribe/web/math.js";
+
+test("an instant's time of day is in the time zone asked for, as the clock setting writes it", () => {
+  const instant = "2026-11-22T22:41:07.250Z";
+  assert.equal(timeOfDay(instant, "12-hour", {timeZone: "America/Los_Angeles"}), "2:41 PM");
+  assert.equal(timeOfDay(instant, "24-hour", {timeZone: "America/Los_Angeles"}), "14:41");
+  assert.equal(timeOfDay(instant, "12-hour", {timeZone: "Asia/Kolkata", seconds: true}), "4:11:07 AM");
+  assert.equal(timeOfDay(Date.parse("2026-11-22T00:05:00Z"), "24-hour", {timeZone: "UTC"}), "00:05");
+  assert.equal(timeOfDay(new Date("2026-11-22T00:05:00Z"), "12-HOUR", {timeZone: "UTC"}), "12:05 AM");
+  // With no setting, or one BrewScribe doesn't know, times are 24-hour; something that isn't a time gives none.
+  assert.equal(timeOfDay(instant, undefined, {timeZone: "UTC"}), "22:41");
+  assert.equal(timeOfDay(instant, "13-hour", {timeZone: "UTC"}), "22:41");
+  for (const missing of [undefined, null, "", "not a time", NaN]) assert.equal(timeOfDay(missing, "12-hour"), "");
+});
+
+test("a stamp's date keeps the locale's own form and only its time of day follows the clock setting", () => {
+  const instant = "2026-11-22T22:41:07Z", zone = {timeZone: "America/Los_Angeles"};
+  const short = {dateStyle: "short", timeStyle: "short", ...zone};
+  assert.equal(stampText(instant, "12-hour", short, "en-US"), "11/22/26, 2:41 PM");
+  assert.equal(stampText(instant, "24-hour", short, "en-US"), "11/22/26, 14:41");
+  assert.equal(stampText(instant, "12-hour", short, "en-GB"), "22/11/2026, 2:41 PM");
+  assert.equal(stampText(instant, "24-hour", short, "en-GB"), "22/11/2026, 14:41");
+  // The weekday and the time zone stay as the locale writes them, and seconds are kept when asked for.
+  const full = {weekday: "short", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short", ...zone};
+  assert.equal(stampText(instant, "12-hour", full, "en-US"), "Sun, 2:41:07 PM PST");
+  assert.equal(stampText(instant, "24-hour", full, "en-US"), "Sun, 14:41:07 PST");
+  // A locale that puts its AM and PM before the hour still gets them after it, in English.
+  assert.equal(stampText(instant, "12-hour", short, "ko-KR"), "26. 11. 22. 2:41 PM");
+  assert.equal(stampText(instant, "12-hour", {dateStyle: "short", ...zone}, "en-US"), "11/22/26");
+  assert.equal(stampText("not a time", "12-hour", short, "en-US"), "");
+});
 
 test("linked SG, Brix and Plato use one invertible uncorrected reference basis", () => {
   assert.deepEqual(gravityScales(0, "brix"), {sg: 1, brix: 0, plato: 0});

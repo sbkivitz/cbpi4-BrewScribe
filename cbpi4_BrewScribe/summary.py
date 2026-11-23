@@ -33,6 +33,7 @@ from .report import display_zone, render_plain_report, render_report
 from .report_data import build, observed_recipe_names
 from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
+from .time_of_day import DEFAULT_CLOCK_FORMAT, read_clock_format
 
 logger = logging.getLogger(__name__)
 REPORT_CONTENT_SECURITY_POLICY = (
@@ -468,25 +469,31 @@ class SummaryManager:
                 })
         return calculations, list(dict.fromkeys(warnings))
 
-    def download(self, day_id: str, time_zone: str = "UTC") -> Download:
+    def download(self, day_id: str, time_zone: str = "UTC", clock_format: str = DEFAULT_CLOCK_FORMAT) -> Download:
+        """The brew's ZIP. Its report gives times of day in time_zone, in the form clock_format (CraftBeerPi's clock
+        setting) asks for; nothing else in the ZIP depends on the clock setting."""
         try:
             zone = display_zone(time_zone)
         except RuntimeError as error:
             raise SummaryError(str(error)) from error
+        clock = read_clock_format(clock_format)
         with self._lock:
             summary, snapshot = self._summary(day_id, time_zone)
             folder = self._folder(day_id)
             zone_suffix = "" if time_zone == "UTC" else (
                 "-tz-" + hashlib.sha256(time_zone.encode("utf-8")).hexdigest()
             )
+            # A report is kept under a name made of everything it depends on, so one made otherwise is never reused:
+            # the entries it has and their timing, BrewScribe's version, the clock setting and the time zone.
             final = folder / (
-                f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}{zone_suffix}.zip"
+                f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}-{clock}"
+                f"{zone_suffix}.zip"
             )
             filename = _download_filename(snapshot["day"], zone)
             if final.is_file():
                 return Download(final, "application/zip", filename)
 
-            page, drawn = self._report(day_id, summary, zone, folder)
+            page, drawn = self._report(day_id, summary, zone, folder, clock)
             if not drawn:
                 # Not kept under the usual name, so the next download tries to draw the sheet again.
                 final = final.with_name(final.stem + "-plain.zip")
@@ -573,13 +580,14 @@ class SummaryManager:
         og, top_up = recipe["og"], recipe["equipment_profile"]["top_up_water_litres"]
         return {"og": og if og is not None and 1.0 < og <= 1.2 else None, "top_up": bool(top_up and top_up > 0)}
 
-    def _report(self, day_id: str, summary: dict, zone, folder: Path) -> tuple[str, bool]:
+    def _report(self, day_id: str, summary: dict, zone, folder: Path, clock_format: str) -> tuple[str, bool]:
         """The log sheet, and whether it could be drawn. Odd data never stops the ZIP: a sheet that fails to draw
         is replaced by a plain page, and the failure is logged."""
         boundaries = self.store.temperature_boundaries(day_id)
         recipe, origin = self._recipe(folder)
         try:
-            return render_report(summary, zone, folder / "temperatures.csv", boundaries, recipe, origin), True
+            return render_report(summary, zone, folder / "temperatures.csv", boundaries, recipe, origin,
+                                 clock_format=clock_format), True
         except OSError:
             raise
         except Exception:
@@ -652,8 +660,8 @@ class SummaryManager:
             logger.exception("Could not work out a finished brew's figures for Past brews")
             return {"error": True}
 
-    def view(self, day_id: str, time_zone: str = "UTC") -> Asset:
-        download = self.download(day_id, time_zone)
+    def view(self, day_id: str, time_zone: str = "UTC", clock_format: str = DEFAULT_CLOCK_FORMAT) -> Asset:
+        download = self.download(day_id, time_zone, clock_format)
         try:
             with zipfile.ZipFile(download.path) as bundle:
                 content = bundle.read("summary.html")

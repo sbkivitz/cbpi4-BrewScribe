@@ -23,11 +23,22 @@ const counted = ["citra", "okt", "brown", "kolsch", "red"];
 const history = (list = brews, ids = counted) => ({window: 5, brews: list, beersmith: {counted: ids, lines: []}});
 
 test("start times read in the device's time zone and locale, and a missing one says so", () => {
-  assert.equal(brewTime("2026-11-13T22:07:09Z", {timeZone: "UTC", locale: "en-US"}), "Nov 13, 2026, 10:07 PM");
-  assert.equal(brewTime("2026-11-13T22:07:09Z", {timeZone: "America/Los_Angeles", locale: "en-US"}),
+  const twelve = {locale: "en-US", clockFormat: "12-hour"};
+  assert.equal(brewTime("2026-11-13T22:07:09Z", {timeZone: "UTC", ...twelve}), "Nov 13, 2026, 10:07 PM");
+  assert.equal(brewTime("2026-11-13T22:07:09Z", {timeZone: "America/Los_Angeles", ...twelve}),
     "Nov 13, 2026, 2:07 PM");
   for (const missing of [undefined, "", "not a time"]) {
     assert.equal(brewTime(missing), "Recorded start time unavailable");
+  }
+});
+
+test("a start time's clock follows CraftBeerPi's clock setting, and its date keeps the locale's form", () => {
+  const start = "2026-11-13T15:07:09Z";
+  for (const [clockFormat, morning, afternoon] of [["12-hour", "7:07 AM", "3:07 PM"], ["24-hour", "07:07", "15:07"],
+    [undefined, "07:07", "15:07"]]) {
+    assert.equal(brewTime(start, {timeZone: "America/Los_Angeles", locale: "en-US", clockFormat}),
+      `Nov 13, 2026, ${morning}`);
+    assert.equal(brewTime(start, {timeZone: "UTC", locale: "en-GB", clockFormat}), `13 Nov 2026, ${afternoon}`);
   }
 });
 

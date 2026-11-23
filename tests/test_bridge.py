@@ -179,16 +179,33 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.start()
         original_start = self.bridge.service.store.get_day(self.day_id).started_at
         await self.bridge.handle("POST", f"/api/days/{self.day_id}/finish", {})
-        _, download = await self.bridge.handle(
-            "GET", f"/api/days/{self.day_id}/summary/download?time_zone=America%2FLos_Angeles",
-        )
-        with zipfile.ZipFile(download.path) as bundle:
-            summary = json.loads(bundle.read("summary.json"))
-            page = bundle.read("summary.html").decode()
-        self.assertEqual(summary["display_time_zone"], "America/Los_Angeles")
-        self.assertEqual(summary["day"]["started_at"], original_start)
-        self.assertIn("Sun 25 Oct 2026", page)
-        self.assertIn("12:00 PM", page)
+        pages = {}
+        # CraftBeerPi without a clock setting, then with CLOCK_FORMAT set to 12-hour.
+        for setting in (None, "12-hour"):
+            if setting is not None:
+                self.cbpi.config["CLOCK_FORMAT"] = setting
+            _, download = await self.bridge.handle(
+                "GET", f"/api/days/{self.day_id}/summary/download?time_zone=America%2FLos_Angeles",
+            )
+            with zipfile.ZipFile(download.path) as bundle:
+                summary = json.loads(bundle.read("summary.json"))
+                pages[setting] = bundle.read("summary.html").decode()
+            self.assertEqual(summary["display_time_zone"], "America/Los_Angeles")
+            self.assertEqual(summary["day"]["started_at"], original_start)
+        self.assertIn("Sun 25 Oct 2026", pages[None])
+        self.assertIn('<span class="val lo"><span class="nw">12:00</span>', pages[None])
+        self.assertIn('<span class="val lo"><span class="nw">12:00 PM</span>', pages["12-hour"])
+
+    async def test_settings_give_craftbeerpis_clock_setting_and_24_hour_without_one(self):
+        missing = object()
+        for setting, expected in (("12-hour", "12-hour"), ("24-hour", "24-hour"), ("12-HOUR", "12-hour"),
+                                  (missing, "24-hour"), (None, "24-hour"), ("", "24-hour"), ("13-hour", "24-hour")):
+            with self.subTest(setting=setting):
+                self.cbpi.config.pop("CLOCK_FORMAT", None)
+                if setting is not missing:
+                    self.cbpi.config["CLOCK_FORMAT"] = setting
+                self.assertEqual(await self.bridge.handle("GET", "/api/settings"),
+                                 (200, {"temperature_unit": "f", "clock_format": expected}))
 
     async def test_each_brew_keeps_a_copy_of_craftbeerpis_recipe_file_from_its_start(self):
         upload = self.root / "upload" / "beer.xml"

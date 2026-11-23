@@ -113,6 +113,13 @@ try {
     await mkdir(join(output, "downloads"), {recursive: true});
     await call("Browser.setDownloadBehavior", {behavior: "allow", downloadPath: join(output, "downloads"), eventsEnabled: true}, undefined);
   } else await call("Browser.setDownloadBehavior", {behavior: "deny"}, undefined);
+  // CraftBeerPi's clock setting, as the fixture answers for it. With no CraftBeerPi, its answer is 24-hour until a
+  // setting is given; every suite starts with 12-hour, CraftBeerPi's own default, and some check 24-hour too.
+  if (!reportOnly) {
+    const response = await fetch(`${origin}/__tests__/host`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({clock_format: "12-hour"})});
+    check(response.ok, `The fixture didn't take the 12-hour clock setting (${response.status})`);
+  }
   if (reportOnly) {
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await call("Page.navigate", {url: pathToFileURL(fixture).href});
@@ -408,6 +415,7 @@ try {
     result = await suite("leave-out");
     result = await suite("open-second");
     result = await suite("open-first");
+    result = await suite("clock-format");
     // A genuine failed iframe response must be explicit, not a forever spinner or a forced ZIP.
     await call("Fetch.enable", {patterns: [{urlPattern: `${origin}/api/days/${result.firstId}/summary/view*`, requestStage: "Request"}]});
     const pausedBefore = pausedRequests.length;

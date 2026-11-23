@@ -15,6 +15,7 @@ from .temperature_logs import TemperatureLogs
 from .host import reminder_status
 from .native_reminders import NativeReminders
 from .recipes import recipe_state
+from .time_of_day import read_clock_format
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +178,8 @@ class CraftBeerPiBridge:
         return reminder_status(status())
 
     def _settings(self):
-        return {"temperature_unit": str(self.cbpi.config.get("TEMP_UNIT", "")).lower()}
+        return {"temperature_unit": str(self.cbpi.config.get("TEMP_UNIT", "")).lower(),
+                "clock_format": read_clock_format(self.cbpi.config.get("CLOCK_FORMAT"))}
 
     def _vessels(self):
         controller = getattr(self.cbpi, "kettle", None)

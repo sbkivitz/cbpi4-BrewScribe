@@ -162,6 +162,38 @@ export async function runFinishedReviewCase(which) {
       !$("finished-report-frame").contentDocument.body.textContent.includes(name), "Cross-log review displayed the previous report");
   } else if (which === "open-first") {
     await open(firstId);
+  } else if (which === "clock-format") {
+    // The report and Past brews follow CraftBeerPi's clock setting from the next sync, without a reload: 12-hour, then
+    // 24-hour, then 12-hour again. The log opened at the brew's start, the time Past brews gives it.
+    const at = new Date(started), two = number => String(number).padStart(2, "0");
+    const forms = {"12-hour": `${at.getHours() % 12 || 12}:${two(at.getMinutes())} ${at.getHours() < 12 ? "AM" : "PM"}`,
+      "24-hour": `${two(at.getHours())}:${two(at.getMinutes())}`};
+    const date = new Intl.DateTimeFormat(undefined, {year: "numeric", month: "short", day: "numeric"}).format(at);
+    const report = () => $("finished-report-frame").hidden ? null
+      : $("finished-report-frame").contentDocument?.querySelector(`main[data-brewscribe-report][data-day-id="${firstId}"]`);
+    const opened = () => report()?.querySelector(".lo .nw")?.textContent;
+    const brackets = () => [...(report()?.querySelectorAll(".tod") || [])].map(node => node.textContent);
+    const hours = {"12-hour": /^\(.*\d\s[AP]M\)$/,
+      "24-hour": /^\((?:[A-Z][a-z]{2}\s)?\d{2}:\d{2}(?:–(?:[A-Z][a-z]{2}\s)?\d{2}:\d{2})?\)$/};
+    const reads = clock => opened() === forms[clock] && brackets().length > 0 &&
+      brackets().every(text => hours[clock].test(text));
+    const when = () => brewRow(firstId)?.querySelector(".brew-when")?.textContent || "";
+    const listed = clock => when().startsWith(date) && when().endsWith(forms[clock]) &&
+      (clock === "12-hour" || !/[AP]M/.test(when()));
+    const shown = () => `Log open "${opened()}", times of day ${JSON.stringify(brackets())}, Past brews "${when()}"`;
+    check(reads("12-hour"), `With the 12-hour clock setting, the report reads ${shown()}`);
+    const clock = async setting => {
+      await post("/__tests__/host", {clock_format: setting});
+      window.dispatchEvent(new Event("online"));
+    };
+    await clock("24-hour");
+    await wait(async () => reads("24-hour") && await synced(), "The report didn't follow the 24-hour clock setting");
+    $("show-brew-days").click();
+    await wait(() => !$("log-history").hidden && listed("24-hour"), "Past brews didn't follow the 24-hour clock setting");
+    await clock("12-hour");
+    await wait(async () => listed("12-hour") && await synced(), "Past brews didn't go back to 12-hour times");
+    await open(firstId);
+    check(reads("12-hour"), `Back on the 12-hour clock setting, the report reads ${shown()}`);
   } else if (which === "missing-recorded-time") {
     const saved = await state(), original = saved.days.find(day => day.day_id === firstId);
     const missingId = storage.uuid();

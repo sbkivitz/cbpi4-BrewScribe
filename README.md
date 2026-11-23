@@ -427,11 +427,12 @@ page as `summary.html` in the ZIP. From top to bottom:
 Times are h:mm since the log opened, on CraftBeerPi's clock, so they line up
 with the timeline; time columns are headed "Since start". On a real brew each
 time is followed by the time of day in brackets, for example "1:23 (3:30 PM)",
-led by the weekday on a later day. It's worked out from the start, rounded down
-to the minute, so 0:00 matches Log open and each pair adds up. On a simulator
-brew, whose clock runs fast, only the h:mm is shown; the note under the header
-and the timeline's heading say how fast the clock ran. The timeline's axis and
-step boxes always show h:mm alone.
+or "1:23 (15:30)" with CraftBeerPi's 24-hour clock (see
+[Clock format](#clock-format)), led by the weekday on a later day. It's worked
+out from the start, rounded down to the minute, so 0:00 matches Log open and
+each pair adds up. On a simulator brew, whose clock runs fast, only the h:mm is
+shown; the note under the header and the timeline's heading say how fast the
+clock ran. The timeline's axis and step boxes always show h:mm alone.
 
 On screen the report uses BrewScribe's dark colours. Printed, it's a white
 paper sheet on Letter pages, with the timeline on a page of its own; its
@@ -553,6 +554,23 @@ why. Each brew keeps the selection it started with.
 Sample temperatures follow CraftBeerPi's `TEMP_UNIT` setting (°C or °F). If the
 setting changes during a brew, temperatures already typed keep their own unit;
 new ones use the new setting. BrewScribe never converts a recorded number.
+
+### Clock format
+
+Every time of day BrewScribe shows, on its page and in the report, follows
+CraftBeerPi's `CLOCK_FORMAT` setting: "12-hour" shows "2:41 PM" and "7:00 AM",
+and "24-hour" shows "14:41" and "07:00". On a CraftBeerPi without the setting,
+or with a value BrewScribe doesn't know, times are 24-hour. The 12-hour form
+always uses AM and PM, whatever language your browser or CraftBeerPi's
+computer is set to.
+
+A change of the setting reaches the page the next time it checks with
+BrewScribe's server, normally within 15 seconds, without a reload. Offline, and
+after a reload until it has checked again, the page keeps the setting it last
+read. A report follows the setting as it is when you open or download it. Only
+the times you read change: the times BrewScribe saves, the data files in the
+ZIP, the download's file name, and lengths of time such as "1:23" since the
+start stay as they are.
 
 ### Log retention: `SENSOR_LOG_BACKUP_COUNT`
 
@@ -825,7 +843,9 @@ accepts only `localhost` requests, and stops with Ctrl+C. Its arguments:
 - `--craftbeerpi-url URL`: read vessels, the recipe, the temperature unit and
   the reminder status from a CraftBeerPi on this computer, for example
   `http://127.0.0.1:8000`. It sends only GET requests and never changes
-  CraftBeerPi. Without it, the server has no vessels or recipe.
+  CraftBeerPi. CraftBeerPi's clock setting is read from there too. Without
+  this option, the server has no vessels or recipe, and its times of day are
+  24-hour.
 - `--recipe-file PATH`: a BeerXML recipe file to copy when a brew starts, as
   CraftBeerPi's `config/upload/beer.xml` would be.
 
@@ -881,6 +901,10 @@ a throwaway database; a check can also give it a made-up recipe file:
 ```sh
 python tests/browser_runner.py --artifacts ./browser-check-artifacts
 ```
+
+In place of CraftBeerPi's settings it gives °F and no clock setting, so its
+times are 24-hour until a check sets one; `tests/browser_headless.mjs` below
+starts every suite with 12-hour, CraftBeerPi's own default.
 
 It prints two addresses. The first (`/__tests__/`) runs the browser-storage
 checks and reports PASS or FAIL. For the full page checks, open the root
@@ -958,7 +982,8 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
 - `POST /api/days/{day_id}/finish`, `POST /api/days/{day_id}/resume`.
 - `GET /api/days/{day_id}/summary`, and `/summary/view`, `/summary/download`
   and `/summary/temperatures.csv` with an optional `time_zone` such as
-  `America/Los_Angeles` (UTC otherwise).
+  `America/Los_Angeles` (UTC otherwise). The report's times of day follow
+  CraftBeerPi's clock setting as it is when the report is asked for.
 - `GET /api/history`: Past brews. Every finished brew, newest first, with its
   three figures, whether it counts in the BeerSmith figures, and the BeerSmith
   figures. BrewScribe works out a few brews' figures at each request and keeps
@@ -973,7 +998,9 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   Conflict.
 - `GET /api/vessels`, `/api/recipe`, `/api/settings`, `/api/clock`,
   `/api/reminder` and `/api/temperature-status`: what BrewScribe knows about
-  CraftBeerPi and the server.
+  CraftBeerPi and the server. `/api/settings` gives CraftBeerPi's
+  `temperature_unit` (`c` or `f`) and its `clock_format`, `12-hour` or
+  `24-hour` (`24-hour` when CraftBeerPi has no clock setting).
 - `GET /api/brew-day/readings`: the reminders whose reading Brew Day's pop-up
   can save here: CraftBeerPi's `Check mash pH` (Early mash) and `BrewScribe:
   Check mash pH before mash-out` (End of mash). `log` is the open brew

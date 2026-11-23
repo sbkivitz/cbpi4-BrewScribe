@@ -1,7 +1,7 @@
 import {equipmentRoles} from "./vessels.js";
 
 import {availableRecipe, recipeIdentity} from "./recipe.js";
-import {waterAdditions} from "./math.js";
+import {TWELVE_HOUR, TWENTY_FOUR_HOUR, waterAdditions} from "./math.js";
 
 export function uuid() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -72,6 +72,7 @@ export async function localState(db) {
     instrumentSetup: (await requestResult(tx.objectStore("settings").get("refractometer-setup")))?.value || null,
     preferredTemperatureUnit: (await requestResult(tx.objectStore("settings").get("preferred-temperature-unit")))?.value || "f",
     hostTemperatureUnit: (await requestResult(tx.objectStore("settings").get("host-temperature-unit")))?.value,
+    hostClockFormat: (await requestResult(tx.objectStore("settings").get("host-clock-format")))?.value,
     preferredVolumeUnit: (await requestResult(tx.objectStore("settings").get("preferred-volume-unit")))?.value || "us_gal",
     preferredGravity: (await requestResult(tx.objectStore("settings").get("preferred-gravity")))?.value || {instrument: "refractometer", scale: "brix"},
     ingredientShortcuts: (await requestResult(tx.objectStore("settings").get("ingredient-shortcuts")))?.value || [],
@@ -147,6 +148,13 @@ export async function cacheTemperatureUnit(db, value) {
   if (!["f", "c"].includes(value)) throw new Error("CraftBeerPi did not supply a valid temperature unit.");
   return transact(db, ["settings"], "readwrite", tx =>
     tx.objectStore("settings").put({id: "host-temperature-unit", value}));
+}
+
+// CraftBeerPi's clock setting as it was last read, so times of day keep their form offline and after a reload.
+export async function cacheClockFormat(db, value) {
+  if (![TWELVE_HOUR, TWENTY_FOUR_HOUR].includes(value)) throw new Error("CraftBeerPi did not supply a valid clock setting.");
+  return transact(db, ["settings"], "readwrite", tx =>
+    tx.objectStore("settings").put({id: "host-clock-format", value}));
 }
 
 export async function savePreferredVolumeUnit(db, value) {

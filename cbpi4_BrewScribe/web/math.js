@@ -357,6 +357,67 @@ export function gravityScales(value, scale) {
   };
 }
 
+/* Times of day as people read them, following CraftBeerPi's clock setting, CLOCK_FORMAT. time_of_day.py has the same
+   two rules for the report, and a test runs both on the same moments. Only the times people read follow it: saved
+   data, the API's stamps, file names and durations never do. The 24-hour form, how the setting is read, and the AM and
+   PM words whatever the browser's language are BrewScribe's own choices, kept here and in time_of_day.py so they're
+   easy to change. */
+export const TWELVE_HOUR = "12-hour", TWENTY_FOUR_HOUR = "24-hour";
+// With no clock setting, as on a CraftBeerPi that doesn't have one, or with one BrewScribe doesn't know.
+export const DEFAULT_CLOCK_FORMAT = TWENTY_FOUR_HOUR;
+
+// CraftBeerPi's CLOCK_FORMAT value as "12-hour" or "24-hour", whatever its case. Anything else is 24-hour.
+export function readClockFormat(setting) {
+  const value = typeof setting === "string" ? setting.toLowerCase() : "";
+  return value === TWELVE_HOUR || value === TWENTY_FOUR_HOUR ? value : DEFAULT_CLOCK_FORMAT;
+}
+
+// A time of day from its hour (0 to 23), minute and second: "11:15 PM" and "7:00 AM" in 12-hour form, "23:15" and
+// "07:00" in 24-hour form, and with seconds "11:15:40 PM" and "23:15:40".
+export function clockText(hour, minute, second, clockFormat, withSeconds = false) {
+  const two = number => String(number).padStart(2, "0");
+  const rest = withSeconds ? `${two(minute)}:${two(second)}` : two(minute);
+  return readClockFormat(clockFormat) === TWELVE_HOUR
+    ? `${hour % 12 || 12}:${rest} ${hour < 12 ? "AM" : "PM"}` : `${two(hour)}:${rest}`;
+}
+
+// A Date, milliseconds or an ISO stamp as a Date; null and undefined give an invalid Date, not 1970.
+function asDate(instant) {
+  return new Date(instant ?? NaN);
+}
+
+// An instant's hour, minute and second in a time zone, this device's when none is given.
+function clockParts(time, timeZone) {
+  if (!timeZone) return {hour: time.getHours(), minute: time.getMinutes(), second: time.getSeconds()};
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {timeZone, hourCycle: "h23", hour: "2-digit",
+    minute: "2-digit", second: "2-digit"}).formatToParts(time).map(part => [part.type, Number(part.value)]));
+  return {hour: parts.hour % 24, minute: parts.minute, second: parts.second};
+}
+
+// An instant's time of day: "2:41 PM", or "14:41" in 24-hour form; "" when it isn't a time.
+export function timeOfDay(instant, clockFormat, {timeZone, seconds = false} = {}) {
+  const time = asDate(instant);
+  if (!Number.isFinite(time.getTime())) return "";
+  const {hour, minute, second} = clockParts(time, timeZone);
+  return clockText(hour, minute, second, clockFormat, seconds);
+}
+
+/* A stamp whose date, weekday and time zone keep the browser's own form, from Intl.DateTimeFormat's locale and options
+   (timeZone among them), and whose time of day is clockText's: "11/22/26, 2:41 PM", or "11/22/26, 14:41" in 24-hour
+   form, in American English. "" when the instant isn't a time. */
+export function stampText(instant, clockFormat, options = {}, locale = undefined) {
+  const time = asDate(instant);
+  if (!Number.isFinite(time.getTime())) return "";
+  const parts = new Intl.DateTimeFormat(locale, options).formatToParts(time);
+  const clock = part => ["hour", "minute", "second", "dayPeriod"].includes(part.type);
+  const first = parts.findIndex(clock), last = parts.findLastIndex(clock);
+  const words = list => list.map(part => part.value).join("");
+  if (first < 0) return words(parts);
+  const {hour, minute, second} = clockParts(time, options.timeZone);
+  const shown = clockText(hour, minute, second, clockFormat, parts.some(part => part.type === "second"));
+  return `${words(parts.slice(0, first))}${shown}${words(parts.slice(last + 1))}`;
+}
+
 export function formatDuration(minutes) {
   if (!Number.isFinite(minutes) || minutes < 0) return "an unknown interval";
   if (minutes > 0 && minutes * 60 < 1) return "less than 1 second";

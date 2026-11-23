@@ -142,10 +142,15 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await response.json(), {"vessels": [{"id": "boil-id", "name": "Boil Kettle"}]})
         response = await self.client.get("/brewscribe/api/settings")
         self.assertEqual(response.status, 200)
-        self.assertEqual(await response.json(), {"temperature_unit": "f"})
+        self.assertEqual(await response.json(), {"temperature_unit": "f", "clock_format": "24-hour"})
         self.extension.cbpi.config["TEMP_UNIT"] = "C"
         response = await self.client.get("/brewscribe/api/settings")
-        self.assertEqual(await response.json(), {"temperature_unit": "c"})
+        self.assertEqual(await response.json(), {"temperature_unit": "c", "clock_format": "24-hour"})
+        # CraftBeerPi's clock setting, read whatever its case; one BrewScribe doesn't know is 24-hour.
+        for setting, expected in (("12-hour", "12-hour"), ("24-HOUR", "24-hour"), ("twelve", "24-hour")):
+            self.extension.cbpi.config["CLOCK_FORMAT"] = setting
+            response = await self.client.get("/brewscribe/api/settings")
+            self.assertEqual((await response.json())["clock_format"], expected, setting)
 
     async def test_bundled_fonts_are_public_on_the_host_without_exposing_other_files(self):
         from cbpi4_BrewScribe.assets import FONT_FILES

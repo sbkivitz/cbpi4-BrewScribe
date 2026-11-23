@@ -1,7 +1,9 @@
 // Past brews' words that depend on this device: start times in its time zone, and what changes when a brew is left
 // out of the BeerSmith figures or counted again. The figures, which brews count and the For BeerSmith notes come
 // worked out from BrewScribe's server (GET api/history). Each function takes an optional time zone, and the start
-// time an optional locale, so they read the same everywhere they're tested.
+// time an optional locale and CraftBeerPi's clock setting, so they read the same everywhere they're tested.
+
+import {stampText} from "./math.js";
 
 const COUNTED = "counted";
 
@@ -10,12 +12,13 @@ export function startTime(startedAt) {
   return Number.isFinite(time) ? time : undefined;
 }
 
-// A start time with its date and its time to the minute, in this device's locale and time zone.
-export function brewTime(startedAt, {timeZone, locale} = {}) {
+// A start time with its date, in this device's locale and time zone, and its time to the minute as CraftBeerPi's clock
+// setting writes it: "Nov 13, 2026, 2:07 PM", or "Nov 13, 2026, 14:07" in 24-hour form.
+export function brewTime(startedAt, {timeZone, locale, clockFormat} = {}) {
   const time = startTime(startedAt);
   return time === undefined ? "Recorded start time unavailable"
-    : new Intl.DateTimeFormat(locale, {year: "numeric", month: "short", day: "numeric", hour: "numeric",
-      minute: "2-digit", ...(timeZone ? {timeZone} : {})}).format(time);
+    : stampText(time, clockFormat, {year: "numeric", month: "short", day: "numeric", hour: "numeric",
+      minute: "2-digit", ...(timeZone ? {timeZone} : {})}, locale);
 }
 
 // "Jul 11" inside a sentence, with the year when asked for it.

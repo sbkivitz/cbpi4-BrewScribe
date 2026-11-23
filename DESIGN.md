@@ -728,6 +728,10 @@ brew-day screen uses for measured and set temperatures.
   says where 0:00 is, "h:mm since the start at 2:07 PM · °F", or how fast a
   simulator's clock ran, "h:mm since the start · CraftBeerPi's clock ran 60×
   faster · °F". The entry log gives Since start and Your clock on every brew.
+  Times of day, here and on the page, follow CraftBeerPi's clock setting. The
+  examples above are its 12-hour form; in its 24-hour form they're "1:23
+  (15:30)", "17:05 (Sat 07:12)", "1:23–1:41 (15:30–15:48)" and "h:mm since
+  the start at 14:07".
 - **"Nothing recorded"** stands in place, in grey, wherever a stage or step
   has nothing saved, so the gap shows where it happened.
 - **Type:** Barlow for text, Barlow Condensed for labels, headings and

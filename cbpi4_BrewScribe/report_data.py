@@ -152,13 +152,6 @@ def local_time(seconds: float, zone):
         return moment
 
 
-def clock_text(moment) -> str:
-    """"2:07 PM", with English words whatever the host's locale."""
-    if moment is None:
-        return ""
-    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
-
-
 def date_text(moment) -> str:
     """"Fri 13 Nov 2026"."""
     if moment is None:

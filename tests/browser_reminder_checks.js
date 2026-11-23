@@ -189,6 +189,31 @@ export async function runBrewDayReadingChecks() {
       first.answer.text === "pH 5.30 saved in BrewScribe (Early mash, Mash Tun)" && (await saved(early))?.text === "pH 5.30",
       `A pH of 5.3 isn't written as 5.30: "${$("save-status-brief").textContent}", "${$("ph-last").textContent}", ` +
       `${JSON.stringify(first.answer)}`);
+    // The tick, the receipt beside Save and the reading's line in Recent activity follow CraftBeerPi's clock setting
+    // from the next sync, without a reload: 12-hour, then 24-hour, then 12-hour again. The receipt and the line are
+    // the page's own reading; the tick is the newest pH 5.30 the page has, its own or, once a sync brings it, Brew Day's.
+    const two = number => String(number).padStart(2, "0");
+    const forms = instant => {
+      const at = new Date(instant);
+      return {"12-hour": `${at.getHours() % 12 || 12}:${two(at.getMinutes())} ${at.getHours() < 12 ? "AM" : "PM"}`,
+        "24-hour": `${two(at.getHours())}:${two(at.getMinutes())}`,
+        day: new Intl.DateTimeFormat(undefined, {dateStyle: "short"}).format(at)};
+    };
+    const own = forms(first.typed.occurred_at), brewDay = forms((await onServer(first.sent.entry_id)).occurred_at);
+    const line = () => $("entries").querySelector(`li[data-entry-id="${first.typed.entry_id}"] .entry-time`);
+    const shows = clock => [own[clock], brewDay[clock]].some(time =>
+      $("cbpi-alarm-done").textContent === `\u2713 pH 5.30 recorded ${time}`) &&
+      $("save-status-brief").textContent.includes(` · Early mash · ${own[clock]} · on the server`) &&
+      !!line() && line().textContent.startsWith(own.day) && line().textContent.endsWith(own[clock]) &&
+      line().getAttribute("aria-label") === `Reported time: ${line().textContent}` &&
+      (clock === "12-hour" || !/[AP]M/.test(line().textContent));
+    const shown = () => `tick "${$("cbpi-alarm-done").textContent}", receipt "${$("save-status-brief").textContent}", ` +
+      `Recent activity "${line()?.textContent}"`;
+    check(shows("12-hour"), `With the 12-hour clock setting: ${shown()}`);
+    await host({clock_format: "24-hour"});
+    await wait(() => shows("24-hour"), "The tick, receipt and Recent activity didn't follow the 24-hour clock setting");
+    await host({clock_format: "12-hour"});
+    await wait(() => shows("12-hour"), "The tick, receipt and Recent activity didn't go back to 12-hour times");
     const sent = {entry_id: storage.uuid(), day_id: dayId, title: early, kind: "ph", value: 5.4, temperature: 68,
       temperature_unit: "f"};
     const posted = await readings(sent), again = await readings(sent);

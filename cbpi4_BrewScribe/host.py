@@ -5,6 +5,8 @@ import math
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
+from .time_of_day import read_clock_format
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, url):
@@ -93,10 +95,13 @@ class ReadOnlyCraftBeerPi:
         return self.get("/step2/")
 
     def settings(self):
-        setting = self.get("/config/").get("TEMP_UNIT")
+        config = self.get("/config/")
+        setting = config.get("TEMP_UNIT")
         if not isinstance(setting, dict) or setting.get("value") not in {"C", "F"}:
             raise ValueError("CraftBeerPi's TEMP_UNIT setting is unavailable or invalid")
-        return {"temperature_unit": setting["value"].lower()}
+        clock = config.get("CLOCK_FORMAT")
+        return {"temperature_unit": setting["value"].lower(),
+                "clock_format": read_clock_format(clock.get("value") if isinstance(clock, dict) else None)}
 
     def reminder(self):
         value = reminder_status(self.get("/brewscribe/status/reminder"))

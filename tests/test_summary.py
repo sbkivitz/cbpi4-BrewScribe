@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -62,6 +63,7 @@ class SummaryTests(unittest.TestCase):
         self.append("2026-10-25 13:01:00.000,150.0\n")
         self.close()
         before = self.store.snapshot(self.day_id, include_clock_observations=True)
+        self.service.settings = lambda: {"temperature_unit": "f", "clock_format": "12-hour"}
         status, view = self.service.handle(
             "GET", self.path + "/summary/view?time_zone=America%2FLos_Angeles",
         )
@@ -73,7 +75,7 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("default-src 'none'", view.content_security_policy)
         self.assertIn("font-src data:", view.content_security_policy)
         self.assertIn("img-src data:", view.content_security_policy)
-        download = self.summaries.download(self.day_id, "America/Los_Angeles")
+        download = self.summaries.download(self.day_id, "America/Los_Angeles", "12-hour")
         with zipfile.ZipFile(download.path) as bundle:
             self.assertEqual(view.content, bundle.read("summary.html"))
         self.assertIn(b"Sun 25 Oct 2026", view.content)
@@ -650,14 +652,14 @@ class SummaryTests(unittest.TestCase):
     def test_timezone_variants_have_safe_separate_immutable_cache_paths(self):
         self.append("1970-01-01 00:01:00.000,151.123456789\n")
         self.close()
-        utc = self.summaries.download(self.day_id)
+        utc = self.summaries.download(self.day_id, clock_format="12-hour")
         snapshot = self.store.snapshot(self.day_id)
         self.assertEqual(utc.path.name, (
-            f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}.zip"
+            f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}-12-hour.zip"
         ))
         original = utc.path.read_bytes()
-        local = self.summaries.download(self.day_id, "America/Los_Angeles")
-        other = self.summaries.download(self.day_id, "Europe/London")
+        local = self.summaries.download(self.day_id, "America/Los_Angeles", "12-hour")
+        other = self.summaries.download(self.day_id, "Europe/London", "12-hour")
         self.assertEqual(len({utc.path, local.path, other.path}), 3)
         self.assertEqual(local.path.parent, utc.path.parent)
         self.assertNotIn("America", local.path.name)
@@ -665,7 +667,7 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(utc.path.read_bytes(), original)
         for zone, download, opened in (("UTC", utc, b"7:00 PM"), ("America/Los_Angeles", local, b"12:00 PM"),
                                        ("Europe/London", other, b"7:00 PM")):
-            self.assertEqual(self.summaries.download(self.day_id, zone).path, download.path)
+            self.assertEqual(self.summaries.download(self.day_id, zone, "12-hour").path, download.path)
             with zipfile.ZipFile(download.path) as bundle:
                 self.assertEqual(json.loads(bundle.read("summary.json"))["display_time_zone"], zone)
                 self.assertIn(b"Log open</span><span class=\"val lo\"><span class=\"nw\">" + opened,
@@ -675,6 +677,40 @@ class SummaryTests(unittest.TestCase):
                 self.assertEqual(first.read(name), second.read(name))
             self.assertIn(b"1970-01-01 00:01:00.000", second.read("temperatures.csv"))
             self.assertIn(b"151.123456789", second.read("temperatures.csv"))
+
+    def test_each_clock_setting_keeps_its_own_report_and_the_same_data_files(self):
+        self.append("2026-10-25 13:01:00.000,150.0\n")
+        self.close()
+        snapshot = self.store.snapshot(self.day_id)
+        named = f"summary-{snapshot['last_sequence']}-{snapshot['clock_revision']}-{__version__}"
+        zone = "America/Los_Angeles"
+        twelve = self.summaries.download(self.day_id, zone, "12-hour")
+        twenty_four = self.summaries.download(self.day_id, zone, "24-hour")
+        self.assertRegex(twelve.path.name, rf"^{re.escape(named)}-12-hour-tz-[a-f0-9]{{64}}\.zip$")
+        self.assertRegex(twenty_four.path.name, rf"^{re.escape(named)}-24-hour-tz-[a-f0-9]{{64}}\.zip$")
+        self.assertEqual(self.summaries.download(self.day_id, clock_format="24-hour").path.name,
+                         f"{named}-24-hour.zip")
+        # The setting is read whatever its case; none, or one BrewScribe doesn't know, is 24-hour.
+        for setting, kept in (("12-HOUR", twelve), (None, twenty_four), ("13-hour", twenty_four)):
+            self.assertEqual(self.summaries.download(self.day_id, zone, setting).path, kept.path)
+        self.assertEqual(self.summaries.download(self.day_id, zone).path, twenty_four.path)
+        # Only the report's times of day change: the download's name and its data files don't.
+        self.assertEqual(twelve.filename, twenty_four.filename)
+        with zipfile.ZipFile(twelve.path) as first, zipfile.ZipFile(twenty_four.path) as second:
+            for name in ("summary.json", "events.csv", "temperatures.csv", "clock-observations.json"):
+                self.assertEqual(first.read(name), second.read(name), name)
+            self.assertIn(b'<span class="val lo"><span class="nw">12:00 PM</span>', first.read("summary.html"))
+            self.assertIn(b'<span class="val lo"><span class="nw">12:00</span>', second.read("summary.html"))
+        # Through the API the report follows CraftBeerPi's setting as it is when the report is asked for.
+        query = "?time_zone=America%2FLos_Angeles"
+        for settings, kept, opened in (
+            (lambda: {"temperature_unit": "f", "clock_format": "12-hour"}, twelve, b"12:00 PM<"),
+            (lambda: {"temperature_unit": "f"}, twenty_four, b"12:00<"), (None, twenty_four, b"12:00<"),
+        ):
+            self.service.settings = settings
+            self.assertEqual(self.service.handle("GET", self.path + "/summary/download" + query)[1].path, kept.path)
+            view = self.service.handle("GET", self.path + "/summary/view" + query)[1]
+            self.assertIn(b'<span class="val lo"><span class="nw">' + opened, view.content)
 
     def test_invalid_timezone_is_rejected_before_archiving(self):
         for zone in (None, 42, "", "../UTC", "/UTC", "UTC\\other", "America//Los_Angeles",

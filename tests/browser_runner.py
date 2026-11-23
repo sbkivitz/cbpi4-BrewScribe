@@ -156,7 +156,9 @@ class BrowserCheckHandler(Handler):
         try:
             self._check_origin(True)
             body = self._body()
-            if not isinstance(body, dict) or set(body) - {"vessels", "recipe", "temperature_unit", "reminder"}:
+            if not isinstance(body, dict) or set(body) - {
+                "vessels", "recipe", "temperature_unit", "clock_format", "reminder",
+            }:
                 raise APIError(400, "Only the isolated test vessel and recipe fixtures can be changed")
             self.server.fixture.update(body)
             self._send(200, {"updated": True})
@@ -177,6 +179,9 @@ if __name__ == "__main__":
         ],
         "recipe": {"basic": {"name": ""}, "steps": []},
         "temperature_unit": "f",
+        # CraftBeerPi's CLOCK_FORMAT as its config would hold it. There's no CraftBeerPi here, so there's none, and
+        # BrewScribe writes 24-hour times until a check sets one.
+        "clock_format": None,
         "reminder": {"enabled": True, "state": "waiting_for_mash_in"},
     }
     store = BrewDayStore(args.artifacts / f"test-{uuid4()}.sqlite3")
@@ -197,7 +202,7 @@ if __name__ == "__main__":
         0, store, summaries=summaries,
         vessels=lambda: deepcopy(fixture["vessels"]),
         recipe=lambda: deepcopy(fixture["recipe"]),
-        settings=lambda: {"temperature_unit": fixture["temperature_unit"]},
+        settings=lambda: {"temperature_unit": fixture["temperature_unit"], "clock_format": fixture["clock_format"]},
         reminder=lambda: deepcopy(fixture["reminder"]),
     ) as server:
         server.fixture = fixture

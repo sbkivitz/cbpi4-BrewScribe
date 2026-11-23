@@ -1,13 +1,13 @@
 import {
   openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay, initializeBrewDayNavigation,
   acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
-  rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, cacheTemperatureUnit, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
+  rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, cacheTemperatureUnit, cacheClockFormat, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
   confirmRecipeLink,
   rememberIngredientShortcut, resetIngredientShortcuts, supersededEntries,
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS} from "./math.js";
+import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS, DEFAULT_CLOCK_FORMAT, readClockFormat, stampText, timeOfDay} from "./math.js";
 import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, newestEntry, reminderRecorded, reminderStillNeeded, shout, stageLink} from "./alarms.js";
 import {beerSmithIntro, brewCounts, brewTime, countWords, countingChange, leaveOutEffect, newestFirst, statusText} from "./history.js";
 
@@ -29,6 +29,9 @@ let connectionUnavailable = navigator.onLine === false, waterUnitDefault = "g";
 let connection = connectionUnavailable ? offlineMessage : "BrewScribe server: not connected yet.";
 let quantityGuard = "", presetOnlyName = "", restoredDay, contextWarning = "", preferredTemperatureUnit = "";
 let temperatureSettingError = "";
+/* CraftBeerPi's clock setting, which every time of day on this page follows: as last read from BrewScribe's server
+   (GET api/settings, at each sync) and kept on this device, so it holds offline. 24-hour until one has been read. */
+let clockFormat = DEFAULT_CLOCK_FORMAT;
 let nativeReminder, nativeReminderError = "";
 // What Brew Day is waiting for, from CraftBeerPi's /ws; and this brew's entries, to tell what's already recorded.
 let alarms = emptyAlarms(), alarmSocket, alarmTimer, alarmTries = 0, alarmChecked = false, alarmListOpen = false;
@@ -537,9 +540,9 @@ function entryValue(entry, withSample = false) {
   if (entry.kind === "addition") return `${data.name} ${data.amount} ${unit(data.unit, data.amount)}`;
   return "";
 }
+// A time of day in this device's time zone, as CraftBeerPi's clock setting writes it: "2:41 PM", or "14:41".
 function clockTime(instant) {
-  const time = new Date(instant);
-  return Number.isFinite(time.getTime()) ? time.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"}) : "";
+  return timeOfDay(instant, clockFormat);
 }
 // Everything saved in one stage, oldest first, with nothing left out: "pH 5.42 · 7.5 US gal · Lactic acid 2 mL · 1 note".
 // With times, readings saved together share one: "7.5 US gal · 1.050 SG · pH 5.42, 2:28 PM · pH 5.38, 2:40 PM".
@@ -704,7 +707,7 @@ function updateStageNavigation(entries, recipe) {
   const measurements = recorded.filter(entry => Object.hasOwn(kindNames, entry.kind));
   const pending = measurements.filter(entry => entry.pending).length;
   // The stage starts with what's already saved in it, values rather than counts.
-  paint("stage-records", [measurements.map(entry => [entry.entry_id, entry.pending]), pending], line => {
+  paint("stage-records", [measurements.map(entry => [entry.entry_id, entry.pending]), pending, clockFormat], line => {
     if (!measurements.length) return;
     const label = document.createElement("strong");
     label.textContent = "Saved here: ";
@@ -2218,6 +2221,7 @@ async function render() {
   recipePlans = state.recipePlans;
   recipeForFollowing = state.recipe || activeRecipeLink?.recipe;
   preferredTemperatureUnit = state.hostTemperatureUnit || "";
+  clockFormat = readClockFormat(state.hostClockFormat);
   for (const id of ["gravity-temperature", "ph-temperature"]) {
     if (!$(id).value && !$(id).validity.badInput) $(`${id}-unit`).value = preferredTemperatureUnit;
   }
@@ -2389,8 +2393,8 @@ async function render() {
     const what = [`${receipt.names}${receipt.vessel ? ` in ${receipt.vessel}` : ""}`, receipt.stage].filter(Boolean).join(" · ");
     setText(`${status}-brief`, receipt.undone ? `\u21B6 Undone · ${receipt.names} withdrawn${receipt.restored ? " · back in the boxes to fix" : ""}`
       : !stands.length ? `${receipt.names} · since replaced or withdrawn (see Recent activity)`
-        : synced ? `\u2713 ${receipt.corrects ? "Corrected" : "Saved"} · ${what} · ${receipt.time} · on the server`
-          : `\u25F7 ${receipt.corrects ? "Corrected" : "Saved"} on this device · ${what} · ${receipt.time} · sends when connected`);
+        : synced ? `\u2713 ${receipt.corrects ? "Corrected" : "Saved"} · ${what} · ${clockTime(receipt.at)} · on the server`
+          : `\u25F7 ${receipt.corrects ? "Corrected" : "Saved"} on this device · ${what} · ${clockTime(receipt.at)} · sends when connected`);
     // A slip is fixed where it's seen: Undo for 10 seconds, then Correct... while the receipt shows.
     const undoable = !receipt.undone && stands.length === receipt.ids.length && Date.now() - receipt.savedAt < UNDO_MS;
     $(`${status}-undo`).hidden = !undoable || !correctable;
@@ -2412,7 +2416,7 @@ async function render() {
   setText("history-toggle", $("entries").classList.contains("expanded") ? "Show latest 4 entries" : `Show all ${counted(entries.length, "entry", "entries")}`);
   const byId = new Map(entries.map(entry => [entry.entry_id, entry]));
   const shortly = entry => entry ? `${entry.kind === "note" ? "note" : entryValue(entry, true)}, ${clockTime(entry.occurred_at)}` : "an entry not on this device";
-  paint("entries", [selected, entries, state.prompts[selected], correctable], list => {
+  paint("entries", [selected, entries, state.prompts[selected], correctable, clockFormat], list => {
     for (const entry of entries) {
     const row = document.createElement("li");
     row.dataset.entryId = entry.entry_id;
@@ -2428,7 +2432,8 @@ async function render() {
       const time = document.createElement("time");
       time.className = "entry-time";
       time.dateTime = entry.occurred_at;
-      time.textContent = occurred.toLocaleString(undefined, {dateStyle: "short", timeStyle: "short"});
+      // The date in this browser's own short form; the time of day as CraftBeerPi's clock setting writes it.
+      time.textContent = stampText(occurred, clockFormat, {dateStyle: "short", timeStyle: "short"});
       time.setAttribute("aria-label", `Reported time: ${time.textContent}`);
       heading.append(time);
     }
@@ -2603,7 +2608,8 @@ function renderFinishedReport(day, commands, entries, force = false) {
   });
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const sequence = Math.max(0, ...entries.filter(entry => !entry.pending).map(entry => entry.sequence || 0));
-  const key = `${day.day_id}:${sequence}:${zone}`;
+  // The server writes the report's times of day as CraftBeerPi's clock setting says, so a change of it reopens the report.
+  const key = `${day.day_id}:${sequence}:${zone}:${clockFormat}`;
   if (connectionUnavailable && reportView.loaded && reportView.dayId === day.day_id) {
     setText("finished-report-status", "Connection unavailable — this is the last loaded report. Reconnect to refresh it.");
     return;
@@ -2717,6 +2723,7 @@ async function performSync() {
     setText("clock-warning", `Server clock ${confidence[clock.clock.sync_state] || "not verified"}. Recorded times may be unreliable. Original timestamps are retained.`);
     try {
       const settings = await api("api/settings");
+      await cacheClockFormat(db, readClockFormat(settings.clock_format));
       await cacheTemperatureUnit(db, settings.temperature_unit);
       temperatureSettingError = "";
     } catch (error) {
@@ -3053,7 +3060,7 @@ async function saveEntries(kinds, recipeAddition) {
       const names = entries.map(entry => entry.kind === "note" ? "note" : entryValue(entry, true)).join(", ");
       const status = kinds[0] === "addition" ? "addition-save-status" : kinds[0] === "hops" ? "hops-save-status"
         : kinds[0] === "note" ? "note-save-status" : "save-status";
-      saveReceipts.set(status, {dayId: selected, worksheet: worksheetKey(), time: clockTime(entries[0].occurred_at),
+      saveReceipts.set(status, {dayId: selected, worksheet: worksheetKey(), at: entries[0].occurred_at,
         recipeChoice: !!recipeAddition, ids: entries.map(entry => entry.entry_id), names, destination,
         vessel: entries[0].data.vessel || "", stage: contextLabel(), savedAt: Date.now(), typed});
       // Undo is offered for 10 seconds; redraw when it goes.
@@ -3153,7 +3160,7 @@ async function openCorrection(ids, origin = {}) {
   correcting = {origin, candidates, entry: undefined, opener: document.activeElement};
   $("correct-choose").hidden = candidates.length === 1;
   $("correct-form").hidden = true;
-  paint("correct-choices", candidates.map(entry => entry.entry_id), container => {
+  paint("correct-choices", [clockFormat, ...candidates.map(entry => entry.entry_id)], container => {
     for (const entry of candidates) {
       const choice = document.createElement("button");
       choice.type = "button";
@@ -3298,7 +3305,7 @@ $("correct-form").addEventListener("submit", event => {
     const {status} = correcting.origin, receipt = status && saveReceipts.get(status);
     if (receipt?.ids.includes(entry.entry_id)) {
       saveReceipts.set(status, {...receipt, ids: receipt.ids.map(id => id === entry.entry_id ? fixed.entry_id : id),
-        names: entry.kind === "note" ? "note" : entryValue(fixed, true), corrects: true, savedAt: 0, time: clockTime(new Date())});
+        names: entry.kind === "note" ? "note" : entryValue(fixed, true), corrects: true, savedAt: 0, at: new Date().toISOString()});
     }
     correctingDone(`\u2713 Correction saved: ${entry.kind === "note" ? "the note" : entryValue(fixed, true)} replaces ${entryLabel(entry)}. The old entry stays in the log, marked as replaced.`);
   }));
@@ -3534,7 +3541,7 @@ function brewRow(item, brew, server, offline, window) {
   open.dataset.open = item.day_id;
   open.textContent = item.name;
   when.className = "brew-when";
-  when.textContent = `${brewTime(item.started_at)}${brew?.simulator ? " · simulator" : ""}`;
+  when.textContent = `${brewTime(item.started_at, {clockFormat})}${brew?.simulator ? " · simulator" : ""}`;
   head.append(open, when);
   row.append(head);
   const across = (words, className = "none-row") => {
@@ -3661,7 +3668,7 @@ function renderPastBrews() {
     ? `The figures couldn't be worked out: ${pastBrewsProblem.replace(/\.$/, "")}. Your brews are listed from this device.`
     : pastBrewsOffline);
   const typing = document.activeElement?.id === "leave-out-reason";
-  paint("brews-body", [list, server, offline, leaveOutOpen, pastBrewsSaving], body => {
+  paint("brews-body", [list, server, offline, leaveOutOpen, pastBrewsSaving, clockFormat], body => {
     for (const item of list) {
       const brew = fromServer.get(item.day_id);
       const row = brewRow(item, brew, server, offline, window);

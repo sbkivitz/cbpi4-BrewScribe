@@ -198,8 +198,9 @@ class SheetTestCase(unittest.TestCase):
     def sheet(self, brew, boundaries=None, recipe=None, origin="snapshot", quiet=True):
         return build(*self.inputs(brew), boundaries, recipe, origin, quiet)
 
-    def page(self, brew, boundaries=None, recipe=None, origin="snapshot", quiet=True):
-        return render_report(*self.inputs(brew), boundaries, recipe, origin, quiet)
+    def page(self, brew, boundaries=None, recipe=None, origin="snapshot", quiet=True, clock_format="12-hour"):
+        """The sheet's page. Its times of day are 12-hour, CraftBeerPi's own default, unless clock_format says."""
+        return render_report(*self.inputs(brew), boundaries, recipe, origin, quiet, clock_format=clock_format)
 
     @staticmethod
     def section(page, title):
@@ -297,9 +298,10 @@ class TimeOfDayTests(SheetTestCase):
         brew.close(seconds + close)
         return brew
 
-    def page_in(self, brew, zone="America/New_York"):
+    def page_in(self, brew, zone="America/New_York", clock_format="12-hour"):
         summary, _, temperatures = self.inputs(brew)
-        return render_report(summary, ZoneInfo(zone), temperatures, None, beer_xml(), "snapshot")
+        return render_report(summary, ZoneInfo(zone), temperatures, None, beer_xml(), "snapshot",
+                             clock_format=clock_format)
 
     @staticmethod
     def when(elapsed, day):
@@ -391,6 +393,51 @@ class TimeOfDayTests(SheetTestCase):
                 self.assertEqual(page.count('<th scope="col" class="t">Since start</th>'), 5)
                 self.assertIn('<th scope="col" class="n">Since start</th><th scope="col" class="n">Your clock</th>', page)
                 self.assertNotRegex(page, r">Time</th>")
+
+    def test_in_24_hour_form_every_time_of_day_has_two_digit_hours_and_no_am_or_pm(self):
+        page = self.page_in(self.brew(), clock_format="24-hour")
+        for elapsed, day in (("0:10", "15:10"), ("1:23", "16:23"), ("4:00", "19:00"), ("8:10", "23:10"),
+                             ("9:05", "Sat 00:05")):
+            self.assertIn(f'<th scope="row" class="t">{self.when(elapsed, day)}</th>', page)
+        # A range on one day shares nothing, and one past midnight leads its end with the weekday.
+        self.assertIn(f'<span class="cw">{self.when("8:10–8:20", "23:10–23:20")}</span>', page)
+        self.assertIn(f'<span class="cw">{self.when("8:50–9:05", "23:50–Sat 00:05")}</span>', page)
+        self.assertIn('<td class="n">9:05</td><td class="n">Sat 00:05</td>', page)
+        text = words(page)
+        for phrase in (
+            "Log open 15:00 to Sat 01:00", "Length 10 h 00 min CraftBeerPi's clock",
+            "Timeline and temperatures h:mm since the start at 15:00 · °F", "Early mash 1:23 (16:23); 1 reading.",
+            "h:mm since the start of the log, on CraftBeerPi's clock, with the time of day in brackets; 0:00 is 15:00.",
+            "No step ran for 3 h 00 min, from 1:00 (16:00) to 4:00 (19:00), before the boil.",
+        ):
+            self.assertIn(phrase, text)
+        self.assertIsNone(re.search(r"\d\s?[AP]M\b", text))
+        # Durations, the time axis and the step ribbon are the same in either form.
+        sheet = self.sheet(self.brew())
+        twelve, twenty_four = Page(sheet, "12-hour"), Page(sheet, "24-hour")
+        self.assertEqual(twelve.axis() + twelve.ribbon(), twenty_four.axis() + twenty_four.ribbon())
+        self.assertIn("Length 10 h 00 min CraftBeerPi's clock", words(self.page_in(self.brew())))
+
+    def test_ranges_share_what_they_can_in_either_form(self):
+        # The log opens at 11:50 AM on Saturday.
+        drawn = {clock: Page(self.sheet(self.opening(16 * 3600 + 50 * 60, close=20 * 3600)), clock)
+                 for clock in ("12-hour", "24-hour")}
+        for first, last, twelve, twenty_four in (
+            (0, None, "11:50 AM", "11:50"),
+            (0, 18 * 60, "11:50 AM–12:08 PM", "11:50–12:08"),
+            (10 * 60, 20 * 60, "12:00–12:10 PM", "12:00–12:10"),
+            (12 * 3600 + 15 * 60, None, "Sun 12:05 AM", "Sun 00:05"),
+            (12 * 3600, 12 * 3600 + 20 * 60, "11:50 PM–Sun 12:10 AM", "23:50–Sun 00:10"),
+            (19 * 3600 + 22 * 60, 19 * 3600 + 40 * 60, "Sun 7:12–7:30 AM", "Sun 07:12–07:30"),
+        ):
+            with self.subTest(first=first, last=last):
+                self.assertEqual(drawn["12-hour"].time_of_day(first, last), twelve.replace(" ", "\u00a0"))
+                self.assertEqual(drawn["24-hour"].time_of_day(first, last), twenty_four.replace(" ", "\u00a0"))
+
+    def test_a_simulator_brew_says_where_0_00_is_in_the_clock_settings_form(self):
+        text = words(self.page_in(self.brew(rate=60), clock_format="24-hour"))
+        self.assertIn("Times on this sheet are h:mm since the start of the log (0:00 is 15:00).", text)
+        self.assertIn("CraftBeerPi's clock, as h:mm since the start of the log (0:00 is 15:00).", text)
 
 
 class StepTests(SheetTestCase):
@@ -924,7 +971,7 @@ class ReportDownloadTests(unittest.TestCase):
         self.store.append(day.day_id, [Entry(str(uuid4()), "ph", "2026-10-30T21:59:00Z", "phone", original_data)])
         manager.finish_day(day.day_id, "manual")
         before = self.store.snapshot(day.day_id, include_clock_observations=True)
-        download = manager.download(day.day_id, "America/Los_Angeles")
+        download = manager.download(day.day_id, "America/Los_Angeles", "12-hour")
         with zipfile.ZipFile(download.path) as bundle:
             summary = json.loads(bundle.read("summary.json"))
             rows = list(csv.DictReader(io.StringIO(bundle.read("events.csv").decode("utf-8"))))
@@ -1074,6 +1121,21 @@ class DisplayZoneTests(unittest.TestCase):
         self.assertEqual(display_timestamp("2026-03-08T10:30:00Z", zone), "2026-03-08 03:30:00 PDT (UTC-07:00)")
         self.assertEqual(display_timestamp("2026-10-30T15:00:00Z", display_zone("Asia/Kolkata")),
                          "2026-10-30 20:30:00 IST (UTC+05:30)")
+
+    def test_an_exact_stamps_clock_follows_the_clock_setting_and_the_rest_stays(self):
+        zone = display_zone("America/Los_Angeles")
+        for setting, afternoon, repeated in (
+            ("12-hour", "2026-11-22 2:41:07 PM PST (UTC-08:00)", "2026-11-01 1:30:00 AM PDT (UTC-07:00)"),
+            ("24-hour", "2026-11-22 14:41:07 PST (UTC-08:00)", "2026-11-01 01:30:00 PDT (UTC-07:00)"),
+        ):
+            with self.subTest(setting=setting):
+                self.assertEqual(display_timestamp("2026-11-22T22:41:07Z", zone, setting), afternoon)
+                self.assertEqual(display_timestamp("2026-11-01T08:30:00Z", zone, setting), repeated)
+        self.assertEqual(display_timestamp("2026-10-30T15:00:00Z", display_zone("Asia/Kolkata"), "12-hour"),
+                         "2026-10-30 8:30:00 PM IST (UTC+05:30)")
+        self.assertEqual(display_timestamp("2026-11-22T00:00:00Z", timezone.utc, "12-hour"),
+                         "2026-11-22 12:00:00 AM UTC (UTC+00:00)")
+        self.assertEqual(display_timestamp(None, zone, "12-hour"), "Not recorded")
 
     def test_missing_timezone_database_is_a_clear_failure_not_local_fallback(self):
         with patch("cbpi4_BrewScribe.report.ZoneInfo", side_effect=ZoneInfoNotFoundError("missing")):

@@ -20,6 +20,7 @@ from .reminder_readings import (
 )
 from .store import BrewDayStore, ConflictError, Entry, NotFoundError, NotOpenError, _identifier, _same_json
 from .summary import Download, SummaryError, SummaryManager
+from .time_of_day import read_clock_format
 
 logger = logging.getLogger(__name__)
 _RECIPE_NOT_SUPPLIED = object()
@@ -423,6 +424,18 @@ class BrewDayService:
         unit = supplied.get("temperature_unit") if isinstance(supplied, dict) else None
         return unit if unit in ("c", "f") else None
 
+    def _clock_format(self):
+        """CraftBeerPi's clock setting, which the report's times of day follow: "12-hour" or "24-hour", and 24-hour
+        when it can't be read."""
+        if self.settings is None:
+            return read_clock_format(None)
+        try:
+            supplied = self.settings()
+        except (OSError, ValueError, TypeError):
+            logger.exception("Could not read CraftBeerPi's clock setting for a report")
+            return read_clock_format(None)
+        return read_clock_format(supplied.get("clock_format") if isinstance(supplied, dict) else None)
+
     def _reading_contexts(self, snapshot, raw_recipe) -> dict:
         """What BrewScribe's page would save a reading in each reminder's stage with, by stage, from CraftBeerPi's
         kettles and current recipe and the open log's recipe link and reminders."""
@@ -546,7 +559,8 @@ class BrewDayService:
                 supplied = self.settings()
                 if not isinstance(supplied, dict) or supplied.get("temperature_unit") not in {"c", "f"}:
                     raise ValueError("CraftBeerPi must supply its Celsius or Fahrenheit setting")
-                return 200, {"temperature_unit": supplied["temperature_unit"]}
+                return 200, {"temperature_unit": supplied["temperature_unit"],
+                             "clock_format": read_clock_format(supplied.get("clock_format"))}
             except (OSError, ValueError, TypeError) as error:
                 logger.exception("Could not read CraftBeerPi's temperature setting")
                 raise APIError(503, "Could not read CraftBeerPi's temperature setting; no unit was guessed.") from error
@@ -624,13 +638,10 @@ class BrewDayService:
             zone = query.get("time_zone", ["UTC"])[0]
             if not isinstance(zone, str) or not zone or len(zone) > 128:
                 raise ValueError("Choose a valid display time zone")
-            if parts[4] == "view":
-                operation = self.summaries.view
-            elif parts[4] == "temperatures.csv":
-                operation = self.summaries.temperature_csv
-            else:
-                operation = self.summaries.download
-            return 200, operation(parts[2], time_zone=zone)
+            if parts[4] == "temperatures.csv":
+                return 200, self.summaries.temperature_csv(parts[2], time_zone=zone)
+            operation = self.summaries.view if parts[4] == "view" else self.summaries.download
+            return 200, operation(parts[2], time_zone=zone, clock_format=self._clock_format())
         if len(parts) not in (3, 4) or parts[:2] != ["api", "days"]:
             raise APIError(404, "Unknown API route")
         day_id = parts[2]
