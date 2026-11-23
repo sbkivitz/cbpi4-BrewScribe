@@ -13,7 +13,7 @@ from uuid import uuid4
 from cbpi4_BrewScribe.native_reminders import checkpoint_plan
 from cbpi4_BrewScribe.recipe_reference import mash_ph_target
 from cbpi4_BrewScribe.recipes import recipe_state
-from cbpi4_BrewScribe.reminder_readings import READINGS, READING_REMINDERS, STAGE_NAMES, reading_text
+from cbpi4_BrewScribe.reminder_readings import READINGS, READING_REMINDERS, STAGE_NAMES, current_recipe_context, reading_text
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore
 from cbpi4_BrewScribe.summary import SummaryManager
@@ -112,6 +112,19 @@ class ReminderReadingTests(unittest.TestCase):
         page = (WEB / "app.js").read_text(encoding="utf-8")
         for stage, name in STAGE_NAMES.items():
             self.assertTrue(f'{{id: "{stage}", name: "{name}"' in page, f"BrewScribe's page doesn't call {stage} {name!r}")
+
+    def test_the_server_follows_a_sparge_to_the_stage_the_page_follows_it_to(self):
+        """A running sparge opens Sparge water, as the HLT is read before the sparge pump starts, and a finished one
+        Last runnings, here as in the page's own rule (recipe.js currentRecipeContext)."""
+        recipes = [{"name": "Sparge", "steps": [
+            step("rest", "Rest", "MashStep", "D", "mash-id"), step("sparge", "Sparge", "MashStep", status, "mash-id"),
+            step("boil", "Boil", "BoilStep", "I", "bk-id"),
+        ]} for status in ("A", "D")]
+        script = ("const page = await import(process.argv[1]); console.log(JSON.stringify(JSON.parse(process.argv[2])"
+                  ".map(recipe => page.currentRecipeContext(recipe, []).stage)));")
+        server = [current_recipe_context(recipe, [])["stage"] for recipe in recipes]
+        self.assertEqual(server, ["sparge_water", "last_runnings"])
+        self.assertEqual(self.node(script, (WEB / "recipe.js").as_uri(), json.dumps(recipes)), server)
 
     def test_a_ph_is_written_as_brewscribes_page_writes_it(self):
         values = [5.4, 5.42, 5.425, 7, 0, 14, 5.1, 1e-7]

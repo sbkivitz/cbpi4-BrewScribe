@@ -45,19 +45,23 @@ class RecipeTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertEqual(step_phase(case), case["phase"])
 
-    def test_imported_sparge_checkpoint_uses_runnings_not_early_mash(self):
+    def test_imported_sparge_checkpoint_opens_sparge_water_then_the_runnings_not_early_mash(self):
         steps = [
             {"id": "rest", "name": "Rest", "type": "MashStep", "status": "D", "props": {}},
             {"id": "sparge", "name": "Sparge", "type": "MashStep", "status": "A", "props": {"Kettle": "mash", "Temp": 168}},
             {"id": "boil", "name": "Boil", "type": "BoilStep", "status": "I", "props": {"Kettle": "bk"}},
         ]
         prompt = checkpoint(str(uuid4()), "Imported", steps[1], recipe_steps=steps, previous_status="I")
-        self.assertEqual(prompt["measurement_stage"], "first_runnings")
-        self.assertIn("last_runnings", prompt["followup_stages"])
+        # The HLT is read before the sparge pump starts, so the running sparge opens Sparge water; the runnings follow.
+        self.assertEqual(prompt["measurement_stage"], "sparge_water")
+        self.assertEqual(prompt["followup_stages"], ["sparge_water", "first_runnings", "last_runnings"])
+        self.assertIn("read the HLT's level before the sparge starts and again when it ends", prompt["message"])
         self.assertIn("not proof of flow", prompt["message"])
         steps[1]["status"] = "D"
-        self.assertEqual(checkpoint(str(uuid4()), "Imported", steps[1], recipe_steps=steps)["measurement_stage"],
-                         "last_runnings")
+        done = checkpoint(str(uuid4()), "Imported", steps[1], recipe_steps=steps)
+        self.assertEqual(done["measurement_stage"], "last_runnings")
+        self.assertEqual(done["followup_stages"], ["first_runnings", "last_runnings"])
+        self.assertNotIn("HLT's level", done["message"])
         steps[1].update(name="Mash-Out", status="A")
         self.assertEqual(checkpoint(str(uuid4()), "Imported", steps[1], recipe_steps=steps)["measurement_stage"],
                          "mash_end")

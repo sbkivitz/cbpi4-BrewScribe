@@ -23,7 +23,7 @@ test("recipe timing distinguishes repeated additions without changing dose or sl
   }
 });
 
-test("an imported Sparge MashStep opens first runnings then last runnings without rewriting old prompts", () => {
+test("an imported Sparge MashStep opens Sparge water, then last runnings once done, without rewriting old prompts", () => {
   const recipe = {name: "Imported multi-rest", steps: [
     {id: "protein", name: "Protein rest", type: "MashStep", status: "D"},
     {id: "sacc", name: "Saccharification", type: "MashStep", status: "D"},
@@ -33,7 +33,9 @@ test("an imported Sparge MashStep opens first runnings then last runnings withou
   const prompt = {kind: "step", prompt_id: "legacy", step_id: "sparge",
     recipe_name: recipe.name, phase: "A", measurement_stage: "mash_start"};
   const old = structuredClone(prompt);
-  assert.equal(currentRecipeContext(recipe, [prompt]).stage, "first_runnings");
+  // The HLT is read before the sparge pump starts; First runnings is the stage after Sparge water.
+  assert.equal(currentRecipeContext(recipe, [prompt]).stage, "sparge_water");
+  assert.deepEqual(worksheetNavigation(stages, "sparge_water"), {index: 3, previous: "mash_end", next: "first_runnings"});
   assert.deepEqual(prompt, old);
   recipe.steps[2].status = "D";
   assert.equal(currentRecipeContext(recipe).stage, "last_runnings");
@@ -113,7 +115,7 @@ test("two same-named planned additions are not silently deduplicated", () => {
   assert.notEqual(plan[0].key, plan[1].key);
 });
 
-const stages = ["strike_water", "mash_start", "mash_end", "first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer"];
+const stages = ["strike_water", "mash_start", "mash_end", "sparge_water", "first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer"];
 test("a running dough-in still has earlier strike and later mash recording worksheets", () => {
   const step = {id: "in", name: "MashIn", type: "MashInStep", status: "A"};
   const r = {name: "Already running", steps: [step]};
@@ -134,7 +136,7 @@ test("unfamiliar recipe steps permit manual navigation without inventing their c
   const r = {name: "Custom", steps: [{id: "m", type: "MashStep", status: "D"}, step]};
   assert.equal(currentRecipeContext(r).stage, undefined);
   assert.deepEqual(worksheetNavigation(stages, undefined, r, step),
-    {index: -1, previous: "mash_end", next: "first_runnings"});
+    {index: -1, previous: "mash_end", next: "sparge_water"});
 });
 
 const recipe = () => ({name: "Pale ale", steps: [

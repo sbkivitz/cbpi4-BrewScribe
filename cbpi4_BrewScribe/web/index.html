@@ -84,6 +84,7 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
   </div>
   <section id="log-history" class="card" aria-labelledby="log-history-title" hidden>
     <div class="section-heading"><h2 id="log-history-title" tabindex="-1">Past brews</h2><span id="brew-days-count" class="muted"></span></div>
+    <p id="brews-link-status" class="brews-status" role="status" aria-live="polite"></p>
     <p id="brew-days-empty" class="muted" hidden>No finished brews yet. A brew still in progress stays under Current brew.</p>
     <div id="brew-history" hidden>
       <p class="history-intro muted">Open a brew to see its report; that doesn't reopen it. Start times are in your device's time zone.</p>
@@ -284,7 +285,7 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
             <div id="reading-errors" class="field-error" role="alert" hidden></div>
             <div class="reading-groups">
             <fieldset id="volume-group" class="reading-group">
-              <legend>Total volume</legend>
+              <legend id="volume-legend">Total volume</legend>
               <p id="volume-vessel" class="vessel-row"><span class="vessel-row-text">In <strong>the stage's vessel</strong></span> <button id="change-vessel" class="quiet vessel-change" type="button" aria-expanded="false" aria-controls="vessel-field">Change<span class="sr-only"> vessel</span></button></p>
               <p id="transfer-vessel-help" class="muted" hidden>For final transfer, read the volume in the Boil Kettle before the wort leaves. BrewScribe takes off the trub and chiller loss in your recipe file to work out the volume into the fermenter.</p>
               <div id="vessel-field" class="vessel-field" hidden>
@@ -293,11 +294,30 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
                 <p id="vessel-status" class="muted">Connect to CraftBeerPi to load its configured vessels.</p>
               </div>
               <p id="volume-last" class="last-saved" hidden></p>
+              <div id="sparge-levels" class="sparge-levels" hidden>
+                <fieldset id="sparge-level-group" class="level-group">
+                  <legend id="sparge-level-legend">HLT level</legend>
+                  <div class="reading-pair level-pair">
+                    <div>
+                      <label for="level-before"><span class="sr-only"><span class="level-vessel">HLT</span> level </span><span class="level-when">before the sparge</span><span class="sr-only"> (<span class="level-unit">US gal</span>)</span></label>
+                      <div class="unit-box"><input id="level-before" type="number" inputmode="decimal" min="0" step="any"><span class="box-unit level-unit" aria-hidden="true">US gal</span></div>
+                    </div>
+                    <div>
+                      <label for="level-after"><span class="sr-only"><span class="level-vessel">HLT</span> level </span><span class="level-when">after the sparge</span><span class="sr-only"> (<span class="level-unit">US gal</span>)</span></label>
+                      <div class="unit-box"><input id="level-after" type="number" inputmode="decimal" min="0" step="any"><span class="box-unit level-unit" aria-hidden="true">US gal</span></div>
+                      <p id="level-after-error" class="field-error" role="alert" hidden></p>
+                    </div>
+                  </div>
+                </fieldset>
+                <p id="sparge-line" class="calculation" role="status" hidden></p>
+                <button id="sparge-type-volume" class="quiet sparge-mode" type="button">Type the sparge volume instead</button>
+              </div>
               <div class="field-grid">
               <label for="volume-unit">Volume unit<select id="volume-unit"><option value="us_gal">US gallons</option><option value="l">Liters</option></select></label>
-              <div><label for="volume">Total volume in this vessel <span id="volume-number-unit"></span></label><input id="volume" type="number" inputmode="decimal" min="0" step="any"></div>
+              <div id="volume-cell"><label for="volume"><span id="volume-label-text">Total volume in this vessel</span> <span id="volume-number-unit"></span></label><input id="volume" type="number" inputmode="decimal" min="0" step="any">
+                <button id="sparge-use-levels" class="quiet sparge-mode" type="button" hidden>Work it out from the HLT's levels</button></div>
               </div>
-              <details class="field-help"><summary>Volume or an addition?</summary><p class="muted">The measured total, including your initial strike water. Record a later top-up separately as Extra water under additions; it does not change this reading automatically.</p></details>
+              <details class="field-help"><summary>Volume or an addition?</summary><p id="volume-help" class="muted">The measured total, including your initial strike water. Record a later top-up separately as Extra water under additions; it does not change this reading automatically.</p></details>
               <p id="flow" class="calculation" hidden></p>
               <section id="flow-trend" class="flow-trend" aria-labelledby="flow-heading" hidden>
                 <div class="section-heading"><h3 id="flow-heading">Net volume-change rate</h3><span id="flow-rate-unit" class="muted"></span></div>
@@ -316,7 +336,7 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
                 </details>
                 <details id="flow-warning-details" hidden><summary>Interval limits &amp; timing gaps</summary><ul id="flow-warnings" class="muted"></ul></details>
               </section>
-              <details class="field-help"><summary>About volume &amp; flow</summary><p class="muted">Volume change uses saved readings for this vessel, unit and temperature basis, including readings waiting to sync. A per-minute average is shown only within the same stage and over at least one minute; shorter or cross-stage spot checks show the actual volume change and elapsed interval, not a runoff rate. Across browser reloads or devices, readings are compared in receipt order with elapsed time unknown; no rate is inferred.</p></details>
+              <details id="flow-help" class="field-help"><summary>About volume &amp; flow</summary><p class="muted">Volume change uses saved readings for this vessel, unit and temperature basis, including readings waiting to sync. A per-minute average is shown only within the same stage and over at least one minute; shorter or cross-stage spot checks show the actual volume change and elapsed interval, not a runoff rate. Across browser reloads or devices, readings are compared in receipt order with elapsed time unknown; no rate is inferred.</p></details>
             </fieldset>
             <fieldset id="gravity-group" class="reading-group">
               <legend>Gravity <span id="gravity-planned" class="legend-hint"></span></legend>
@@ -513,6 +533,7 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
           <p>Use Previous and Next to revisit a recording worksheet; no recipe is required. They do not advance or rewind CraftBeerPi. Every worksheet supports pH, gravity, volume, additions, and notes.</p>
           <p><strong>Mash:</strong> check pH about 15 minutes after mixing grain and water, and again at the end before mash-out or transfer.</p>
           <p>Reading timestamps show when you press Save. If you enter an earlier sample, put its actual sampling time in Notes; a note does not change the reading's timestamp.</p>
+          <p><strong>Sparge water:</strong> read the HLT's level before the sparge starts and again when it ends. BrewScribe saves the difference, the water that went into the mash tun.</p>
           <p><strong>Runnings:</strong> sample the incoming stream separately from mixed boil-kettle wort. Check last runnings while collection is still in progress.</p>
           <p><strong>Before / after boil &amp; transfer:</strong> record the actual volumes, gravity readings, and other details you need. Choosing a stage does not mark it complete.</p>
         </div>

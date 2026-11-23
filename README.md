@@ -21,8 +21,10 @@ version you have installed.
 
 - **Readings by stage.** Total volume, gravity and pH, each with its own
   optional sample temperature, saved against a stage of the brew: HLT water
-  prep, Early mash, End of mash, First runnings, Last runnings, Before boil,
-  Boil, After boil, and Final volume / transfer.
+  prep, Early mash, End of mash, Sparge water, First runnings, Last runnings,
+  Before boil, Boil, After boil, and Final volume / transfer. At Sparge water
+  the volume is the water that went into the mash tun, worked out from the
+  HLT's level before and after the sparge.
 - **Gravity in SG, Brix or Plato.** Type any of the three and the other two
   follow. A refractometer reading also gets an SG estimate, corrected with
   your instrument's wort correction factor if you've saved one.
@@ -270,14 +272,17 @@ US gallons or liters; the browser remembers your choice.
 
 Readings and additions are saved against one of CraftBeerPi's kettles. The
 vessel is named beside Total volume ("In Mash Tun") and on the additions form,
-with **Change** to pick another. Unless you've chosen one yourself for that
-stage, BrewScribe suggests it in this order:
+with **Change** to pick another. At Sparge water it's the vessel the water
+came from ("From HLT"). Unless you've chosen one yourself for that stage,
+BrewScribe suggests it in this order:
 
-1. the kettle the recipe's step uses;
+1. the kettle the recipe's step uses, except at HLT water prep and Sparge
+   water, whose water comes from the HLT whichever kettle the recipe heats;
 2. a role you saved under **Tools & setup → Equipment roles** (HLT, Mash Tun,
    Boil Kettle), which is remembered by this browser;
 3. the only kettle with the stage's usual name: HLT or Hot Liquor Tank for HLT
-   water prep, Mash Tun for the mash, Boil Kettle from first runnings on.
+   water prep and Sparge water, Mash Tun for the mash, Boil Kettle from first
+   runnings on.
 
 If none of these settles it, the vessel list is open for you to choose. At
 Final volume / transfer, the suggestion is the Boil Kettle: read the volume
@@ -292,14 +297,47 @@ fermenter, once the recipe's top-up water is mixed in), and once an OG is
 saved, Last saved here says how far it is from the plan, in the report's
 words: "4 points over the planned 1.049".
 
+### Sparge water
+
+Sparge water records how much hot water went from the HLT into the mash tun
+for the sparge. It's the stage between End of mash and First runnings.
+
+Where other stages ask for a vessel's total volume, Sparge water asks for the
+HLT's level twice, side by side where there's room: **Before the sparge** and
+**After the sparge**, both in the stage's volume unit. Read the first before
+the sparge pump starts and the second when the sparge ends. As you type, a
+line under the boxes works out the difference: "Sparge water 5.4 US gal: 10.0
+before the sparge less 4.6 after." That difference is the reading saved, with
+the two levels beside it. The level after the sparge has to be lower than the
+level before.
+
+You can type the level before on its own and carry on. It stays in this
+browser tab, unsaved, until you add the level after the sparge and save. If
+you move on to First runnings, or the recipe moves on while Sparge water is
+open, the level stays at Sparge water: other stages name it ("Unsaved in
+Sparge water: HLT level before the sparge, 10.0 US gal") with **Go there**,
+and **Finish brew day…** lists it. As with any unsaved field, reloading or
+closing the tab loses it.
+
+If you'd rather type the volume itself, for example because water went into
+the HLT during the sparge, choose **Type the sparge volume instead** and type
+the sparge water into the mash tun. **Work it out from the HLT's levels**
+goes back to the two levels.
+
+The sparge water is never taken for what the HLT holds: it isn't compared
+with the HLT's volumes, and the report gives it as the sparge liquor brewed,
+beside the planned sparge water.
+
 ### Following the recipe
 
 Once you've confirmed the recipe, BrewScribe follows it: as CraftBeerPi moves
 from step to step, BrewScribe opens the matching stage and links what you save
 to the recipe. It recognises stages from the steps' types and names. For
-example, a step named Sparge, Lauter or Runoff opens First runnings, and Last
-runnings once it's done; Mash out opens End of mash. A step it doesn't
-recognise keeps its own name.
+example, a step named Sparge, Lauter or Runoff opens Sparge water while it
+runs, so the HLT's level can be read before the sparge pump starts; First
+runnings and Last runnings are the next stages, and Last runnings opens once
+the step is done. Mash out opens End of mash. A step it doesn't recognise
+keeps its own name.
 
 A stage you choose yourself (with Previous, Next, the stage list or a Record
 button) stays open until CraftBeerPi moves to its next step; then BrewScribe
@@ -334,10 +372,14 @@ BrewScribe makes no sounds itself.
 Other pages can open a stage with a link to `/brewscribe/#stage=<id>`, aimed at
 the browser tab named `brewscribe`, optionally followed by `&focus=ph`,
 `gravity`, `volume` or `note`. The stage IDs are `strike_water`, `mash_start`,
-`mash_end`, `first_runnings`, `last_runnings`, `pre_boil`, `boil`,
-`post_boil` and `transfer`. `/brewscribe/#now` just shows BrewScribe. Only the
-part after `#` changes, so an open BrewScribe tab doesn't reload and keeps
-anything typed.
+`mash_end`, `sparge_water`, `first_runnings`, `last_runnings`, `pre_boil`,
+`boil`, `post_boil` and `transfer`. `/brewscribe/#now` just shows BrewScribe,
+with the open brew at its open stage. `/brewscribe/#past` opens Past brews, and
+`/brewscribe/#brew=<day_id>` opens one brew: a finished brew as clicking it in
+Past brews does, and the open brew as `#now` does. The ID can be in capitals
+or small letters. A link to a brew BrewScribe doesn't have opens Past brews
+and says so. Only the part after `#` changes, so an open BrewScribe tab
+doesn't reload and keeps anything typed.
 
 ### Undo, Correct and Withdraw
 
@@ -405,10 +447,14 @@ page as `summary.html` in the ZIP. From top to bottom:
   Kettle boil, Knock out, Fermentation and packaging, and Notes.** The Liquor
   box opens with the recipe file's water profile: its amount, its calcium,
   magnesium, sodium, sulfate, chloride and bicarbonate in ppm, and its pH. A
-  printout leaves that line out when the file has no water profile. Each
+  printout leaves that line out when the file has no water profile. Its sparge
+  liquor's brewed volume is the sparge water saved at Sparge water (the latest
+  one standing), with the HLT's levels before and after the sparge when it was
+  worked out from them, and when it was saved. Each
   recipe step says when it reached its target and how long it held it. Each
   planned addition shows when it was due, ticked when a saved addition matches
-  it. A stage with nothing saved says "Nothing recorded". Fermentation and
+  it. A stage with nothing saved says "Nothing recorded", except Sparge water,
+  which shows only once the brew has one. Fermentation and
   packaging gives BeerSmith's plan after knock out: each fermentation stage
   with its days and temperature, packaging with its carbonation, and ageing,
   each with its dates, counted from the day the log closed. Notes ends with
@@ -727,7 +773,8 @@ the internet.
   in the same browser session, so their capture times can be compared. Rates
   are averages, not pump or runoff speeds. Readings from different devices or
   after a reload are compared in the order they arrived, with the elapsed time
-  marked unknown.
+  marked unknown. Sparge water is left out, on the page and in the download:
+  it's the water that went into the mash tun, not what the HLT holds.
 - **Water dilution** suggests the water to add to reach a target SG, assuming
   no extract is lost. It is advice only and records nothing.
 - **Units** are never guessed. A bare `gal` is rejected, a likely typo such as
@@ -1068,6 +1115,18 @@ entry IDs. A batch is saved whole or not at all. Sending the same entry again
 is safe; reusing an ID with different content returns 409 Conflict. Leaving a
 brew out and counting it again are `history` entries, which only
 `/api/days/{day_id}/history` adds.
+
+An entry saved in a stage carries that stage's ID in `data.measurement_stage`:
+one of the IDs listed under
+[Reminders and CraftBeerPi's alarms](#reminders-and-craftbeerpis-alarms),
+`sparge_water` among them. A `volume` entry at `sparge_water` is the sparge
+water, the water that went from the HLT into the mash tun, not what the HLT
+holds. When it was worked out from the HLT's levels, it also carries
+`data.level_before` and `data.level_after`, the HLT's levels before and after
+the sparge in the entry's `unit`, as they were typed. The two come together or
+not at all, only at `sparge_water`; neither can be negative, the level after
+must be lower than the level before, and `value` must be the level before less
+the level after. A sparge volume typed as it is has `value` alone.
 
 ## Fonts
 

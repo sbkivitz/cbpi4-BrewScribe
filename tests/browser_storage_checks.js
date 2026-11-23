@@ -135,7 +135,7 @@ try {
   }
   const prompt = {prompt_id: storage.uuid(), kind: "step", message: "Measure mash pH",
     actions: ["ph"], status: "pending", step_id: "mash", step_name: "Mash", phase: "A",
-    followup_stages: ["first_runnings", "last_runnings"]};
+    followup_stages: ["sparge_water", "first_runnings", "last_runnings"]};
   await storage.mergeSnapshot(db, {day, entries: [], recipe_prompts: [prompt]});
   await storage.mergeSnapshot(db, {day, entries: [], recipe_prompts: [{...prompt, recorded_entries: ["actual-one"]}]});
   await storage.mergeSnapshot(db, {day, entries: [], recipe_prompts: [prompt]});
@@ -154,7 +154,7 @@ try {
     }
   }
   state = await storage.localState(db);
-  check(state.prompts[day.day_id][0].followup_stages.join(",") === "first_runnings,last_runnings",
+  check(state.prompts[day.day_id][0].followup_stages.join(",") === "sparge_water,first_runnings,last_runnings",
     "Invalid collection reminders replaced the last good checkpoints");
   const dismissal = state.commands.find(command => command.kind === "prompts");
   try {
@@ -286,7 +286,7 @@ try {
     "Instrument setup did not survive reopening with its original units");
   check(persisted.recipe.name === "Saved recipe" && persisted.prompts[day.day_id][0].status === "dismissed",
     "Recipe and checkpoint state did not survive reopening");
-  check(persisted.prompts[day.day_id][0].followup_stages.join(",") === "first_runnings,last_runnings",
+  check(persisted.prompts[day.day_id][0].followup_stages.join(",") === "sparge_water,first_runnings,last_runnings",
     "Collection reminder stages did not survive offline reopening");
   const batchName = `${name}-batch`, batch = await storage.openDatabase(batchName);
   try {

@@ -34,6 +34,9 @@ ENTRY_ID_REUSED = "BrewScribe already has a different reading saved under this o
 HOST_UNREADABLE = ("BrewScribe can't read CraftBeerPi's kettles and recipe just now, so it can't tell which vessel to "
                    "save the reading against.")
 VESSEL_UNKNOWN = "This reading wasn't saved: record it on BrewScribe's page."
+# How far a Sparge water volume may be from the HLT's level before the sparge less its level after, for each unit of
+# the level before: floating-point rounding, nothing more.
+SPARGE_TOLERANCE = 1e-9
 
 
 class APIError(ValueError):
@@ -144,7 +147,8 @@ def validate_manual_data(kind, data):
     if kind == "volume":
         _object(
             data,
-            {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "unit", "temperature", "temperature_unit", "basis"} | correction,
+            {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "unit", "temperature", "temperature_unit", "basis",
+             "level_before", "level_after"} | correction,
             {"vessel", "value", "unit"},
         )
         _text(data["vessel"], "Vessel")
@@ -155,6 +159,7 @@ def validate_manual_data(kind, data):
         if "basis" in data and data["basis"] not in ("observed", "reference"):
             raise ValueError("Volume basis must be observed or reference")
         _temperature(data)
+        _sparge_levels(data)
     elif kind == "gravity":
         _object(
             data,
@@ -256,10 +261,30 @@ def validate_manual_data(kind, data):
         _identifier(_text(data["recipe_link_id"], "Recipe link ID"))
     if "measurement_stage" in data:
         if data["measurement_stage"] not in (
-            "strike_water", "mash", "mash_start", "mash_end", "first_runnings", "last_runnings",
+            "strike_water", "mash", "mash_start", "mash_end", "sparge_water", "first_runnings", "last_runnings",
             "pre_boil", "boil", "post_boil", "transfer",
         ):
             raise ValueError("Choose a supported manual measurement stage")
+
+
+def _sparge_levels(data):
+    """A Sparge water volume worked out from the HLT's levels keeps both, in the reading's unit, and its value is the
+    level before the sparge less the level after: the water that went into the mash tun, never what the HLT held."""
+    if "level_before" not in data and "level_after" not in data:
+        return
+    if "level_before" not in data or "level_after" not in data:
+        raise ValueError("The HLT's levels before and after the sparge go together: send both, or neither")
+    if data.get("measurement_stage") != "sparge_water":
+        raise ValueError("The HLT's levels before and after the sparge belong only to a Sparge water reading")
+    before = _finite(data["level_before"], "The HLT's level before the sparge")
+    after = _finite(data["level_after"], "The HLT's level after the sparge")
+    if before < 0 or after < 0:
+        raise ValueError("The HLT's levels can't be negative")
+    if after >= before:
+        raise ValueError("The HLT's level after the sparge must be lower than its level before")
+    # The page rounds the difference to the decimals typed, so only floating-point rounding may separate the two.
+    if abs(float(data["value"]) - (before - after)) > SPARGE_TOLERANCE * max(1.0, before):
+        raise ValueError("The sparge water must be the HLT's level before the sparge less its level after")
 
 
 def _temperature(data):

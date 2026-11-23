@@ -106,14 +106,25 @@ export function alarmSocketURL(root) {
   return url.href;
 }
 
-/* "#stage=mash_end" opens that stage, "&focus=ph" also puts the cursor in pH, and "#now" just shows BrewScribe.
-   Anything else after the # is the page's own (its skip and jump links), so it isn't a stage link: null. */
+/* "#stage=mash_end" opens that stage, "&focus=ph" also puts the cursor in pH, and "#now" just shows BrewScribe. "#past"
+   opens Past brews, and "#brew=<day_id>" one brew: brew is its ID in lowercase canonical form, or "" when the link's ID
+   isn't a UUID. Anything else after the # is the page's own (its skip and jump links), so it isn't a stage link: null. */
 export function stageLink(hash, stageIds) {
   const text = String(hash ?? "").replace(/^#/, "");
   if (text === "now") return {now: true};
+  if (text === "past") return {past: true};
+  if (text.startsWith("brew=")) return {brew: canonicalUuid(new URLSearchParams(text).get("brew"))};
   if (!text.startsWith("stage=")) return null;
   const params = new URLSearchParams(text), stage = params.get("stage") ?? "", focus = params.get("focus") ?? "";
   return {stage, known: stageIds.includes(stage), focus: LINK_FOCUS.includes(focus) ? focus : ""};
+}
+/* A UUID however it's spelled (either case, with or without hyphens, braces or "urn:uuid:"), written as BrewScribe's
+   server writes brew IDs: lowercase, with hyphens. "" for anything that isn't a UUID. */
+export function canonicalUuid(value) {
+  const hex = String(value ?? "").trim().toLowerCase().replace(/^urn:/, "").replace(/^uuid:/, "")
+    .replace(/^\{|\}$/g, "").replaceAll("-", "");
+  return /^[0-9a-f]{32}$/.test(hex)
+    ? `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}` : "";
 }
 
 export function emptyAlarms() {

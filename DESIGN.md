@@ -415,13 +415,48 @@ to three, without trailing zeros. Typed values keep their own precision.
 Save with every box empty marks no box; it says "Enter a volume, gravity or
 pH reading first" and puts the cursor in the stage's first reading.
 
+#### Sparge water
+
+At Sparge water the volume group asks for the sparge water, not a vessel's
+total: its legend reads "Sparge water" and its vessel row "From HLT". The
+HLT's two levels come first, in a group of their own with a short legend,
+"HLT level": **Before the sparge** and **After the sparge**. Each label is
+whole on its own for screen readers that never read the legend ("HLT level
+before the sparge (US gal)"), and the unit sits beside each box. The two stand
+side by side where the group has about 340px, one under the other where it
+hasn't, as sample temperatures do. The boxes are at least 44px tall, have no
+sliders and stay empty. The stage's Volume unit applies to both and to the
+result.
+
+A live line under the levels, in the calculation style, works out the sparge
+water as it's typed: "Sparge water 5.4 US gal: 10.0 before the sparge less 4.6
+after." The levels show as typed, and the result has as many decimals as the
+more precise of them. With only the level before, the line says it stays in
+this tab until it's saved, and to add the level after the sparge, then save.
+Save then saves the stage's other readings and keeps that level; with nothing
+else typed, it asks for the level after at its box. A level after that isn't
+lower is said at its box once a level box is left (or at Save), never while
+it's still being typed, and it goes as soon as the levels are put right: "The
+level after the sparge should be lower than before it. If water went into the
+HLT during the sparge, type the sparge volume instead."
+
+Under the levels, a quiet "Type the sparge volume instead" swaps them for one
+box, "Sparge water into the mash tun", with a quiet "Work it out from the
+HLT's levels" under it to go back. Which one shows stays with the stage's
+unsaved fields; the other keeps what was typed in it, and saving the sparge
+water empties both. At this stage "Volume or an addition?" says what sparge
+water is, the volume-change rate is hidden (it follows one vessel's total over
+time), and the pH label has no mash pH target. Last saved here gives the
+levels: "5.4 US gal (HLT 10.0 → 4.6), 1:05 PM".
+
 ### Vessel
 
 Each stage has one vessel, and every reading and addition saved there goes in
 it. It is named only where it matters: under **Total volume** ("In Mash Tun")
-and in the addition form ("Into Mash Tun"), each with **Change**. Change opens
-the vessel list in that place, with the cursor in it. pH and gravity have no
-vessel control of their own.
+and in the addition form ("Into Mash Tun"), each with **Change**. At Sparge
+water the volume group names where the water came from ("From HLT"). Change
+opens the vessel list in that place, with the cursor in it. pH and gravity have
+no vessel control of their own.
 
 When BrewScribe can't tell the stage's vessel (no equipment roles, no recipe
 kettle, or two vessels with one name), the list is already open under Total
@@ -598,6 +633,9 @@ report's own code, so the two never disagree.
 - Leave out… opens in place, never a dialog: a row under the brew with an
   optional note and what leaving it out changes. Count it again puts the brew
   back. A status line under the table says what changed.
+- A link to a brew BrewScribe doesn't have (`#brew=<day_id>`) opens Past
+  brews with one line under its heading saying so, whether or not there are
+  finished brews to list.
 - Blue is only for the brew names and the two buttons.
 
 ### Finished-brew report
@@ -735,7 +773,10 @@ brew-day screen uses for measured and set temperatures.
   (15:30)", "17:05 (Sat 07:12)", "1:23–1:41 (15:30–15:48)" and "h:mm since
   the start at 14:07".
 - **"Nothing recorded"** stands in place, in grey, wherever a stage or step
-  has nothing saved, so the gap shows where it happened.
+  has nothing saved, so the gap shows where it happened. Sparge water is the
+  exception in the readings tables: it shows only once a brew has one, since
+  brews logged before it was a stage couldn't, and the Liquor box already says
+  "Not recorded" for a sparge with none.
 - **Type:** Barlow for text, Barlow Condensed for labels, headings and
   figures, embedded as `data:` URLs, as is the tab icon (the page's policy is
   `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src

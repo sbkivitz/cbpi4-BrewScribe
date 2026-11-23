@@ -379,6 +379,20 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-m
 @container (min-width: 340px) {
   .reading-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* Sparge water: the HLT's levels before and after the sparge, side by side where the group has room (the container rule
+   above) and one under the other where it hasn't, each with its unit beside the box; then the sparge water they give. */
+.level-group { margin: .25rem 0 .6rem; }
+.level-group > legend { padding: 0; margin-bottom: .45rem; font-size: 1rem; }
+.level-when { display: inline-block; }
+.level-when::first-letter { text-transform: uppercase; }
+.unit-box { display: flex; align-items: center; gap: .5rem; }
+.unit-box input { flex: 1 1 auto; width: 0; min-width: 0; }
+.box-unit { flex: none; color: var(--muted); font-weight: 500; white-space: nowrap; }
+#level-before, #level-after { font-size: 1.75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+#volume-number-unit { white-space: nowrap; }
+.level-pair .field-error { margin-bottom: 0; }
+#sparge-line { margin: 0 0 .25rem; }
+.sparge-mode { display: block; min-height: 44px; padding-inline: 0; text-align: left; }
 .reading-group > legend { padding: 0; margin-bottom: .75rem; font-size: 1.2rem; }
 .reading-group > label:first-of-type { margin-top: .25rem; }
 .reading-group .field-grid { grid-template-columns: minmax(0, 1fr); align-items: start; }
@@ -407,7 +421,7 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-m
      temperature goes under the reading, as gravity's does, instead of squeezing its label onto three lines. */
   .reading-pair { align-items: end; }
   .reading-pair > div > label { font-size: .875rem; line-height: 1.3; }
-  .reading-group #ph, .reading-group #gravity, .reading-group #volume { min-height: 48px; font-size: 1.5rem; line-height: 1.2; padding: .45rem .6rem; }
+  .reading-group #ph, .reading-group #gravity, .reading-group #volume, .reading-group #level-before, .reading-group #level-after { min-height: 48px; font-size: 1.5rem; line-height: 1.2; padding: .45rem .6rem; }
   .reading-pair #ph-temperature, .reading-pair #gravity-temperature { min-height: 48px; font-size: 1.1rem; line-height: 1.2; padding: .45rem .45rem; }
   .logger-health { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; align-items: start; }
   .logger-health > .connection, .logger-health > #error { grid-column: 1 / -1; }

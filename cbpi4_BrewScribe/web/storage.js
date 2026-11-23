@@ -286,7 +286,7 @@ async function putPrompts(tx, dayId, prompts) {
     Array.isArray(prompt.actions) && prompt.actions.every(action =>
       ["volume", "gravity", "ph", "addition", "note", "close"].includes(action)) &&
     (prompt.followup_stages === undefined || (Array.isArray(prompt.followup_stages) &&
-      prompt.followup_stages.every(stage => ["first_runnings", "last_runnings"].includes(stage)))))) {
+      prompt.followup_stages.every(stage => ["sparge_water", "first_runnings", "last_runnings"].includes(stage)))))) {
     throw new Error("The server returned invalid recipe checkpoints. Saved reminders are retained.");
   }
   const settings = tx.objectStore("settings"), id = `prompts:${dayId}`;

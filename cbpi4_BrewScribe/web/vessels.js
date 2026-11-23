@@ -8,7 +8,7 @@ const normalized = name => name.trim().toLowerCase().replace(/\s+/g, " ");
 const unresolved = reason => ({id: "", reason});
 
 export function stageRole(stage) {
-  if (stage === "strike_water") return "hlt";
+  if (stage === "strike_water" || stage === "sparge_water") return "hlt";
   if (["mash", "mash_start", "mash_end"].includes(stage)) return "mash";
   if (["first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer"].includes(stage)) return "boil";
 }
@@ -19,6 +19,8 @@ export function vesselOptionLabel(vessel, vessels) {
 }
 
 export function recipeVessel({vessels, recipe, stage, prompt, stepId}) {
+  // Sparge water comes from the HLT, whichever kettle the recipe's sparge step heats: the HLT's role decides it.
+  if (stage === "sparge_water") return undefined;
   const steps = recipe?.steps || [];
   const contextStepId = prompt?.step_id || stepId;
   const linked = contextStepId && steps.find(step => step.id === contextStepId);

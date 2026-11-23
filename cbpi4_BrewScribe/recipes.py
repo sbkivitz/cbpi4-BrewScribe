@@ -98,9 +98,15 @@ def checkpoint(entry_id, recipe_name, step=None, *, recipe_steps=(), previous_st
     after_boil = any(item["type"] == "BoilStep" and item["status"] == "D" for item in recipe_steps[:position])
     phase = None if after_boil else step_phase(step)
     if phase == "sparge":
-        prompt["measurement_stage"] = "last_runnings" if step["status"] == "D" else "first_runnings"
-        prompt["followup_stages"] = ["first_runnings", "last_runnings"]
+        # The HLT is read before the sparge pump starts, so a running sparge opens Sparge water first, with first and
+        # last runnings after it. A finished sparge opens Last runnings.
+        done = step["status"] == "D"
+        prompt["measurement_stage"] = "last_runnings" if done else "sparge_water"
+        prompt["followup_stages"] = ["first_runnings", "last_runnings"] if done else [
+            "sparge_water", "first_runnings", "last_runnings"]
         prompt["message"] += (
+            "" if done else " At Sparge water, read the HLT's level before the sparge starts and again when it ends."
+        ) + (
             " Sparging/lautering: record first and last runnings in the receiving boil kettle."
             " Sample the incoming stream only once wort is flowing; the recipe label is not proof of flow."
             " If this imported step is still heating or resting the mash, use End of mash for that sample."

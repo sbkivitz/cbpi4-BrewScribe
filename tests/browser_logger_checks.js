@@ -294,7 +294,7 @@ export async function runLoggerCase(which) {
   } else if (which === "timing") {
     recipe.steps[1].status = "D"; recipe.steps[2].status = "A";
     await host();
-    await wait(async () => $("stage-title").textContent === "7 · Boil" && await synced(),
+    await wait(async () => $("stage-title").textContent === "8 · Boil" && await synced(),
       "Logger did not follow the current boil step");
     const buttons = [...$("recipe-hop-choices").querySelectorAll("button")];
     check(buttons.length === 2 && buttons[0].textContent.includes("15 min before boil ends") &&
@@ -340,7 +340,7 @@ export async function runLoggerCase(which) {
     $("entry-form").requestSubmit();
     await wait(async () => !$("volume").value && await synced(), "Retained volume draft did not save");
   } else if (which === "chronological-notes") {
-    const expected = ["strike_water", "mash_start", "mash_end", "first_runnings", "last_runnings",
+    const expected = ["strike_water", "mash_start", "mash_end", "sparge_water", "first_runnings", "last_runnings",
       "pre_boil", "boil", "post_boil", "transfer"];
     check([...$("brew-step-list").children].map(item => item.dataset.step).join() === expected.join(),
       "The journal does not present recording steps in chronological order");
@@ -409,7 +409,7 @@ export async function runLoggerCase(which) {
       "Changed private recipe cannot be explicitly confirmed");
     $("confirm-recipe").click();
     // A recipe step without its own stage opens the stage it belongs to, under its own name.
-    await wait(async () => $("stage-title").textContent === "8 · After boil" &&
+    await wait(async () => $("stage-title").textContent === "9 · After boil" &&
       $("stage-position").textContent === "CraftBeerPi step: Cooling-water readiness" && await synced(),
       "Named generic recipe step was not shown");
     input("note", "Observation while following is paused");
@@ -428,14 +428,14 @@ export async function runLoggerCase(which) {
       "Paused observation lost its confirmed recipe association");
     recipe.steps[3].status = "D"; recipe.steps[2].status = "A";
     await host(); await wait(synced, "Private recipe advancement did not synchronize");
-    check($("stage-title").textContent === "8 · After boil" && $("stage-position").textContent === "CraftBeerPi is at Boil",
+    check($("stage-title").textContent === "9 · After boil" && $("stage-position").textContent === "CraftBeerPi is at Boil",
       "Recipe advancement moved a paused worksheet");
   } else if (which === "paused-restored") {
     await wait(synced, "Reloaded logger did not synchronize");
     const saved = await state();
     check(saved.selectedContexts[saved.selected]?.follow_recipe === false &&
       saved.recipeLinks[saved.selected].recipe !== null, "Reload forgot pause or removed the recipe");
-    check($("stage-title").textContent === "8 · After boil" &&
+    check($("stage-title").textContent === "9 · After boil" &&
       $("recipe-link-status").textContent.includes("Not following the recipe"),
       "Reload replaced the named paused worksheet with a general or current step");
   } else if (which === "water-flow-ready") {

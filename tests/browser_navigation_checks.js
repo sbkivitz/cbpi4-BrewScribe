@@ -7,7 +7,7 @@ const recipe = {basic: {name: "Recipe started before BrewScribe"}, steps: [
   {id: "mash", name: "Saccharification", type: "MashStep", status: "I", props: {Kettle: "nav-mash"}},
   {id: "boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "nav-bk"}},
 ]};
-const stages = ["strike_water", "mash_start", "mash_end", "first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer"];
+const stages = ["strike_water", "mash_start", "mash_end", "sparge_water", "first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer"];
 const check = (condition, message) => { checks++; if (!condition) throw new Error(message); };
 const state = () => storage.localState(db);
 const wait = async (condition, message) => {
@@ -121,6 +121,32 @@ export async function runNavigationCase(name) {
     check($("vessel").value === "nav-bk", "The simplified boil view lost its actual vessel");
     dayId = (await state()).selected;
     linkId = (await state()).recipeLinks[dayId].entry_id;
+  } else if (name === "brew-links") {
+    // CraftBeerPi's Figures page links to Past brews (#past) and to one brew (#brew=<day_id>). In the tab already open,
+    // following one changes only the hash. A link to the open brew opens Current brew at its stage, as #now does,
+    // with its unsaved fields; a link to no brew opens Past brews, saying so.
+    dayId = (await state()).days.find(day => day.status !== "finished").day_id;
+    const past = () => !$("log-history").hidden && $("brew-workspace").hidden && !location.hash &&
+      $("show-brew-days").getAttribute("aria-current") === "page";
+    const current = async () => $("log-history").hidden && !$("brew-workspace").hidden && !location.hash &&
+      (await state()).selected === dayId;
+    const stage = $("composer").dataset.context;
+    input("volume", "6.5");
+    location.hash = "#past";
+    await wait(() => past() && !$("brews-link-status").textContent, "#past did not open Past brews");
+    location.hash = `#brew=${dayId.toUpperCase()}`;
+    await wait(async () => await current() && $("composer").dataset.context === stage && $("volume").value === "6.5",
+      "A link to the open brew, in capitals, didn't open Current brew at its stage with its unsaved fields");
+    for (const link of ["#brew=not-a-brew", `#brew=${dayId.slice(0, -1)}`, `#brew=${storage.uuid()}`]) {
+      location.hash = link;
+      // Said under the Past brews heading, where it shows even with no finished brews to list.
+      await wait(() => past() && $("brews-link-status").textContent === "BrewScribe has no brew for that link." &&
+        $("brews-link-status").checkVisibility(), `${link} didn't open Past brews saying BrewScribe has no brew for it`);
+      $("show-current-brew").click();
+      await wait(current, "Current brew didn't come back after a link to no brew");
+    }
+    check($("volume").value === "6.5" && $("composer").dataset.context === stage, "Following links lost the unsaved fields or the stage");
+    $("clear-readings").click();
   } else throw new Error(`Unknown navigation case: ${name}`);
   return {passed: true, checks, dayId, linkId};
 }

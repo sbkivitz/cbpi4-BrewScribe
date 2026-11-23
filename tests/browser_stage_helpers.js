@@ -1,5 +1,5 @@
 // Test-only driver: choose worksheets through the same visible arrows as the brewer.
-const stages = ["strike_water", "mash_start", "mash_end", "first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer"];
+const stages = ["strike_water", "mash_start", "mash_end", "sparge_water", "first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer"];
 const $ = id => document.getElementById(id);
 export const currentStage = () => $("composer").dataset.stage || "";
 const changed = async before => {

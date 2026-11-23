@@ -8,7 +8,7 @@ const step = (id, type, kettle) => ({id, type, props: {Kettle: kettle}});
 
 test("recipe-free conventional defaults include legacy mash and honest boil-source transfer", () => {
   for (const [stage, id] of Object.entries({
-    strike_water: "h", mash: "m", mash_start: "m", mash_end: "m",
+    strike_water: "h", mash: "m", mash_start: "m", mash_end: "m", sparge_water: "h",
     first_runnings: "b", last_runnings: "b", pre_boil: "b", boil: "b", post_boil: "b", transfer: "b",
   })) {
     assert.equal(resolve(stage).id, id, stage);
@@ -50,6 +50,15 @@ test("current direct-heated recipe strike and mash targets precede roles and con
   assert.match(resolve("transfer", {recipe}).reason, /source/);
   assert.match(resolve("first_runnings", {recipe}).reason, /receiving/);
   assert.equal(resolve("strike_water", {recipe: {steps: [step("mash", "MashStep", "b")]}}).id, "h");
+});
+
+test("sparge water comes from the HLT's role, whichever kettle the recipe's sparge step heats", () => {
+  const recipe = {name: "Sparge", steps: [step("mash", "MashStep", "m"), {...step("sparge", "MashStep", "m"), name: "Sparge"},
+    step("boil", "BoilStep", "b")]};
+  const prompt = {recipe_name: "Sparge", step_id: "sparge"};
+  assert.equal(recipeVessel({vessels, recipe, stage: "sparge_water", prompt}), undefined);
+  assert.equal(resolve("sparge_water", {recipe, prompt, stepId: "sparge"}).id, "h");
+  assert.equal(resolve("sparge_water", {recipe, prompt, roles: {hlt: "b"}}).id, "b");
 });
 
 test("a stale captured prompt target cannot override its current step, and runnings ignore the mash source", () => {

@@ -243,6 +243,26 @@ export function sameVessel(previous, current) {
   return previous.vessel === current.vessel;
 }
 
+// The stage whose volume is the water that went from the HLT into the mash tun: never what a vessel held.
+export const SPARGE_WATER = "sparge_water";
+// How many decimals a number was typed with: 2 for "10.25", 0 for "10" and "1e1".
+export function decimalPlaces(value) {
+  const [whole, exponent = "0"] = String(value).toLowerCase().split("e");
+  return Math.max(0, (whole.split(".")[1]?.length || 0) - Number(exponent));
+}
+/* The sparge water from the HLT's levels as typed: the level before the sparge less the level after, rounded to the
+   most decimals either was typed with, so "10.0" and "4.6" give 5.4, and "10.25" and "4.6" give 5.65. Rounding only
+   removes the computer's arithmetic noise: the difference of two typed numbers has no more decimals than they have.
+   Null unless both are numbers, neither is negative, and the level after is lower than the level before. */
+export function spargeWater(before, after) {
+  const typed = [before, after].map(text => String(text ?? "").trim());
+  if (typed.some(text => !text)) return null;
+  const [high, low] = typed.map(Number);
+  if (![high, low].every(number => Number.isFinite(number) && number >= 0) || low >= high) return null;
+  const places = Math.min(15, Math.max(...typed.map(decimalPlaces)));
+  return {value: Number((high - low).toFixed(places)), places};
+}
+
 export function flowEstimate(previous, current) {
   if (!previous.source_clock || !current.source_clock ||
       previous.source_clock.clock_id !== current.source_clock.clock_id) {
@@ -265,8 +285,9 @@ export function flowEstimate(previous, current) {
 
 export function flowTrend(entries, vessel, unit, basis = "observed") {
   if (!["us_gal", "l"].includes(unit)) throw new Error("Use US gallons or liters.");
+  // A Sparge water volume is what went from the HLT into the mash tun, not what the HLT held, so it's left out.
   const readings = entries.filter(entry => entry.kind === "volume" && entry.data &&
-    sameVessel(entry.data, vessel) && entry.data.unit === unit &&
+    entry.data.measurement_stage !== SPARGE_WATER && sameVessel(entry.data, vessel) && entry.data.unit === unit &&
     (entry.data.basis || "observed") === basis);
   const blocks = [], warnings = new Set();
   let block;

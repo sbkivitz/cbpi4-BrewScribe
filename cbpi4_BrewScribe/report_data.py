@@ -58,14 +58,22 @@ BREWING_ROLES = ("liquor", "mash", "boil")
 NO_STAGE = "no_stage"
 STAGES = {
     "strike_water": "HLT water prep", "mash_start": "Early mash", "mash": "During mash", "mash_end": "End of mash",
-    "first_runnings": "First runnings", "last_runnings": "Last runnings", "pre_boil": "Before boil",
-    "boil": "Boil", "post_boil": "After boil", "transfer": "Final volume / transfer",
+    "sparge_water": "Sparge water", "first_runnings": "First runnings", "last_runnings": "Last runnings",
+    "pre_boil": "Before boil", "boil": "Boil", "post_boil": "After boil", "transfer": "Final volume / transfer",
 }
-MASH_STAGES = ("strike_water", NO_STAGE, "mash_start", "mash", "mash_end", "first_runnings", "last_runnings")
+MASH_STAGES = ("strike_water", NO_STAGE, "mash_start", "mash", "mash_end", "sparge_water", "first_runnings",
+               "last_runnings")
+# A Sparge water volume is the water that went from the HLT into the mash tun: the HLT's level before the sparge less
+# its level after, never what a vessel held. Nothing that reads a vessel's volume may count it as one.
+SPARGE_WATER = "sparge_water"
 BOIL_STAGES = ("pre_boil", "boil", NO_STAGE)
 KNOCK_OUT_STAGES = ("post_boil", "transfer", NO_STAGE)
 # Stages that only older brews could choose; each shows only when a brew saved readings in it.
 OLD_STAGES = {"mash"}
+# Stages the readings tables show only when a brew saved readings in them: the old stages, and Sparge water, which brews
+# logged before it was a stage couldn't have. A brew without one still shows its sparge as "Not recorded" in the Liquor
+# box.
+SHOWN_WITH_READINGS = OLD_STAGES | {SPARGE_WATER}
 CONFIRMED_COMPENSATION = {"atc_confirmed", "at_calibration_temperature"}
 MASHED = {"grain", "adjunct", ""}
 _LOG_TIME = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}):(\d{2}(?:\.\d{1,6})?)")
@@ -97,6 +105,13 @@ def loose_number(value) -> Optional[float]:
 
 def text(value) -> str:
     return value if isinstance(value, str) else ""
+
+
+def sparge_levels(data) -> Optional[tuple[float, float]]:
+    """The HLT's levels before and after the sparge that a Sparge water volume was worked out from, in the reading's
+    unit, or None for a sparge volume typed as it is."""
+    before, after = number(data.get("level_before")), number(data.get("level_after"))
+    return None if before is None or after is None else (before, after)
 
 
 def trim(value: float, places: int = 1) -> str:

@@ -207,6 +207,23 @@ export async function runFinishedReviewCase(which) {
       "Missing start time was fabricated or sorted as a known timestamp");
     check((await state()).commands.length === saved.commands.length,
       "Browsing a missing-time record queued a change");
+  } else if (which === "brew-links") {
+    // CraftBeerPi's Figures page links to one brew: in the tab already open, a finished brew's link opens its report
+    // as a click on it in Past brews does, whatever the case of its id. #past opens Past brews, and a link to a brew
+    // BrewScribe doesn't have opens Past brews, saying so.
+    const report = dayId => !$("finished-report").hidden && !$("finished-report-frame").hidden && !location.hash &&
+      $("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId === dayId;
+    for (const [link, dayId] of [[secondId.toUpperCase(), secondId], [`{${firstId}}`, firstId]]) {
+      location.hash = `#brew=${link}`;
+      await wait(async () => report(dayId) && (await state()).selected === dayId && await synced(),
+        `The link #brew=${link} didn't open that finished brew's report`);
+    }
+    location.hash = "#past";
+    await wait(() => !$("log-history").hidden && !location.hash && brewName(secondId) && !$("brews-link-status").textContent,
+      "#past didn't open Past brews");
+    location.hash = `#brew=${storage.uuid()}`;
+    await wait(() => !$("log-history").hidden && !location.hash && $("brews-link-status").checkVisibility() &&
+      $("brews-link-status").textContent === "BrewScribe has no brew for that link.", "A link to no brew didn't say so in Past brews");
   } else if (which === "offline-second") {
     $("show-brew-days").click();
     await wait(() => !$("log-history").hidden && brewName(secondId), "Offline saved-brew choices did not open");

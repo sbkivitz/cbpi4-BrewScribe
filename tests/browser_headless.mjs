@@ -1,4 +1,5 @@
 import {readFile, mkdir, writeFile} from "node:fs/promises";
+import {randomUUID} from "node:crypto";
 import {join, isAbsolute} from "node:path";
 import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual} from "node:util";
@@ -454,10 +455,24 @@ try {
     await waitFor(`!document.getElementById("finished-report-frame").hidden && document.getElementById("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId===${JSON.stringify(result.secondId)}`,
       "Offline historical review did not reconnect to the correct report");
     result = await suite("missing-recorded-time");
+    result = await suite("brew-links");
+    // A link, on arrival, to a finished brew this device hasn't seen: fetched from BrewScribe's server, then opened. The
+    // brew is made while no BrewScribe page is open, so no update can bring it here before the link is followed.
+    await call("Page.navigate", {url: "about:blank"});
+    const unseen = randomUUID();
+    for (const [path, body] of [["/api/days", {day_id: unseen, name: "Linked from Figures", started_at: "2024-03-04T18:00:00Z"}],
+      [`/api/days/${unseen}/finish`, {}]]) {
+      const response = await fetch(`${origin}${path}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      check(response.ok, `The private fixture didn't take ${path} (${response.status})`);
+    }
+    await call("Page.navigate", {url: `${origin}/#brew=${unseen.toUpperCase()}`});
+    await waitFor(`!location.hash && !document.getElementById("finished-report-frame").hidden && document.getElementById("finished-report-frame").contentDocument?.querySelector("main[data-brewscribe-report]")?.dataset.dayId===${JSON.stringify(unseen)} && document.getElementById("finished-report-frame").contentDocument.body.textContent.includes("Linked from Figures")`,
+      "A link on arrival to a finished brew this device hadn't seen didn't open its report");
+    await shot("figures-link-unseen-brew");
     const evidence = {...result, layouts, nativeReviewNoDownload: true, downloads,
       nativeCsvExactArchive: true, iframeRetry: true, crossLog: true, wrongDayRejected: true,
       expandingDetailsResize: true, offlineReconnect: true,
-      unrecordedDraftRecovered: true};
+      unrecordedDraftRecovered: true, figuresLinks: true};
     check(!pageErrors.length, `Unexpected report-viewer exception: ${pageErrors.join("; ")}`);
     if (output) await writeFile(join(output, "finished-review-evidence.json"), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({finishedReview: {passed: true, checks: result.checks,
@@ -562,8 +577,25 @@ try {
       "Reload returned the manually chosen earlier worksheet to the live recipe");
     check(await evaluate('document.getElementById("volume").value==="" && document.getElementById("vessel").value==="nav-hlt"'),
       "Reload invented a saved reading or moved the earlier vessel");
-    const evidence = {...result, checks: navigationChecks + result.checks, previews,
-      nativePrevious: true, actualPollPreservedEarlierDraft: true, earlierStageReload: true};
+    // Figures links followed as the hash changes in the open tab, then on arrival, as a new tab opens them.
+    const links = await evaluate('(async()=>{const suite=await import("/__tests__/navigation.js");return suite.runNavigationCase("brew-links");})()');
+    console.log(JSON.stringify({navigationPhase: "figures-links-followed-in-the-open-tab"}));
+    const arrive = async (hash, shown, message) => {
+      await call("Page.navigate", {url: "about:blank"});
+      await call("Page.navigate", {url: `${origin}/${hash}`});
+      await waitFor(`location.origin===${JSON.stringify(origin)} && !location.hash && document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.") && (${shown})`, message);
+    };
+    const pastShown = '!document.getElementById("log-history").hidden && document.getElementById("brew-workspace").hidden';
+    await arrive("#past", `${pastShown} && !document.getElementById("brews-link-status").textContent`, "#past on arrival didn't open Past brews");
+    await arrive(`#brew=${links.dayId.toUpperCase()}`, 'document.getElementById("log-history").hidden && !document.getElementById("brew-workspace").hidden && document.getElementById("composer").dataset.context==="manual:strike_water"',
+      "A link to the open brew on arrival didn't open Current brew at its stage");
+    for (const hash of ["#brew=12345", `#brew=${randomUUID()}`]) {
+      await arrive(hash, `${pastShown} && document.getElementById("brews-link-status").checkVisibility() && document.getElementById("brews-link-status").textContent==="BrewScribe has no brew for that link."`,
+        `${hash} on arrival didn't open Past brews saying BrewScribe has no brew for it`);
+    }
+    await shot("figures-link-to-no-brew");
+    const evidence = {...result, checks: navigationChecks + result.checks + links.checks, previews,
+      nativePrevious: true, actualPollPreservedEarlierDraft: true, earlierStageReload: true, figuresLinks: true};
     if (output) await writeFile(join(output, "navigation-evidence.json"), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({navigation: evidence}));
   } else if (additionsOnly) {
@@ -636,9 +668,57 @@ try {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Recipe app did not load");
     let matrix;
-    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "prepare-offline"]) {
+    // Sparge water's form in each state, on a laptop and a phone: nothing runs off the side, the labels, units and
+    // buttons keep to one line, the boxes are at least 44 px tall, and the two levels stand side by side only where the
+    // group has 340 px for them.
+    const spargeLayouts = async () => {
+      const lines = {empty: "", "before-only": "The level before stays in this tab until you save. Add the level after the sparge, then save.",
+        both: "Sparge water 5.4 US gal: 10.0 before the sparge less 4.6 after.", error: "", typed: ""};
+      const levels = {empty: ["", ""], "before-only": ["10.0", ""], both: ["10.0", "4.6"], error: ["10.0", "10.5"], typed: ["", ""]};
+      const views = [];
+      for (const [width, height] of [[1366, 768], [390, 844]]) {
+        await viewport(width, height);
+        for (const [name, [before, after]] of Object.entries(levels)) {
+          const view = await evaluate(`(async()=>{const $=id=>document.getElementById(id),shown=id=>$(id).checkVisibility();
+            const set=(id,value)=>{$(id).value=value;for(const type of ["input","change"])$(id).dispatchEvent(new Event(type,{bubbles:true}));};
+            const typed=${name === "typed"};
+            if(typed!==shown("volume-cell"))$(typed?"sparge-type-volume":"sparge-use-levels").click();
+            if(!typed){set("level-before",${JSON.stringify(before)});set("level-after",${JSON.stringify(after)});}
+            $("volume-group").scrollIntoView({block:"center"});
+            await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            const box=id=>$(id).getBoundingClientRect(),group=$("volume-group"),style=getComputedStyle(group),outer=group.getBoundingClientRect();
+            const oneLine=node=>{const s=getComputedStyle(node),line=parseFloat(s.lineHeight)||parseFloat(s.fontSize)*1.3;return node.getBoundingClientRect().height<line*1.6;};
+            const visible=selector=>[...group.querySelectorAll(selector)].filter(node=>node.checkVisibility());
+            return {width:innerWidth,content:document.documentElement.scrollWidth,
+              room:group.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),
+              levels:shown("sparge-levels"),typed:shown("volume-cell"),
+              sideBySide:shown("level-before")&&Math.abs(box("level-before").top-box("level-after").top)<1,
+              heights:["level-before","level-after","volume"].filter(shown).map(id=>Math.round(box(id).height)),
+              oneLine:[...visible(".level-when,.box-unit,#volume-legend,#sparge-level-legend,#volume-number-unit")].every(oneLine),
+              buttons:visible(".sparge-mode").map(button=>Math.round(button.getBoundingClientRect().height)),
+              buttonLines:visible(".sparge-mode").every(button=>{const s=getComputedStyle(button),line=parseFloat(s.lineHeight)||parseFloat(s.fontSize)*1.3;return button.getBoundingClientRect().height<=Math.max(44,line*1.6+parseFloat(s.paddingTop)+parseFloat(s.paddingBottom))+1;}),
+              inside:visible("input,button,label,legend,p,span").filter(node=>!node.closest(".sr-only")).every(node=>{const r=node.getBoundingClientRect();return r.width===0||(r.left>=outer.left-1&&r.right<=outer.right+1);}),
+              line:shown("sparge-line")?$("sparge-line").textContent:"",error:shown("level-after-error")?$("level-after-error").textContent:""};})()`);
+          check(view.content <= view.width + 1 && view.inside, `Sparge water (${name}) runs off the side at ${width}: ${JSON.stringify(view)}`);
+          check(view.heights.length && view.heights.every(h => h >= 44) && view.buttons.every(h => h >= 44),
+            `A box or button in Sparge water (${name}) is under 44 px at ${width}: ${JSON.stringify(view)}`);
+          check(view.oneLine && view.buttonLines, `A label, unit or button in Sparge water (${name}) wraps at ${width}: ${JSON.stringify(view)}`);
+          check(view.levels === (name !== "typed") && view.typed === (name === "typed") &&
+            (!view.levels || view.sideBySide === view.room >= 340), `Sparge water (${name}) is laid out wrongly at ${width}: ${JSON.stringify(view)}`);
+          check(view.line === lines[name] && (name === "error") === !!view.error, `Sparge water (${name}) says the wrong thing at ${width}: ${JSON.stringify(view)}`);
+          views.push({name, ...view});
+          await shot(`recipe-sparge-${name}-${width}`);
+        }
+      }
+      await evaluate('(()=>{const $=id=>document.getElementById(id);if($("volume-cell").checkVisibility())$("sparge-use-levels").click();$("clear-readings").click();return true;})()');
+      await viewport(1280, 900);
+      return views;
+    };
+    let spargeViews;
+    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "sparge-held", "prepare-offline"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/recipe.js");return suite.runRecipeCase(${JSON.stringify(name)});})()`);
       await shot(`recipe-${name}`);
+      if (name === "sparge-held") spargeViews = await spargeLayouts();
     }
     await call("Network.emulateNetworkConditions", {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
     await evaluate('document.getElementById("start-form").requestSubmit();true');
@@ -728,7 +808,7 @@ try {
       check(layout.content <= width + 1, `Recipe controls overflow at ${width}`);
       layouts.push(layout); await shot(`recipe-final-${width}`);
     }
-    const evidence = {...matrix, passed: true, native, layouts, offlineReload: true, exactReconnect: true};
+    const evidence = {...matrix, passed: true, native, layouts, spargeViews, offlineReload: true, exactReconnect: true};
     if (output) await writeFile(join(output, "recipe-evidence.json"), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({recipeFollowing: {passed: true, checks: matrix.checks, native: native.map(item => item.method), offlineReload: true, exactReconnect: true, layouts}}));
   } else if (kettleOnly) {
@@ -805,7 +885,7 @@ try {
       await evaluate('document.getElementById("volume-group").scrollIntoView({block:"center"});true');
       await shot(`kettle-${name}`);
     }
-    check(matrix.passed && matrix.stageMatrix.length === 9 && matrix.roleMatrix.length === 9, "Incomplete real-browser role matrix");
+    check(matrix.passed && matrix.stageMatrix.length === 10 && matrix.roleMatrix.length === 10, "Incomplete real-browser role matrix");
     // Native incomplete number input must pin the target, even though .value is empty.
     await evaluate('document.getElementById("volume").focus();true');
     await call("Input.insertText", {text: "1e"});

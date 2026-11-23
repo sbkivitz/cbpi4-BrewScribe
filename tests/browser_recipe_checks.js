@@ -23,6 +23,17 @@ const input = (id, value) => {
 };
 const synced = async () => !(await state()).commands.length && $("status").textContent.startsWith("BrewScribe server: connected.") &&
   $("status").getAttribute("aria-busy") === "false";
+const shown = id => !!$(id)?.checkVisibility();
+const label = id => document.querySelector(`label[for="${id}"]`).textContent;
+// Sparge water's words, as the brewer reads them.
+const spargeGuidance = "Read the HLT's level before the sparge starts and again when it ends. BrewScribe saves the difference as the sparge water.";
+const beforeOnly = "The level before stays in this tab until you save. Add the level after the sparge, then save.";
+const notLower = "The level after the sparge should be lower than before it. If water went into the HLT during the sparge, type the sparge volume instead.";
+const keptThere = "Your unsaved fields in Sparge water are kept there.";
+const keptLevel = "Unsaved in Sparge water: HLT level before the sparge, 10.0 US gal.";
+// The way back to Sparge water from another stage, beside the line naming its unsaved level.
+const backToSparge = () => [...$("other-drafts").querySelectorAll("button")]
+  .find(button => button.getAttribute("aria-label") === "Go to Sparge water");
 const recipe = {basic: {name: "Once-confirmed recipe"}, steps: [
   {id: "dough", name: "Dough in", type: "MashInStep", status: "I", props: {Kettle: "recipe-mash"}},
   {id: "rest", name: "Mash rest", type: "MashStep", status: "I", props: {Kettle: "recipe-mash"}},
@@ -170,22 +181,66 @@ export async function runRecipeCase(name) {
       currentStage() === "mash_start" && $("stage-position").textContent === "CraftBeerPi is at Sparge",
       "Sparge detection moved an unfinished mash sample or called it the current recipe step");
     await save();
-    await wait(() => currentStage() === "first_runnings" && $("stage-title").textContent === "4 · First runnings" &&
-      $("vessel").value === "recipe-bk", "Sparge did not automatically select first runnings and receiving boil kettle");
-    check(!$("runnings-guidance").hidden && $("stage-position").textContent === "CraftBeerPi step: Sparge",
-      "Recognized Sparge hides the actual runnings worksheet or stream-sampling guidance");
+    // The HLT is read before the sparge pump starts, so a running Sparge step opens Sparge water, at the HLT, first.
+    await wait(() => currentStage() === "sparge_water" && $("stage-title").textContent === "4 · Sparge water" &&
+      $("vessel").value === "recipe-hlt", "A running Sparge step did not open Sparge water at the HLT");
+    check($("stage-position").textContent === "CraftBeerPi step: Sparge" && $("runnings-guidance").hidden &&
+      $("stage-guidance").textContent === spargeGuidance && !$("ph-usual-range").textContent,
+      "Sparge water lost its guidance, showed the runnings guidance or showed the mash pH target");
+    // The HLT's two levels come first, each named in full on its own, with no sliders and no example numbers.
+    check($("volume-legend").textContent === "Sparge water" && $("volume-vessel").textContent.startsWith("From HLT") &&
+      shown("level-before") && shown("level-after") && !shown("volume") && $("sparge-level-legend").textContent === "HLT level" &&
+      label("level-before") === "HLT level before the sparge (US gal)" && label("level-after") === "HLT level after the sparge (US gal)" &&
+      ["level-before", "level-after"].every(id => !$(id).value && !$(id).placeholder) &&
+      !$("sparge-levels").querySelector('input[type="range"]') && !shown("sparge-line") && shown("sparge-type-volume") &&
+      !shown("flow-trend") && !shown("flow-help"), "Sparge water doesn't ask for the HLT's levels first, each named in full");
+    input("level-before", "10.0");
+    check($("sparge-line").textContent === beforeOnly && shown("sparge-line"),
+      "The level before on its own doesn't say it waits in this tab for the level after");
+    // Moving on to First runnings keeps the level before at Sparge water, with a way back to it.
+    $("next-stage").click();
+    await wait(() => currentStage() === "first_runnings" && $("stage-title").textContent === "5 · First runnings" &&
+      $("vessel").value === "recipe-bk", "Next from Sparge water did not open First runnings at the receiving boil kettle");
+    check($("context-status").textContent === keptThere && $("other-drafts").textContent.startsWith(keptLevel) &&
+      backToSparge()?.checkVisibility() && !$("runnings-guidance").hidden,
+      "First runnings didn't say the level before is kept at Sparge water, with a way back, or hid its guidance");
     input("gravity", "3.2");
     const first = (await save())[0];
     check(first.data.measurement_stage === "first_runnings" && first.data.vessel_id === "recipe-bk" &&
       !!first.data.recipe_prompt_id, "First runnings lost its actual context or used the mash source");
+    check(backToSparge()?.checkVisibility(), "Saving at First runnings hid the way back to the level before");
+    backToSparge().click();
+    await wait(() => currentStage() === "sparge_water" && $("level-before").value === "10.0",
+      "Go there didn't bring back the level before at Sparge water");
+    check($("context-status").textContent === "Your unsaved fields here are back." && $("sparge-line").textContent === beforeOnly,
+      "Back at Sparge water, the page didn't say the level before is back");
+    input("level-after", "4.6");
+    check($("sparge-line").textContent === "Sparge water 5.4 US gal: 10.0 before the sparge less 4.6 after.",
+      "The sparge water wasn't worked out from the two levels as they were typed");
+    const water = (await save())[0];
+    check(water.kind === "volume" && water.data.value === 5.4 && water.data.level_before === 10 && water.data.level_after === 4.6 &&
+      water.data.unit === "us_gal" && water.data.basis === "observed" && water.data.vessel === "HLT" &&
+      water.data.vessel_id === "recipe-hlt" && water.data.measurement_stage === "sparge_water" && !!water.data.recipe_prompt_id,
+      `Sparge water wasn't saved as the HLT's levels and their difference: ${JSON.stringify(water.data)}`);
+    await wait(() => /^Last saved here: 5\.4 US gal \(HLT 10\.0 → 4\.6\), \d{1,2}:\d{2} [AP]M$/.test($("volume-last").textContent),
+      "Last saved here doesn't give the sparge water with the HLT's levels");
+    const row = [...$("entries").children].find(item => item.dataset.entryId === water.entry_id);
+    check(row?.querySelector(".entry-data").textContent === "Sparge water from HLT: 5.4 US gal (HLT 10.0 → 4.6)" &&
+      $("save-status-brief").textContent.includes("5.4 US gal from HLT · Sparge water") &&
+      !$("level-before").value && !$("level-after").value && !shown("sparge-line"),
+      "Recent activity or the receipt wrote the sparge water as what the HLT holds, or the levels stayed typed");
+    $("next-stage").click();
+    await wait(() => currentStage() === "first_runnings", "First runnings cannot be selected after Sparge water");
     $("next-stage").click();
     await wait(() => currentStage() === "last_runnings", "Last runnings cannot be selected next");
     imported.steps[2].status = "D"; imported.steps[3].status = "A";
     await host(imported);
     // A stage chosen by hand stays open only until CraftBeerPi's next step.
     await wait(() => currentStage() === "boil", "CraftBeerPi's next step did not end the hand-chosen last-runnings stage");
-    check(JSON.stringify((await manual()).find(entry => entry.entry_id === first.entry_id).data) === JSON.stringify(first.data),
-      "Recipe progress relabelled an already saved first-runnings sample");
+    for (const saved of [first, water]) {
+      check(JSON.stringify((await manual()).find(entry => entry.entry_id === saved.entry_id).data) === JSON.stringify(saved.data),
+        "Recipe progress relabelled an already saved sparge reading");
+    }
   } else if (name === "reminder-stage-until-next-step") {
     // RECORD on a reminder and Brew Day's #stage= links both open a stage this way.
     finishBrewDay();
@@ -221,22 +276,23 @@ export async function runRecipeCase(name) {
       "CraftBeerPi's next step moved an unfinished end-of-mash reading");
     const reading = (await save())[0];
     check(reading.kind === "ph" && reading.data.measurement_stage === "mash_end", "The end-of-mash reading lost its stage");
-    await wait(() => currentStage() === "first_runnings", "Following did not resume at CraftBeerPi's next step after the save");
+    // CraftBeerPi's next step is the sparge, so following resumes at Sparge water, where the HLT is read first.
+    await wait(() => currentStage() === "sparge_water", "Following did not resume at Sparge water after the save");
     saved = await context();
     check(saved.follow_recipe === true && !Object.hasOwn(saved, "follow_after_step"), "Resumed following kept the link's pause");
     // A redraw that read storage just before a stage is chosen must not undo the choice by putting the page back on
     // CraftBeerPi's step. Going offline redraws at once, so Next lands in that gap every time.
     window.dispatchEvent(new Event("offline"));
     $("next-stage").click();
-    await wait(async () => currentStage() === "last_runnings" && (await context()).follow_after_step === "sparge",
-      "Next during a redraw didn't keep Last runnings until the step after Sparge");
+    await wait(async () => currentStage() === "first_runnings" && (await context()).follow_after_step === "sparge",
+      "Next during a redraw didn't keep First runnings until the step after Sparge");
     window.dispatchEvent(new Event("online"));
     await wait(synced, "BrewScribe didn't reconnect after the redraw check");
-    check(currentStage() === "last_runnings" && (await context()).follow_recipe === false,
-      "The next refresh took the page off the chosen Last runnings");
+    check(currentStage() === "first_runnings" && (await context()).follow_recipe === false,
+      "The next refresh took the page off the chosen First runnings");
     $("follow-current-step").click();
-    await wait(async () => currentStage() === "first_runnings" && (await context()).follow_recipe === true,
-      "Follow recipe didn't go back to First runnings");
+    await wait(async () => currentStage() === "sparge_water" && (await context()).follow_recipe === true,
+      "Follow recipe didn't go back to Sparge water");
     location.hash = "#stage=pre_boil";
     await wait(async () => currentStage() === "pre_boil" && !location.hash && (await context()).follow_after_step === "sparge",
       "The before-boil link did not wait for the step after Sparge");
@@ -248,6 +304,93 @@ export async function runRecipeCase(name) {
       "CraftBeerPi's next step overrode the brewer's own pause");
     $("follow-current-step").click();
     await wait(() => currentStage() === "boil", "Follow did not return to the running boil");
+  } else if (name === "sparge-held") {
+    // The HLT's level before the sparge, typed on its own: kept while the recipe moves on and while finishing is
+    // considered, with the way back to it in sight. Then levels that don't go down, and the volume typed instead.
+    finishBrewDay();
+    await wait(async () => !$("start-panel").hidden && await synced(), "The reminder-link log did not finish normally");
+    const held = {basic: {name: "Sparge water held"}, steps: [
+      {id: "rest", name: "Saccharification", type: "MashStep", status: "D", props: {Kettle: "recipe-mash"}},
+      {id: "sparge", name: "Sparge", type: "MashStep", status: "A", props: {Kettle: "recipe-mash"}},
+      {id: "boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "recipe-bk"}},
+    ]};
+    await host(held);
+    $("start-use-recipe").checked = true;
+    $("start-form").requestSubmit();
+    await wait(async () => currentStage() === "sparge_water" && $("vessel").value === "recipe-hlt" && await synced(),
+      "A brew started at a running Sparge step did not open Sparge water at the HLT");
+    dayId = (await state()).selected;
+    confirmedId = (await state()).recipeLinks[dayId].entry_id;
+    // While the level after is still being typed nothing is said; once its box is left, the note is at its box, and
+    // Save keeps both levels unsaved.
+    input("level-before", "10.0");
+    $("level-after").value = "10.5";
+    $("level-after").dispatchEvent(new Event("input", {bubbles: true}));
+    check(!shown("level-after-error") && $("level-after").getAttribute("aria-invalid") !== "true",
+      "A level after the sparge was called wrong while it was still being typed");
+    input("level-after", "10.5");
+    check(shown("level-after-error") && $("level-after-error").textContent === notLower &&
+      $("level-after").getAttribute("aria-invalid") === "true" &&
+      $("level-after").getAttribute("aria-describedby").split(" ").includes("level-after-error") && !shown("sparge-line"),
+      "A level after the sparge that isn't lower wasn't said at its box");
+    const count = (await manual()).length;
+    $("entry-form").requestSubmit();
+    await wait(() => $("level-after-error").textContent === `Not saved: ${notLower}`, "Save didn't refuse levels that don't go down");
+    check((await manual()).length === count && $("level-before").value === "10.0" && $("level-after").value === "10.5",
+      "Refused levels were saved or lost");
+    // The volume typed instead: one box, named for the sparge water, and a way back to the levels as they were.
+    $("sparge-type-volume").click();
+    check(!shown("sparge-levels") && shown("volume") && document.activeElement === $("volume") &&
+      label("volume") === "Sparge water into the mash tun (US gal)" && shown("sparge-use-levels") && !shown("level-after-error"),
+      "Type the sparge volume instead didn't show one box for the sparge water");
+    $("sparge-use-levels").click();
+    check(shown("level-before") && document.activeElement === $("level-before") && $("level-before").value === "10.0" &&
+      $("level-after").value === "10.5" && shown("level-after-error"), "Going back to the levels lost them");
+    input("level-after", "");
+    check(!shown("level-after-error") && $("level-after").getAttribute("aria-invalid") !== "true" &&
+      $("sparge-line").textContent === beforeOnly, "Emptying the level after left its error or lost the line for the level before");
+    // CraftBeerPi moves on to the boil: the unsaved level keeps the page at Sparge water.
+    held.steps[1].status = "D"; held.steps[2].status = "A";
+    await host(held);
+    check(currentStage() === "sparge_water" && $("level-before").value === "10.0" &&
+      $("follow-state").textContent === "Recipe moved on: unsaved fields keep you here" &&
+      $("recipe-link-status").textContent.includes("Unsaved fields keep you on this stage") && $("sparge-line").textContent === beforeOnly,
+      "The recipe moving on took the page off the unsaved level before");
+    // Finish brew day… names the unsaved level, and Cancel keeps it.
+    const unsaved = "Typed in this tab but not saved: the HLT's level before the sparge at Sparge water. Finishing won't save it.";
+    for (const where of ["sparge_water", "boil"]) {
+      if (where === "boil") {
+        $("follow-current-step").click();
+        await wait(() => currentStage() === "boil", "Follow recipe didn't go on to the boil");
+        check($("context-status").textContent === keptThere && $("other-drafts").textContent.startsWith(keptLevel) &&
+          backToSparge()?.checkVisibility(), "At the boil, the page didn't name the level kept at Sparge water, with a way back");
+      }
+      $("close").click();
+      check($("finish-dialog").open && $("finish-unsaved").textContent === unsaved,
+        `Finish brew day… at ${where} didn't name the unsaved level: ${$("finish-unsaved").textContent}`);
+      $("finish-cancel").click();
+      await wait(() => !$("finish-dialog").open, "Cancel didn't close Finish brew day…");
+      check(currentStage() === where && (await state()).days.find(day => day.day_id === dayId).status !== "finished",
+        "Cancelling Finish brew day… moved the page or finished the brew");
+    }
+    backToSparge().click();
+    await wait(() => currentStage() === "sparge_water" && $("level-before").value === "10.0",
+      "Go there didn't bring back the level before at Sparge water");
+    // A sparge volume typed instead is saved as the volume alone, and empties the level typed before it.
+    $("sparge-type-volume").click();
+    input("volume", "5.5");
+    const typed = (await save())[0];
+    check(typed.kind === "volume" && typed.data.value === 5.5 && typed.data.unit === "us_gal" &&
+      typed.data.measurement_stage === "sparge_water" && typed.data.vessel_id === "recipe-hlt" && typed.data.basis === "observed" &&
+      !Object.hasOwn(typed.data, "level_before") && !Object.hasOwn(typed.data, "level_after"),
+      `A typed sparge volume wasn't saved as the volume alone: ${JSON.stringify(typed.data)}`);
+    await wait(() => /^Last saved here: 5\.5 US gal, \d{1,2}:\d{2} [AP]M$/.test($("volume-last").textContent),
+      "Last saved here doesn't give the typed sparge water");
+    check(currentStage() === "sparge_water" && !$("volume").value && !$("level-before").value && !backToSparge(),
+      "Saving the typed sparge water left a level typed or moved the page");
+    $("sparge-use-levels").click();
+    check(shown("level-before") && !$("level-before").value && !$("level-after").value && !shown("sparge-line"),
+      "Back at the levels after a save, a level or its line was still there");
   } else if (name === "prepare-offline") {
     finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Recipe log did not finish normally");

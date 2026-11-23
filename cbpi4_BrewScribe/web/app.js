@@ -7,7 +7,7 @@ import {
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS, mashPhTarget, DEFAULT_CLOCK_FORMAT, readClockFormat, stampText, timeOfDay} from "./math.js";
+import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS, mashPhTarget, DEFAULT_CLOCK_FORMAT, readClockFormat, stampText, timeOfDay, decimalPlaces, spargeWater, SPARGE_WATER} from "./math.js";
 import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, newestEntry, reminderRecorded, reminderStillNeeded, shout, stageLink} from "./alarms.js";
 import {beerSmithIntro, brewCounts, brewTime, countWords, countingChange, leaveOutEffect, newestFirst, statusText} from "./history.js";
 
@@ -74,6 +74,12 @@ let waterReturnContext;
 let topScrollAway = 0;
 // What Clear last emptied, for Undo clear (see offerUndoClear).
 let clearedReadings, clearedTimer;
+/* How Sparge water asks for its volume: "levels", the HLT's levels before and after the sparge, or "typed", the volume
+   typed as it is. It's kept with the stage's unsaved fields. */
+let spargeMode = "levels";
+/* Whether a level box at Sparge water has been left (its change) since the levels were last fine. A level after that
+   isn't lower is said only then, never while it's still being typed, and it goes as soon as the levels are put right. */
+let levelsLeft = false;
 const activeReadingPointers = new Set();
 const renderKeys = new Map();
 const readingControls = new Map();
@@ -82,7 +88,9 @@ const drafts = new Map();
 const stageContexts = new Map();
 const sequenceRows = new Map();
 const gravityEquivalentIds = ["gravity-equivalent-1", "gravity-equivalent-2"];
-const readingFields = ["volume", "gravity", ...gravityEquivalentIds, "ph", "gravity-temperature", "ph-temperature"];
+// The HLT's levels before and after the sparge, which Sparge water works its volume out from.
+const levelIds = ["level-before", "level-after"];
+const readingFields = ["volume", ...levelIds, "gravity", ...gravityEquivalentIds, "ph", "gravity-temperature", "ph-temperature"];
 const draftFields = [...readingFields, "note", "amount", "addition-name", "hop-name", "hop-amount", "alpha-acid"];
 const draftPreferences = ["instrument", "scale", "volume-unit", "gravity-temperature-unit", "ph-temperature-unit"];
 const kindNames = {ph: "pH", volume: "volume", gravity: "gravity", addition: "addition", note: "note"};
@@ -100,6 +108,8 @@ const manualCheckpoints = [
   {id: "strike_water", name: "HLT water prep", guidance: "Initial water treatments go in the HLT. Record only what you added; shortcuts never choose a dose."},
   {id: "mash_start", name: "Early mash", guidance: "Check mash pH about 15 minutes after mixing grain and water, not immediately at dough-in."},
   {id: "mash_end", name: "End of mash", guidance: "Check mash pH again before mash-out or transfer."},
+  {id: "sparge_water", name: "Sparge water",
+    guidance: "Read the HLT's level before the sparge starts and again when it ends. BrewScribe saves the difference as the sparge water."},
   {id: "first_runnings", name: "First runnings",
     guidance: "Once wort is flowing into the boil kettle, take a separate sample of the incoming stream before it mixes with collected wort."},
   {id: "last_runnings", name: "Last runnings",
@@ -203,6 +213,17 @@ function isRunnings() {
 }
 function isMash() {
   return ["mash_start", "mash_end", "mash"].includes(recordingPrompt?.measurement_stage || manualStage?.id);
+}
+function atSpargeWater() {
+  return (recordingPrompt?.measurement_stage || manualStage?.id) === SPARGE_WATER;
+}
+// Sparge water worked out from the HLT's levels, rather than typed as a volume.
+function usingLevels() {
+  return atSpargeWater() && spargeMode === "levels";
+}
+// The box a volume goes in: the HLT's level before the sparge at Sparge water, else the volume's own.
+function readingBox(id) {
+  return id === "volume" && usingLevels() ? "level-before" : id;
 }
 function waterTreatmentPhase() {
   const stage = recordingPrompt?.measurement_stage || manualStage?.id;
@@ -417,6 +438,7 @@ function stashDraft(validate = true) {
     readingOrigins: Object.fromEntries([...readingControls].map(([id, control]) => [id, control.originUnit])),
     sampleConfirmations: Object.fromEntries([...readingControls].map(([id, control]) => [id, control.sampleConfirmed])),
     disclosures: Object.fromEntries(["additions-area", "hops-area", "other-hops"].map(id => [id, $(id).open])),
+    spargeMode,
   };
   // A poll may rename a vessel, but must never move an unfinished reading to another one.
   if (draftHasVesselValues(draft)) draft.vesselId = previous?.vesselId ?? $("vessel").value;
@@ -428,6 +450,8 @@ function restoreDraft() {
     : activeRecipeLink?.recipe && recipeIdentity(activeRecipeLink.recipe) === recipeIdentity(recipeForFollowing)
       ? activeRecipeLink.entry_id : "";
   for (const id of draftFields) $(id).value = draft?.values[id] || "";
+  spargeMode = draft?.spargeMode || "levels";
+  levelsLeft = false;
   gravityOrigin = draft?.gravityOrigin ? {...draft.gravityOrigin} : undefined;
   // Units and instrument give typed numbers their meaning, so they stay with them. A stage with nothing typed uses the
   // latest choice instead, as the sample-temperature units do below: one worksheet per stage mustn't revive an
@@ -475,6 +499,7 @@ function draftSummary(draft) {
   const addition = filled("amount") || (filled("addition-name") && values["addition-name"] !== draft.presetOnlyName);
   return [
     filled("volume") ? `${values.volume.trim()} ${unit(values["volume-unit"])}` : "",
+    levelSummary(draft),
     gravity ? `${gravity.raw.trim()} ${gravityLabel(gravity.scale)}` : "",
     filled("ph") ? `pH ${values.ph.trim()}` : "",
     addition ? [values["addition-name"], values.amount].map(item => item?.trim()).filter(Boolean).join(" ") : "",
@@ -484,6 +509,15 @@ function draftSummary(draft) {
 }
 function draftPlace(draft) {
   return draft.stage ? stageName(draft.stage) : draft.general ? "General observations" : draft.label;
+}
+/* The HLT's levels typed at Sparge water, in a few words: "HLT level before the sparge, 10.0 US gal", or with both
+   "HLT levels 10.0 → 4.6 US gal". Empty when neither is typed. */
+function levelSummary(draft) {
+  const [before, after] = levelIds.map(id => draft.values[id]?.trim() || "");
+  if (!before && !after) return "";
+  const vessel = vessels.find(item => item.id === draft.vesselId)?.name || "HLT", word = unit(draft.values["volume-unit"]);
+  return before && after ? `${vessel} levels ${before} → ${after} ${word}`
+    : `${vessel} level ${before ? "before" : "after"} the sparge, ${before || after} ${word}`;
 }
 function updateDraftNotice() {
   const key = worksheetKey();
@@ -529,16 +563,32 @@ function stageNavigation() {
     (recordingPrompt ? {name: recordingPrompt.step_name} : undefined);
   return worksheetNavigation(manualCheckpoints.map(item => item.id), stage, recipeForFollowing, step);
 }
-// Short forms of saved values for the stage list and the open stage: "pH 5.40", "7.5 US gal", "12.8 °Bx".
-function entryValue(entry, withSample = false) {
+// Short forms of saved values for the stage list and the open stage: "pH 5.40", "7.5 US gal", "12.8 °Bx". With the sample,
+// a sample temperature follows its reading and the sparge water the HLT's levels it came from, unless withLevels is false.
+function entryValue(entry, withSample = false, withLevels = withSample) {
   const data = entry.data;
   const sample = withSample && data.temperature !== undefined
     ? ` (${data.temperature} °${String(data.temperature_unit).toUpperCase()})` : "";
   if (entry.kind === "ph") return `pH ${readingNumber(data.value, PH_DECIMALS)}${sample}`;
-  if (entry.kind === "volume") return `${data.value} ${unit(data.unit)}`;
+  if (entry.kind === "volume") return volumeText(data, withLevels);
   if (entry.kind === "gravity") return `${data.value} ${gravityLabel(data.scale)}${sample}`;
   if (entry.kind === "addition") return `${data.name} ${data.amount} ${unit(data.unit, data.amount)}`;
   return "";
+}
+/* A volume as the page writes it: "7.5 US gal". A Sparge water volume worked out from the HLT's levels gives its numbers
+   the same decimals, so they add up, and in full names the levels too: "5.4 US gal (HLT 10.0 → 4.6)". */
+function volumeText(data, full = false) {
+  const levels = savedLevels(data);
+  if (!levels) return `${data.value} ${unit(data.unit)}`;
+  const places = Math.max(...[data.value, ...levels].map(decimalPlaces));
+  const [value, before, after] = [data.value, ...levels].map(number => readingNumber(number, places));
+  return `${value} ${unit(data.unit)}${full ? ` (${data.vessel} ${before} → ${after})` : ""}`;
+}
+// A Sparge water entry's HLT levels before and after the sparge, or undefined for a volume typed as it is.
+function savedLevels(data) {
+  const levels = [data?.level_before, data?.level_after];
+  return data?.measurement_stage === SPARGE_WATER &&
+    levels.every(number => typeof number === "number" && Number.isFinite(number)) ? levels : undefined;
 }
 // A time of day in this device's time zone, as CraftBeerPi's clock setting writes it: "2:41 PM", or "14:41".
 function clockTime(instant) {
@@ -582,6 +632,11 @@ function typedKinds(draft) {
   const has = id => !!draft.values[id]?.trim();
   const kinds = [];
   if (has("volume")) kinds.push(["volume", "a volume"]);
+  const [before, after] = levelIds.map(has);
+  if (before || after) {
+    kinds.push(["volume", before && after ? "the HLT's levels before and after the sparge"
+      : `the HLT's level ${before ? "before" : "after"} the sparge`]);
+  }
   if (["gravity", ...gravityEquivalentIds].some(has)) kinds.push(["gravity", "a gravity"]);
   if (has("ph")) kinds.push(["ph", "a pH"]);
   if ((has("gravity-temperature") && !kinds.some(([kind]) => kind === "gravity")) ||
@@ -869,7 +924,7 @@ async function openStage({stage: id, known, focus, hop = ""}) {
     await goToStage(stage, true);
   }
   if (hop) focusRecipeHop(hop);
-  else if (focus && $(focus)) focusReading($(focus));
+  else if (focus && $(focus)) focusReading($(readingBox(focus)));
 }
 // A hop alert's RECORD lands on that hop's one-click recipe button, or on Hops → Other without a recipe for it.
 function focusRecipeHop(hop) {
@@ -968,8 +1023,8 @@ function resolveVessel(state) {
       : {id: "", reason: id ? "Your previously chosen vessel is no longer configured. Choose the actual vessel."
         : "Choose the actual vessel for this checkpoint."};
   }
-  if (stage === "strike_water") {
-    // Water preparation follows the HLT role, not a recipe's heating vessel.
+  if (stage === "strike_water" || stage === "sparge_water") {
+    // Water preparation and the sparge water follow the HLT role, not a recipe's heating vessel.
     return defaultVessel({vessels, stage, roles: state.equipmentRoles});
   }
   const mashOutHeater = stage === "mash_end" && followingStep?.type !== "MashStep" &&
@@ -1058,6 +1113,7 @@ function showError(error, source = "action", form) {
       message.setAttribute("role", "alert");
       if (target === form) { form.prepend(message); form.tabIndex = -1; }
       else if (gravityEquivalentIds.includes(target.id)) $("gravity-scale-fields").after(message);
+      else if (target.closest(".unit-box")) target.closest(".unit-box").after(message);
       else target.after(message);
     }
     const position = form.id === "entry-form" && errors.length > 1
@@ -1268,18 +1324,13 @@ function readingRange(id) {
   if (id === "gravity") return $("scale").value !== "sg"
     ? {label: $("scale").value === "plato" ? "Plato" : "Brix", min: 0, max: 25, step: .1, nudge: .1, anchor: 12, low: 0, high: 100}
     : {label: "SG", min: 1, max: 1.12, step: .001, nudge: .001, anchor: 1.05, low: .9, high: 1.5};
-  if (id === "volume") return $("volume-unit").value === "l"
+  if (id === "volume" || levelIds.includes(id)) return $("volume-unit").value === "l"
     ? {label: "liters", min: 0, max: 80, step: .5, nudge: .1, anchor: 20, low: 0}
     : {label: "US gallons", min: 0, max: 20, step: .1, nudge: .01, anchor: 5, low: 0};
   const sample = id === "ph-temperature" ? "pH" : "gravity";
   return $(`${id}-unit`).value === "c"
     ? {label: `${sample} sample temperature, Celsius`, min: 10, max: 35, step: .5, nudge: .1, anchor: 20, low: -273.15}
     : {label: `${sample} sample temperature, Fahrenheit`, min: 50, max: 90, step: 1, nudge: .1, anchor: 68, low: -459.67};
-}
-
-function decimalPlaces(value) {
-  const [whole, exponent = "0"] = String(value).toLowerCase().split("e");
-  return Math.max(0, (whole.split(".")[1]?.length || 0) - Number(exponent));
 }
 
 function readingWarning(id) {
@@ -1432,7 +1483,9 @@ function syncReadingControls() {
     control.wrapper.classList.toggle("unentered", !entered);
     control.minus.setAttribute("aria-label", `Decrease ${config.label} by ${config.nudge}`);
     control.plus.setAttribute("aria-label", `Increase ${config.label} by ${config.nudge}`);
-    control.help.hidden = !entered || (!!control.unitChanged && !!$(`${id}-error`) && !$(`${id}-error`).hidden);
+    // A box with no slider has no fine adjustment to describe: only what's wrong with the number, or its unit.
+    const nothingToSay = !control.slider && valid && !control.unitChanged && !sampleWarning;
+    control.help.hidden = !entered || nothingToSay || (!!control.unitChanged && !!$(`${id}-error`) && !$(`${id}-error`).hidden);
     control.help.textContent = !entered ? ""
       : input.validity.badInput ? "Finish or clear the number you are typing."
       : !valid ? `Typed value kept. Supported range: ${config.low}${config.high === undefined ? " or higher" : ` to ${config.high}`}.`
@@ -1450,10 +1503,12 @@ function syncReadingControls() {
 }
 
 function setupReadingControls() {
-  for (const id of ["ph", "gravity", "volume", "gravity-temperature", "ph-temperature", "alpha-acid"]) {
+  for (const id of ["ph", "gravity", "volume", ...levelIds, "gravity-temperature", "ph-temperature", "alpha-acid"]) {
     const wrapper = document.createElement("div"), minus = document.createElement("button"),
       plus = document.createElement("button"), range = document.createElement("input"), help = document.createElement("span"),
       confirm = document.createElement("button"), sampleConfirm = document.createElement("button");
+    // The HLT's levels have no slider: only the notes about what's typed, under the box and its unit.
+    const slider = !levelIds.includes(id);
     wrapper.className = "reading-adjustment";
     minus.type = plus.type = "button";
     minus.className = plus.className = "secondary nudge";
@@ -1473,8 +1528,9 @@ function setupReadingControls() {
     sampleConfirm.id = `${id}-confirm-sample`;
     sampleConfirm.className = "secondary unit-confirmation";
     sampleConfirm.hidden = true;
-    $(id).after(wrapper, help, confirm, sampleConfirm);
-    const control = {wrapper, minus, plus, range, help, confirm, sampleConfirm};
+    if (slider) $(id).after(wrapper, help, confirm, sampleConfirm);
+    else $(id).closest(".unit-box").after(help, confirm, sampleConfirm);
+    const control = {wrapper, minus, plus, range, help, confirm, sampleConfirm, slider};
     readingControls.set(id, control);
     const entered = () => {
       const originUnit = control.originUnit;
@@ -1580,6 +1636,8 @@ document.addEventListener("wheel", event => {
 
 function describe(entry) {
   const data = entry.data;
+  // Sparge water is what went from the HLT into the mash tun, so it's never written as the HLT's volume.
+  if (entry.kind === "volume" && data.measurement_stage === SPARGE_WATER) return `Sparge water from ${data.vessel}: ${volumeText(data, true)}`;
   if (entry.kind === "volume") return `${data.vessel}: ${data.value} ${unit(data.unit)}`;
   if (entry.kind === "gravity") {
     const reading = String(data.value);
@@ -1637,6 +1695,7 @@ function updateFields() {
   else vesselDescriptions.delete("transfer-vessel-help");
   $("vessel").setAttribute("aria-describedby", [...vesselDescriptions].join(" "));
   renderVesselPlaces();
+  renderSpargeForm();
   $("runnings-guidance").hidden = !isRunnings();
   const stage = manualCheckpoints.find(stage => stage.id === (recordingPrompt?.measurement_stage || manualStage?.id));
   const guidance = stage?.guidance && !isRunnings() ? stage.guidance : "";
@@ -1715,7 +1774,8 @@ function renderVesselPlaces() {
     if (open) focused?.focus({preventScroll: true});
   }
   field.hidden = !open;
-  for (const [id, prefix, home] of [["volume-vessel", "In", "volume"], ["addition-target", "Into", "addition"]]) {
+  // Sparge water comes from its vessel, the HLT, rather than being in it.
+  for (const [id, prefix, home] of [["volume-vessel", atSpargeWater() ? "From" : "In", "volume"], ["addition-target", "Into", "addition"]]) {
     const here = open && vesselListHome === home, button = $(id).querySelector(".vessel-change");
     $(id).hidden = here;
     button.setAttribute("aria-expanded", String(here));
@@ -1728,6 +1788,71 @@ function renderVesselPlaces() {
     if (chosen) text.replaceChildren(`${prefix} `, name);
     else text.replaceChildren("No vessel chosen yet");
   }
+}
+// Said at the level after the sparge when it isn't lower than the level before, and when such levels are saved.
+const LEVEL_NOT_LOWER = "The level after the sparge should be lower than before it. If water went into the HLT during the sparge, type the sparge volume instead.";
+const VOLUME_HELP = {
+  total: "The measured total, including your initial strike water. Record a later top-up separately as Extra water under additions; it does not change this reading automatically.",
+  sparge: "Sparge water is the hot water that goes from the HLT into the mash tun after the mash, to rinse the sugar out of the grain. BrewScribe saves it here as a volume, not as an addition.",
+};
+/* The volume group at Sparge water: the HLT's levels before and after the sparge first, with the sparge water they give
+   worked out as they're typed, or the sparge volume typed instead. At every other stage it's the vessel's total. */
+function renderSpargeForm() {
+  const sparge = atSpargeWater(), levels = usingLevels();
+  setText("volume-legend", sparge ? "Sparge water" : "Total volume");
+  setText("volume-label-text", sparge ? "Sparge water into the mash tun" : "Total volume in this vessel");
+  setText("volume-help", VOLUME_HELP[sparge ? "sparge" : "total"]);
+  $("sparge-levels").hidden = !levels;
+  $("volume-cell").hidden = levels;
+  $("sparge-use-levels").hidden = !sparge || levels;
+  const vessel = vessels.find(item => item.id === $("vessel").value)?.name || "HLT", word = unit($("volume-unit").value);
+  setText("sparge-level-legend", `${vessel} level`);
+  for (const node of $("sparge-levels").querySelectorAll(".level-vessel")) node.textContent = vessel;
+  for (const node of $("sparge-levels").querySelectorAll(".level-unit")) node.textContent = word;
+  const [before, after] = levelIds.map($);
+  const typed = input => !!input.value.trim() || input.validity.badInput;
+  const level = input => typed(input) && !input.validity.badInput && Number.isFinite(Number(input.value)) && Number(input.value) >= 0;
+  // A unit changed after the levels were typed is confirmed at each box first, so nothing is worked out until then.
+  const unitChanged = levelIds.some(id => readingControls.get(id)?.unitChanged);
+  const goesUp = level(before) && level(after) && Number(after.value) >= Number(before.value);
+  const notLower = levels && goesUp;
+  const water = levels && !unitChanged ? spargeWater(before.value, after.value) : null;
+  const line = water
+    ? `Sparge water ${water.value.toFixed(water.places)} ${word}: ${before.value.trim()} before the sparge less ${after.value.trim()} after.`
+    : !levels || unitChanged || notLower ? ""
+      : level(before) && !typed(after) ? "The level before stays in this tab until you save. Add the level after the sparge, then save."
+        : level(after) && !typed(before) ? "Add the HLT's level before the sparge too, then save." : "";
+  setText("sparge-line", line);
+  $("sparge-line").hidden = !line;
+  // Said at the level after once a level box is left with the levels not going down, and gone as soon as they're put
+  // right. A message from Save stays until the boxes change.
+  if (!goesUp) levelsLeft = false;
+  const problem = $("level-after-error");
+  if (notLower && levelsLeft && (problem.hidden || problem.dataset.live)) {
+    problem.dataset.live = "true";
+    setText("level-after-error", LEVEL_NOT_LOWER);
+    problem.hidden = false;
+    after.setAttribute("aria-invalid", "true");
+  } else if (!notLower && problem.dataset.live) {
+    delete problem.dataset.live;
+    problem.hidden = true;
+    after.removeAttribute("aria-invalid");
+  }
+  const described = new Set((after.getAttribute("aria-describedby") || "").split(" ").filter(Boolean));
+  if (problem.hidden) described.delete(problem.id);
+  else described.add(problem.id);
+  if (described.size) after.setAttribute("aria-describedby", [...described].join(" "));
+  else after.removeAttribute("aria-describedby");
+}
+// Which way Sparge water takes its volume. It stays with the stage's unsaved fields, and nothing typed is lost.
+function setSpargeMode(mode) {
+  if (!atSpargeWater() || saving) return;
+  spargeMode = mode;
+  clearFormFeedback($("entry-form"));
+  stashDraft(false);
+  updateFields();
+  updateDraftNotice();
+  focusReading($(mode === "levels" ? "level-before" : "volume"), "nearest");
 }
 function openVesselList(home) {
   vesselListContext = `${selected}:${contextId()}`;
@@ -1780,9 +1905,11 @@ function formatRate(value) {
 
 function renderFlowTrend() {
   const vessel = vessels.find(item => item.id === $("vessel").value);
-  const relevant = !!vessel;
+  // The volume-change rate follows one vessel's total over time, which the sparge water isn't.
+  const relevant = !!vessel && !atSpargeWater();
   $("flow").hidden = true;
   $("flow-trend").hidden = true;
+  $("flow-help").hidden = atSpargeWater();
   if (!relevant) return;
   const volumeUnit = $("volume-unit").value;
   const rateUnit = volumeUnit === "us_gal" ? "US gal/min" : "L/min";
@@ -2390,7 +2517,7 @@ async function render() {
     // vessel and stage. Receipt numbers stay in Recent activity's details.
     setText(status, "");
     brief.dataset.state = receipt.undone ? "undone" : synced ? "synced" : "local";
-    const what = [`${receipt.names}${receipt.vessel ? ` in ${receipt.vessel}` : ""}`, receipt.stage].filter(Boolean).join(" · ");
+    const what = [`${receipt.names}${receipt.vessel ? ` ${receipt.from ? "from" : "in"} ${receipt.vessel}` : ""}`, receipt.stage].filter(Boolean).join(" · ");
     setText(`${status}-brief`, receipt.undone ? `\u21B6 Undone · ${receipt.names} withdrawn${receipt.restored ? " · back in the boxes to fix" : ""}`
       : !stands.length ? `${receipt.names} · since replaced or withdrawn (see Recent activity)`
         : synced ? `\u2713 ${receipt.corrects ? "Corrected" : "Saved"} · ${what} · ${clockTime(receipt.at)} · on the server`
@@ -2528,7 +2655,8 @@ function renderUnrecordedFields(day) {
   $("review-unsaved").hidden = !pending.length;
   paint("review-unsaved-fields", pending, container => {
     const labels = {
-      volume: "Volume", gravity: "Gravity", ph: "pH", "gravity-temperature": "Gravity sample temperature",
+      volume: "Volume", "level-before": "HLT level before the sparge", "level-after": "HLT level after the sparge",
+      gravity: "Gravity", ph: "pH", "gravity-temperature": "Gravity sample temperature",
       "ph-temperature": "pH sample temperature", "addition-name": "Ingredient", amount: "Quantity",
       "hop-name": "Hop name", "hop-amount": "Hop weight", "alpha-acid": "Packet alpha acid", note: "Note",
     };
@@ -2541,11 +2669,11 @@ function renderUnrecordedFields(day) {
       copy.rows = 5;
       const lines = draftFields.filter(id => draft.values[id]?.trim())
         .map(id => `${labels[id]}: ${draft.values[id]}`);
-      for (const [field, preference, label] of [
-        ["volume", "volume-unit", "Volume unit"], ["gravity", "scale", "Gravity scale"],
-        ["gravity-temperature", "gravity-temperature-unit", "Gravity temperature unit"],
-        ["ph-temperature", "ph-temperature-unit", "pH temperature unit"],
-      ]) if (draft.values[field]?.trim()) lines.push(`${label}: ${draft.values[preference]}`);
+      for (const [fields, preference, label] of [
+        [["volume", ...levelIds], "volume-unit", "Volume unit"], [["gravity"], "scale", "Gravity scale"],
+        [["gravity-temperature"], "gravity-temperature-unit", "Gravity temperature unit"],
+        [["ph-temperature"], "ph-temperature-unit", "pH temperature unit"],
+      ]) if (fields.some(field => draft.values[field]?.trim())) lines.push(`${label}: ${draft.values[preference]}`);
       if (draft.values.amount?.trim()) lines.push(`Original addition default unit: ${draft.quantityOriginUnit || draft.waterUnit}`);
       if (draft.quantityGuard) lines.push(draft.quantityGuard);
       if (draft.badInput) lines.push("An unfinished number was left in this worksheet; it was not saved.");
@@ -2854,6 +2982,7 @@ function entryData(kind, recipeAddition) {
       [hops ? "recipe_hop_key" : "recipe_addition_key"]: recipeAddition.key};
   }
   if (kind === "volume") {
+    if (usingLevels()) return {vessel, vessel_id: vesselId, ...levelData(), unit: $("volume-unit").value, basis: "observed"};
     requireReadingMeaning("volume");
     const volume = value("volume");
     if (volume < 0) throw fieldError("volume", "Volume can't be negative.");
@@ -2926,6 +3055,34 @@ function entryData(kind, recipeAddition) {
     }
   }
   return data;
+}
+/* Sparge water's volume from the HLT's levels, checked as BrewScribe's server checks it: both levels, neither negative,
+   the level after lower than before, and the value the difference, rounded to the decimals typed. A level on its own
+   waits in its box for the other. */
+function levelData() {
+  const [beforeId, afterId] = levelIds;
+  if (!$(beforeId).value.trim() && !$(beforeId).validity.badInput) {
+    throw fieldError(beforeId, "Add the HLT's level before the sparge too, then save.");
+  }
+  if (!$(afterId).value.trim() && !$(afterId).validity.badInput) {
+    throw fieldError(afterId, "Add the HLT's level after the sparge, then save. The level before stays in this tab until then.");
+  }
+  for (const id of levelIds) requireReadingMeaning(id);
+  const before = value(beforeId), after = value(afterId);
+  for (const [id, level] of [[beforeId, before], [afterId, after]]) {
+    if (level < 0) throw fieldError(id, "The HLT's level can't be negative.");
+  }
+  if (after >= before) throw fieldError(afterId, LEVEL_NOT_LOWER);
+  return {value: spargeWater($(beforeId).value, $(afterId).value).value, level_before: before, level_after: after};
+}
+// A level typed on its own at Sparge water, which waits there for the other while the stage's other readings save.
+function loneLevel() {
+  if (!usingLevels() || levelIds.some(id => $(id).validity.badInput)) return false;
+  return levelIds.filter(id => $(id).value.trim()).length === 1;
+}
+// Whether there's a volume to save: at Sparge water the HLT's levels, unless the sparge volume is typed instead.
+function volumeTyped() {
+  return (usingLevels() ? levelIds : ["volume"]).some(id => $(id).value.trim() || $(id).validity.badInput);
 }
 
 function requireReadingMeaning(id) {
@@ -3006,7 +3163,7 @@ async function saveEntries(kinds, recipeAddition) {
     if (!kinds.length) {
       // Nothing is wrong with any box, so none is marked: the cursor just goes to the stage's first reading.
       const error = new Error("Enter a volume, gravity or pH reading first. Empty boxes are never recorded.");
-      error.focusField = $("volume-group").parentElement.firstElementChild.id.replace(/-group$/, "");
+      error.focusField = readingBox($("volume-group").parentElement.firstElementChild.id.replace(/-group$/, ""));
       throw error;
     }
     const errors = [];
@@ -3040,7 +3197,8 @@ async function saveEntries(kinds, recipeAddition) {
     try {
       await addEntries(db, selected, entries);
       const fields = {
-        volume: ["volume"], gravity: ["gravity", ...gravityEquivalentIds, "gravity-temperature"], ph: ["ph", "ph-temperature"],
+        // A saved Sparge water volume empties both ways of giving it: the HLT's levels and the typed volume.
+        volume: ["volume", ...levelIds], gravity: ["gravity", ...gravityEquivalentIds, "gravity-temperature"], ph: ["ph", "ph-temperature"],
         note: ["note"], addition: ["amount", "addition-name"], hops: ["hop-amount", "hop-name", "alpha-acid"],
       };
       // What was typed, so Undo can put it back to fix.
@@ -3057,12 +3215,14 @@ async function saveEntries(kinds, recipeAddition) {
         quantityGuard = ""; quantityOriginUnit = ""; presetOnlyName = ""; $("custom-unit").checked = false;
       }
       stashDraft(false);
-      const names = entries.map(entry => entry.kind === "note" ? "note" : entryValue(entry, true)).join(", ");
+      const names = entries.map(entry => entry.kind === "note" ? "note" : entryValue(entry, true, false)).join(", ");
       const status = kinds[0] === "addition" ? "addition-save-status" : kinds[0] === "hops" ? "hops-save-status"
         : kinds[0] === "note" ? "note-save-status" : "save-status";
       saveReceipts.set(status, {dayId: selected, worksheet: worksheetKey(), at: entries[0].occurred_at,
         recipeChoice: !!recipeAddition, ids: entries.map(entry => entry.entry_id), names, destination,
-        vessel: entries[0].data.vessel || "", stage: contextLabel(), savedAt: Date.now(), typed});
+        vessel: entries[0].data.vessel || "", stage: contextLabel(), savedAt: Date.now(), typed,
+        // Readings at Sparge water come from the HLT: its volume is what went into the mash tun.
+        from: status === "save-status" && atSpargeWater()});
       // Undo is offered for 10 seconds; redraw when it goes.
       setTimeout(() => run(render), UNDO_MS + 50);
       syncReadingControls();
@@ -3084,8 +3244,13 @@ async function saveEntries(kinds, recipeAddition) {
 }
 $("entry-form").addEventListener("submit", event => {
   event.preventDefault();
-  run(() => saveEntries(["volume", "gravity", "ph"].filter(id => id === "gravity"
-    ? hasGravityReading() : $(id).value.trim() || $(id).validity.badInput)), $("entry-form"));
+  run(() => {
+    const kinds = ["volume", "gravity", "ph"].filter(id => id === "gravity" ? hasGravityReading()
+      : id === "volume" ? volumeTyped() : $(id).value.trim() || $(id).validity.badInput);
+    // The HLT's level before the sparge, typed on its own, stays for the level after while the rest saves.
+    if (loneLevel() && kinds.length > 1) kinds.splice(kinds.indexOf("volume"), 1);
+    return saveEntries(kinds);
+  }, $("entry-form"));
 });
 for (const [form, kind] of [["hops-form", "hops"], ["addition-form", "addition"], ["note-form", "note"]]) {
   $(form).addEventListener("submit", event => {
@@ -3097,7 +3262,7 @@ for (const [form, kind] of [["hops-form", "hops"], ["addition-form", "addition"]
       if (kind === "note" && receipt?.dayId === selected && receipt.worksheet === worksheetKey() &&
           !$("note").value.trim() && document.body.dataset.editingForm === "note-form" &&
           ["volume", "gravity", "ph"].some(id => id === "gravity"
-            ? hasGravityReading() : $(id).value.trim() || $(id).validity.badInput)) {
+            ? hasGravityReading() : id === "volume" ? volumeTyped() : $(id).value.trim() || $(id).validity.badInput)) {
         document.body.dataset.editingForm = "entry-form";
       }
     }, $(form));
@@ -3111,7 +3276,8 @@ function readingSnapshot(ids) {
   return {values: Object.fromEntries(ids.map(id => [id, $(id).value])), atcRange: gravity && $("atc-range").checked,
     gravityOrigin: gravity && gravityOrigin ? {...gravityOrigin} : undefined,
     units: Object.fromEntries(["gravity-temperature", "ph-temperature"].filter(id => ids.includes(id))
-      .map(id => [`${id}-unit`, $(`${id}-unit`).value]))};
+      .map(id => [`${id}-unit`, $(`${id}-unit`).value])),
+    spargeMode: ids.some(id => levelIds.includes(id)) ? spargeMode : undefined};
 }
 // Back in the boxes, unless something new has been typed there since. True if it was put back.
 function restoreReadings(snapshot) {
@@ -3121,9 +3287,11 @@ function restoreReadings(snapshot) {
   for (const [id, value] of Object.entries(snapshot.units || {})) if (value) $(id).value = value;
   if (snapshot.atcRange) $("atc-range").checked = true;
   if (snapshot.gravityOrigin) gravityOrigin = {...snapshot.gravityOrigin};
+  if (snapshot.spargeMode && atSpargeWater()) spargeMode = snapshot.spargeMode;
   stashDraft(false);
   syncReadingControls();
   updateGravityPreview();
+  renderSpargeForm();
   updateDraftNotice();
   return true;
 }
@@ -3203,7 +3371,16 @@ function showCorrection(entry) {
   if (entry.kind === "ph") fields.push(numeric("correct-value", "pH", data.value, "(0–14)"));
   if (entry.kind === "gravity") fields.push(numeric("correct-value", `Gravity (${gravityLabel(data.scale)})`, data.value,
     data.scale === "sg" ? "(for example 1.050)" : "(0–100)"));
-  if (entry.kind === "volume") fields.push(numeric("correct-value", `Volume (${unit(data.unit)})`, data.value));
+  if (entry.kind === "volume") {
+    // Sparge water worked out from the HLT's levels is corrected by its levels, so the two never disagree.
+    const levels = savedLevels(data), word = unit(data.unit);
+    if (levels) {
+      fields.push(numeric("correct-level-before", `${data.vessel} level before the sparge (${word})`, levels[0]),
+        numeric("correct-level-after", `${data.vessel} level after the sparge (${word})`, levels[1]));
+    } else {
+      fields.push(numeric("correct-value", `${data.measurement_stage === SPARGE_WATER ? "Sparge water" : "Volume"} (${word})`, data.value));
+    }
+  }
   if (["ph", "gravity"].includes(entry.kind) && temperatureUnit) {
     fields.push(numeric("correct-temperature", `Sample temperature (°${temperatureUnit.toUpperCase()})`, data.temperature, "(optional)"));
   }
@@ -3237,6 +3414,14 @@ function correctedData(entry) {
     if (data.scale === "sg" ? data.value < .9 || data.value > 1.5 : data.value < 0 || data.value > 100) {
       throw fieldError("correct-value", data.scale === "sg" ? "Enter SG as a decimal, for example 1.050." : "Brix and Plato must be between 0 and 100.");
     }
+  } else if (entry.kind === "volume" && $("correct-level-before")) {
+    const before = number("correct-level-before", "the level before the sparge");
+    const after = number("correct-level-after", "the level after the sparge");
+    if (before < 0) throw fieldError("correct-level-before", "The HLT's level can't be negative.");
+    if (after < 0) throw fieldError("correct-level-after", "The HLT's level can't be negative.");
+    if (after >= before) throw fieldError("correct-level-after", "The level after the sparge should be lower than before it.");
+    const typed = ["correct-level-before", "correct-level-after"].map(id => $(id).value.trim().replace(",", "."));
+    Object.assign(data, {value: spargeWater(...typed).value, level_before: before, level_after: after});
   } else if (entry.kind === "volume") {
     data.value = number("correct-value", "the volume");
     if (data.value < 0) throw fieldError("correct-value", "Volume can't be negative.");
@@ -3305,7 +3490,7 @@ $("correct-form").addEventListener("submit", event => {
     const {status} = correcting.origin, receipt = status && saveReceipts.get(status);
     if (receipt?.ids.includes(entry.entry_id)) {
       saveReceipts.set(status, {...receipt, ids: receipt.ids.map(id => id === entry.entry_id ? fixed.entry_id : id),
-        names: entry.kind === "note" ? "note" : entryValue(fixed, true), corrects: true, savedAt: 0, at: new Date().toISOString()});
+        names: entry.kind === "note" ? "note" : entryValue(fixed, true, false), corrects: true, savedAt: 0, at: new Date().toISOString()});
     }
     correctingDone(`\u2713 Correction saved: ${entry.kind === "note" ? "the note" : entryValue(fixed, true)} replaces ${entryLabel(entry)}. The old entry stays in the log, marked as replaced.`);
   }));
@@ -3343,6 +3528,7 @@ $("clear-readings").addEventListener("click", () => {
   stashDraft(false);
   syncReadingControls();
   updateGravityPreview();
+  renderSpargeForm();
   updateDraftNotice();
   setText("save-status", cleared ? "Unsaved readings cleared. Saved entries are unchanged." : "Nothing to clear. Saved entries are unchanged.");
   offerUndoClear(cleared);
@@ -3751,17 +3937,21 @@ $("brews-body").addEventListener("keydown", event => {
   }
 });
 $("start-use-recipe").addEventListener("change", () => run(async () => renderBrewNameDefault((await localState(db)).recipe)));
-$("show-brew-days").addEventListener("click", () => run(async () => {
+// Past brews, as its button opens it. status is a line under its heading, such as why a link's brew isn't shown; it
+// shows whether or not there are finished brews to list.
+async function showPastBrews(status = "") {
   if (saving) throw new Error("Wait for the current save before changing views.");
   stashDraft();
   browsingBrewDays = true;
   // Each visit asks the server again: another device may have left a brew out, or a late entry changed one.
   pastBrewsFor = "";
   setText("brews-status", "");
+  setText("brews-link-status", status);
   await render();
   $("log-history-title").focus();
   $("log-history-title").scrollIntoView({block: "start"});
-}));
+}
+$("show-brew-days").addEventListener("click", () => run(() => showPastBrews()));
 $("show-current-brew").addEventListener("click", () => run(async () => {
   const state = await localState(db), openDay = state.days.find(day => day.status !== "finished");
   await openLog(openDay?.day_id || "");
@@ -3846,7 +4036,7 @@ $("previous-stage").addEventListener("click", () => run(() => navigateStage(-1))
 $("next-stage").addEventListener("click", () => run(() => navigateStage(1)));
 for (const id of ["volume", "gravity", "ph"]) $(`jump-${id}`).addEventListener("click", event => {
   event.preventDefault();
-  if (canRecord && !saving) focusReading($(id));
+  if (canRecord && !saving) focusReading($(readingBox(id)));
 });
 $("jump-addition").addEventListener("click", event => {
   event.preventDefault();
@@ -3941,6 +4131,8 @@ $("volume-unit").addEventListener("change", () => {
     preferredVolumeUnit = $("volume-unit").value;
   });
 });
+$("sparge-type-volume").addEventListener("click", () => setSpargeMode("typed"));
+$("sparge-use-levels").addEventListener("click", () => setSpargeMode("levels"));
 for (const id of ["ph-temperature-unit", "gravity-temperature-unit"]) $(id).addEventListener("change", syncReadingControls);
 for (const id of gravityEquivalentIds) $(id).addEventListener("input", () => enterEquivalentGravity($(id)));
 for (const event of ["input", "change"]) {
@@ -3951,6 +4143,8 @@ for (const event of ["input", "change"]) {
     if (clearedReadings && readingFields.some(id => $(id).value)) offerUndoClear(undefined);
     stashDraft(false);
     updateGravityPreview();
+    if (event.type === "change" && levelIds.includes(event.target.id)) levelsLeft = true;
+    renderSpargeForm();
     updateDraftNotice();
   });
 }
@@ -4248,7 +4442,33 @@ async function followStageLink() {
   // Out of the address once followed, so the same link from Brew Day works again.
   history.replaceState(null, "", location.pathname + location.search);
   if (link.now) await showNow();
+  else if (link.past) await showPastBrews();
+  else if (Object.hasOwn(link, "brew")) await openBrewLink(link.brew);
   else await openStage(link);
+}
+/* #brew=<day_id>, as CraftBeerPi's Figures page links to one brew: a finished brew opens as a click on it in Past brews
+   does, fetched first when this device hasn't seen it, and the open brew as #now shows it. A link to no brew that
+   BrewScribe has shows Past brews, saying so. */
+async function openBrewLink(dayId) {
+  let state = await localState(db), day = state.days.find(item => item.day_id === dayId);
+  let unreachable = connectionUnavailable;
+  if (dayId && !day && !unreachable) {
+    try {
+      await mergeSnapshot(db, await api(`api/days/${dayId}`));
+    } catch (error) {
+      if (error.transport) unreachable = true;
+      else if (error.status !== 404) throw error;
+    }
+    state = await localState(db);
+    day = state.days.find(item => item.day_id === dayId);
+  }
+  if (!day) {
+    return showPastBrews(dayId && unreachable
+      ? "BrewScribe's server can't be reached, so the brew in that link can't be opened yet. Follow the link again once it's back."
+      : "BrewScribe has no brew for that link.");
+  }
+  if (day.status !== "finished") return showNow();
+  await openSavedLog(day.day_id);
 }
 // #now, from Brew Day's BREWSCRIBE tab: the brew being recorded, at its open stage, wherever this tab had been.
 async function showNow() {

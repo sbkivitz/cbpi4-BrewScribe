@@ -103,6 +103,59 @@ class ManualMeasurementTests(unittest.TestCase):
         self.assertEqual(self.service.handle("POST", self.target, {"entries": readings})[1], response)
         self.assertEqual(len([entry for entry in self.store.entries(self.day.day_id) if entry.kind == "addition"]), 2)
 
+    def sparge(self, **changes):
+        """A Sparge water volume from the HLT, as BrewScribe's page saves one worked out from the HLT's levels. A change
+        to None leaves that field out."""
+        data = {"vessel": "HLT", "vessel_id": "hlt-id", "value": 5.4, "unit": "us_gal", "basis": "observed",
+                "measurement_stage": "sparge_water", "level_before": 10, "level_after": 4.6, **changes}
+        return {**self.entry("volume"), "data": {key: value for key, value in data.items() if value is not None}}
+
+    def test_sparge_water_keeps_the_hlts_levels_or_a_typed_volume_and_any_reading_may_use_its_stage(self):
+        stage = {"measurement_stage": "sparge_water"}
+        entries = [
+            self.sparge(),
+            # To a computer, 10.04 less 4.6 is 5.4399999999999995: the page rounds it to the decimals typed.
+            self.sparge(value=5.44, level_before=10.04),
+            self.sparge(value=5.5, level_before=None, level_after=None),
+            self.entry("ph", vessel="HLT", value=5.62, **stage),
+            self.entry("gravity", vessel="HLT", value=1.002, scale="sg", instrument="hydrometer", **stage),
+            self.entry("addition", vessel="HLT", name="Lactic acid", amount=2, unit="mL", addition_type="water", **stage),
+            {**self.entry("note"), "data": {"text": "Sparge water ran clear", **stage}},
+        ]
+        _, response = self.service.handle("POST", self.target, {"entries": entries})
+        self.assertEqual([entry["data"] for entry in response["entries"]], [entry["data"] for entry in entries])
+
+    def test_the_hlts_levels_follow_the_sparge_waters_rules_in_plain_words(self):
+        for changes, words in (
+            ({"level_after": None}, "The HLT's levels before and after the sparge go together: send both, or neither"),
+            ({"level_before": None}, "go together"),
+            ({"measurement_stage": "strike_water"}, "belong only to a Sparge water reading"),
+            ({"measurement_stage": None}, "belong only to a Sparge water reading"),
+            ({"level_before": "10"}, "The HLT's level before the sparge must be a number"),
+            ({"level_after": True}, "The HLT's level after the sparge must be a number"),
+            ({"level_before": float("inf")}, "The HLT's level before the sparge must be finite"),
+            ({"level_before": 4.6, "level_after": -1, "value": 5.6}, "The HLT's levels can't be negative"),
+            ({"level_after": 10, "value": 0}, "The HLT's level after the sparge must be lower than its level before"),
+            ({"level_after": 12, "value": 0}, "must be lower than its level before"),
+            ({"value": 5.3}, "The sparge water must be the HLT's level before the sparge less its level after"),
+            ({"value": 5.4001}, "less its level after"),
+        ):
+            with self.subTest(changes=changes), self.assertRaises(APIError) as caught:
+                self.service.handle("POST", self.target, {"entries": [self.sparge(**changes)]})
+            self.assertIn(words, str(caught.exception))
+            self.assertEqual(caught.exception.status, 400)
+        self.assertEqual(len(self.store.entries(self.day.day_id)), 1)
+
+    def test_the_download_never_compares_the_sparge_water_with_the_hlts_volumes(self):
+        # Sparge water is what went from the HLT into the mash tun, not what the HLT held.
+        hlt = {"vessel": "HLT", "vessel_id": "hlt-id", "unit": "us_gal"}
+        self.service.handle("POST", self.target, {"entries": [
+            self.entry("volume", **hlt, value=15, measurement_stage="strike_water"), self.sparge(),
+            self.entry("volume", **hlt, value=4.5, measurement_stage="first_runnings"),
+        ]})
+        calculations, _ = SummaryManager._calculations(self.store.entries(self.day.day_id))
+        self.assertEqual([(item["from_volume"], item["to_volume"]) for item in calculations], [(15, 4.5)])
+
     def test_water_additions_cannot_carry_hop_metadata_or_invalid_raw_quantity(self):
         for data in (
             {"addition_type": "water", "alpha_acid_percent": 10},

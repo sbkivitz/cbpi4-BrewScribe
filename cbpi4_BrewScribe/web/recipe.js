@@ -48,7 +48,8 @@ export function currentRecipeContext(recipe, prompts = []) {
   const afterBoil = recipe.steps.slice(0, index).some(item => item.type === "BoilStep" && item.status === "D");
   const phase = !afterBoil && recipeStepPhase(step);
   let stage;
-  if (phase === "sparge") stage = step.status === "D" ? "last_runnings" : "first_runnings";
+  // A running sparge opens Sparge water, as the HLT is read before the sparge pump starts; the runnings come next.
+  if (phase === "sparge") stage = step.status === "D" ? "last_runnings" : "sparge_water";
   else if (phase === "mash_out") stage = "mash_end";
   else if (step.type === "HeatStep") {
     if (recipe.steps.slice(index + 1).some(item => item.type === "MashStep")) stage = "strike_water";

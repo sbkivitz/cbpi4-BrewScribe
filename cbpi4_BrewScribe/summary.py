@@ -30,7 +30,7 @@ from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
 from .history import history as past_brews, record as history_record
 from .report import display_zone, render_plain_report, render_report
-from .report_data import build, observed_recipe_names
+from .report_data import SPARGE_WATER, build, observed_recipe_names
 from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 from .time_of_day import DEFAULT_CLOCK_FORMAT, read_clock_format
@@ -401,6 +401,10 @@ class SummaryManager:
             if entry.kind != "volume":
                 continue
             data = entry.data
+            # A Sparge water volume is what went from the HLT into the mash tun, not what the HLT held, so it's never
+            # compared with the HLT's other volumes.
+            if data.get("measurement_stage") == SPARGE_WATER:
+                continue
             source_clock = None if entry.timing is None else entry.timing["source_clock"]
             if source_clock is None:
                 warnings.append("Some volume readings lack elapsed-time provenance; no rate is inferred from their wall timestamps.")

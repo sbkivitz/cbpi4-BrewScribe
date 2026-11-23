@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, readingSg, roundHalfEven, stampText, timeOfDay} from "../cbpi4_BrewScribe/web/math.js";
+import {flowEstimate, flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, readingSg, roundHalfEven, stampText, timeOfDay, spargeWater, decimalPlaces} from "../cbpi4_BrewScribe/web/math.js";
 
 test("an instant's time of day is in the time zone asked for, as the clock setting writes it", () => {
   const instant = "2026-11-22T22:41:07.250Z";
@@ -334,6 +334,25 @@ test("a skipped stage interval breaks the line and does not hide subsequent real
   const trend = flowTrend(entries, {vessel: "BK"}, "us_gal");
   assert.deepEqual(trend.segments.map(s => s.map(p => p.rate)), [[1], [-1]]);
   assert.equal(trend.intervals.length, 3);
+});
+test("the sparge water is never taken for the HLT's total in its volume changes", () => {
+  const entries = [volume("fill", 15, 0), volume("sparge", 5.4, 60000), volume("left", 4.6, 120000)];
+  entries[0].data.measurement_stage = "strike_water";
+  entries[1].data = {...entries[1].data, measurement_stage: "sparge_water", level_before: 10, level_after: 4.6};
+  const trend = flowTrend(entries, {vessel: "BK"}, "us_gal");
+  assert.equal(trend.reading_count, 2);
+  assert.deepEqual(trend.intervals.map(point => point.entry_ids), [["fill", "left"]]);
+});
+test("the sparge water is the level before less the level after, to the most decimals typed", () => {
+  for (const [before, after, value, places] of [
+    ["10.0", "4.6", 5.4, 1], ["10", "4.6", 5.4, 1], ["10.25", "4.6", 5.65, 2], ["10.04", "4.6", 5.44, 2],
+    ["0.3", "0.1", .2, 1], ["12", "4", 8, 0], [" 9.50 ", "4.6", 4.9, 2], ["1e1", "4", 6, 0], ["5", "0", 5, 0],
+  ]) assert.deepEqual(spargeWater(before, after), {value, places}, `${before} − ${after}`);
+  for (const [before, after] of [["", "4.6"], ["10", ""], [undefined, "4"], ["4.6", "4.6"], ["4", "10"], ["-1", "-2"],
+    ["10", "-1"], ["ten", "4"], ["Infinity", "4"]]) {
+    assert.equal(spargeWater(before, after), null, `${before} − ${after}`);
+  }
+  assert.deepEqual(["10.25", "10", "1e1", "1.5e-2", 4.6].map(decimalPlaces), [2, 0, 0, 3, 1]);
 });
 test("short-interval warnings identify their readings beside a later valid rate", () => {
   const entries = [volume("a", 20, 0), volume("b", 19, 1000), volume("c", 18, 66000)];

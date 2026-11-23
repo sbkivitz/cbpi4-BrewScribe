@@ -634,8 +634,8 @@ class ReadingTests(SheetTestCase):
             "Stage Since start Vessel temp Volume gal Gravity pH "
             "HLT water prep HLT 0:05 (7:05 PM) not logged 20.0 "
             "At step 1, Mash Mash Tun · no stage chosen 0:20 (7:20 PM) 150 °F 12.0 °Bx ≈1.048 5.40 0:20 (7:20 PM) "
-            "150 °F 9.0 Early mash Nothing recorded End of mash Mash Tun 0:40 (7:40 PM) 150 °F 5.30 First runnings "
-            "Nothing recorded Last runnings Nothing recorded")
+            "150 °F 9.0 Early mash Nothing recorded End of mash Mash Tun 0:40 (7:40 PM) 150 °F 5.30 "
+            "First runnings Nothing recorded Last runnings Nothing recorded")
         self.assertEqual(self.section(page, "Kettle boil"),
                          "Stage Since start Vessel temp Volume gal Gravity pH Before boil Nothing recorded "
                          "Boil Boil Kettle 1:06 (8:06 PM) not logged 14.0 At step 2, Boil Boil Kettle · no stage "
@@ -850,6 +850,84 @@ class RecipeTests(SheetTestCase):
         for case, shown, file_ph, *events in cases:
             with self.subTest(case=case):
                 self.assertEqual(planned(file_ph, *events), shown)
+
+
+class SpargeWaterTests(SheetTestCase):
+    """Sparge water is what went from the HLT into the mash tun: the Liquor box shows it as the sparge liquor brewed, and
+    nothing takes it for what a vessel held."""
+    PLANNED = ("Sparge liquor Planned 168 °F 2.5 gal 10.00 qt in the recipe's Sparge step; the file gives no other "
+               "sparge volume Brewed Not logged")
+
+    @staticmethod
+    def brew(*sparge, mashed_in=None, then=None):
+        """A brew whose HLT was filled at HLT water prep, with Sparge water readings (seconds, data) in the HLT, or in
+        mashed_in, the (name, ID) of a single vessel that mashed as well. then(brew, readings) adds more before the
+        log closes."""
+        brew = Brew()
+        brew.recipe(("in", "MashIn", "MashInStep"), ("boil", "Boil", "BoilStep"))
+        vessel, vessel_id = mashed_in or ("HLT", "hlt")
+        brew.step("in", "MashIn", "MashInStep", 0, 600, Kettle=vessel_id if mashed_in else "mt")
+        brew.reading("volume", 15, 300, vessel="HLT", vessel_id="hlt", stage="strike_water")
+        readings = [brew.reading("volume", data["value"], seconds, vessel=vessel, vessel_id=vessel_id,
+                                 stage="sparge_water", **{key: value for key, value in data.items() if key != "value"})
+                    for seconds, data in sparge]
+        if then:
+            then(brew, readings)
+        brew.close(7200)
+        return brew
+
+    def liquor(self, brew):
+        return self.section(self.page(brew, recipe=beer_xml()), "Liquor")
+
+    def test_the_sparge_liquor_brewed_is_the_latest_sparge_water_that_stands(self):
+        levels = (3600, {"value": 5.4, "level_before": 10, "level_after": 4.6})
+        cases = (
+            ("none", (), "Not recorded"),
+            ("from the levels", (levels,), "5.4 gal HLT 10.0 → 4.6 gal, 1:00 (8:00 PM)"),
+            ("typed", ((3900, {"value": 5.5}),), "5.5 gal 1:05 (8:05 PM)"),
+            # The latest, with its numbers as saved, never rounded, so they add up.
+            ("several", (levels, (3900, {"value": 5.65, "level_before": 10.25, "level_after": 4.6})),
+             "5.65 gal HLT 10.25 → 4.60 gal, 1:05 (8:05 PM)"),
+        )
+        for case, sparge, brewed in cases:
+            with self.subTest(case=case):
+                self.assertIn(f"{self.PLANNED} {brewed} HLT filled with 15.0 gal at HLT water prep, 0:05 (7:05 PM)",
+                              self.liquor(self.brew(*sparge)))
+
+        def correct(brew, readings):
+            brew.add("volume", {**readings[-1]["data"], "value": 5.2, "replaces": readings[-1]["entry_id"]}, 3900)
+
+        def withdraw(brew, readings):
+            correct(brew, readings)
+            brew.add("withdrawal", {"withdraws": [brew.entries[-1]["entry_id"]]}, 4000)
+
+        # A correction stands in place of the reading it replaces; once it's withdrawn too, the earlier one stands.
+        typed = (3900, {"value": 5.0})
+        self.assertIn(f"{self.PLANNED} 5.2 gal 1:05 (8:05 PM) HLT filled", self.liquor(self.brew(levels, typed, then=correct)))
+        self.assertIn(f"{self.PLANNED} 5.4 gal HLT 10.0 → 4.6 gal, 1:00 (8:00 PM) HLT filled",
+                      self.liquor(self.brew(levels, typed, then=withdraw)))
+
+    def test_the_mash_liquor_never_takes_the_sparge_water_for_the_strike(self):
+        brew = self.brew((3900, {"value": 5.4, "level_before": 10, "level_after": 4.6}), mashed_in=("Kettle", "k"))
+        text = self.liquor(brew)
+        self.assertIn("Mash liquor strike water Planned 163 °F, for a 150 °F mash 4.0 gal 16.00 qt in the recipe · "
+                      "1.60 qt/lb Brewed Not logged Not recorded Sparge liquor", text)
+        self.assertIn("Brewed Not logged 5.4 gal Kettle 10.0 → 4.6 gal, 1:05 (8:05 PM)", text)
+
+    def test_the_readings_table_shows_sparge_water_only_once_a_brew_has_one(self):
+        # Brews logged before Sparge water was a stage couldn't have one, so an empty row would only add noise to them.
+        without = self.section(self.page(self.brew(), recipe=beer_xml()), "Mash readings")
+        self.assertNotIn("Sparge water", without)
+        self.assertIn("End of mash Nothing recorded First runnings", without)
+        with_one = self.section(self.page(self.brew((3900, {"value": 5.4, "level_before": 10, "level_after": 4.6})),
+                                          recipe=beer_xml()), "Mash readings")
+        self.assertIn("Sparge water HLT 1:05 (8:05 PM)", with_one)
+
+    def test_the_entry_log_gives_the_hlts_levels_with_the_sparge_water(self):
+        brew = self.brew((3900, {"value": 5.4, "level_before": 10, "level_after": 4.6}), (4200, {"value": 5.5}))
+        log = words(self.page(brew, recipe=beer_xml()).split('<details class="entries">')[1])
+        self.assertIn("5.4 gal (10.0 → 4.6) · HLT · Sparge water", log)
+        self.assertIn("5.5 gal · HLT · Sparge water", log)
 
 
 class EscapingTests(SheetTestCase):

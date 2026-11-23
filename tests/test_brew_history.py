@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from cbpi4_BrewScribe.beerxml import read_recipe
-from cbpi4_BrewScribe.history import history
+from cbpi4_BrewScribe.history import history, record as history_record
 from cbpi4_BrewScribe.report import render_report
 from cbpi4_BrewScribe.report_data import MISSING, SUCROSE_POINTS, water_density
 from cbpi4_BrewScribe.service import APIError, BrewDayService
@@ -85,7 +85,8 @@ def kettle_brew(held=62, timer="60", pre=(12.9, 162.0), pre_gravity=1.048, pre_b
     """A brew read the way the brewer reads it, all in the Boil Kettle: Before boil, After boil, then Final volume /
     transfer once the wort is chilled, before it leaves the kettle. pre and transfer are (gal, °F at the reading);
     after holds one (gal, °F) for each After boil volume. pre_brix is (°Bx, its SG estimate, wort correction factor),
-    read in place of the Before boil SG. also adds (kind, value, seconds, vessel, vessel ID, stage) readings."""
+    read in place of the Before boil SG. also adds (kind, value, seconds, vessel, vessel ID, stage) readings, each
+    optionally with a dict of more data."""
     brew = Brew()
     until = REACHED + held * 60
     kettle = {"vessel": "Boil Kettle", "vessel_id": "bk"}
@@ -107,8 +108,8 @@ def kettle_brew(held=62, timer="60", pre=(12.9, 162.0), pre_gravity=1.048, pre_b
                      vessel_id=transfer_vessel[1])
     if og is not None:
         brew.reading("gravity", og, until + 3120, stage="transfer", **kettle)
-    for kind, value, seconds, vessel, vessel_id, stage in also:
-        brew.reading(kind, value, seconds, vessel=vessel, vessel_id=vessel_id, stage=stage)
+    for kind, value, seconds, vessel, vessel_id, stage, *data in also:
+        brew.reading(kind, value, seconds, vessel=vessel, vessel_id=vessel_id, stage=stage, **(data[0] if data else {}))
     temperatures = (pre[1] if pre else 160.0, after[0][1] if after else 207.0, transfer[1] if transfer else 70.0)
     brew.probe("probe-bk", "Boil Kettle", kettle_rows(held, *temperatures) if logged else [])
     brew.close(until + 4000)
@@ -333,6 +334,23 @@ class FigureTests(FigureTestCase):
         self.assertIn("1.048 at Before boil and 12.9 gal at Last runnings, 162 °F (12.6 gal at 68 °F): 606 of the "
                       "malt's 811 points.", shown["Mash efficiency"])
         self.assertIn("12.9 gal at Last runnings (162 °F) to 11.8 gal at After boil (207 °F):", shown["Boil-off"])
+
+    def test_a_sparge_water_reading_in_the_hlt_changes_only_the_liquor_box(self):
+        """Sparge water is what went from the HLT into the mash tun, not what the HLT held. With one in the HLT, the
+        Targets box, the HLT's fill and Past brews' figures are the same as without it; only the Liquor box gains it."""
+        fill = ("volume", 15.0, 600, "HLT", "hlt", "strike_water")
+        sparge = ("volume", 5.4, REACHED - 4200, "HLT", "hlt", "sparge_water", {"level_before": 10.0, "level_after": 4.6})
+        without, with_sparge = kettle_brew(also=[fill]), kettle_brew(also=[fill, sparge])
+        pages = [self.page(brew, recipe=recipe_file()) for brew in (without, with_sparge)]
+        self.assertEqual(self.section(pages[0], "Targets"), self.section(pages[1], "Targets"))
+        liquor = [self.section(page, "Liquor") for page in pages]
+        self.assertIn("Brewed Not logged Not recorded HLT filled with 15.0 gal at HLT water prep", liquor[0])
+        self.assertEqual(liquor[1], liquor[0].replace(
+            "Not recorded HLT filled", "5.4 gal HLT 10.0 → 4.6 gal, 2:50 (9:50 PM) HLT filled"))
+        records = [history_record(self.sheet(brew, recipe=recipe_file())) for brew in (without, with_sparge)]
+        self.assertEqual(records[0], records[1])
+        self.assertEqual([round(records[0]["figures"][key]["value"], 2) for key in
+                          ("mash_efficiency", "brewhouse_efficiency", "boil_off")], [74.69, 67.95, 1.28])
 
     def test_every_figure_that_cannot_be_worked_out_says_why(self):
         sugary = recipe_file(MALT + fermentable("Corn Sugar", 3, "1.046", "Sugar"))

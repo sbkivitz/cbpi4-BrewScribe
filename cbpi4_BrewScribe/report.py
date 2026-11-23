@@ -18,9 +18,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .report_data import (
     BEERSMITH_START_RATING, BOIL_STAGES, KNOCK_OUT_STAGES, LATE_AFTER_BOIL_MINUTES, LEAVE_OUT_BEERSMITH_STARTING_VALUES,
-    LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES, MASHED, NO_STAGE, OLD_STAGES, STAGES, STEP_GAP_SECONDS,
-    Sheet, build, date_text, degrees, duration, hm, minutes, number, span, starting_gravities, text, trim, weekday_text,
+    LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES, MASHED, NO_STAGE, SHOWN_WITH_READINGS, SPARGE_WATER,
+    STAGES, STEP_GAP_SECONDS, Sheet, build, date_text, degrees, duration, hm, minutes, number, span, sparge_levels,
+    starting_gravities, text, trim, weekday_text,
 )
+from .reminder_readings import number_text, reading_number
 from .time_of_day import DEFAULT_CLOCK_FORMAT, TWENTY_FOUR_HOUR, clock_text, read_clock_format
 
 FONT_FACES = (
@@ -105,6 +107,14 @@ def pair(values, places) -> str:
     """The first and last of several values, "5.39 → 4.99"; one value on its own."""
     shown = [f"{value:.{places}f}" for value in values]
     return shown[0] if len(shown) == 1 else f"{shown[0]}{AR}{shown[-1]}"
+
+
+def as_saved(*values) -> list[str]:
+    """Numbers as BrewScribe's page writes them, never rounded, each with as many decimals as the longest and at least
+    one, so a difference adds up on paper: 5.4, 10.0 and 4.6, or 5.65, 10.25 and 4.60."""
+    places = max([1] + [len(number_text(value).partition(".")[2]) for value in values
+                        if "e" not in number_text(value)])
+    return [reading_number(value, places) for value in values]
 
 
 def unit(value, places, word) -> str:
@@ -1237,8 +1247,10 @@ class Page:
         mashing = [step for step in sheet.steps if boil is None or step.start < boil.start]
         mash_step = next((step for step in mashing if step.is_mash_in), None) or next(iter(mashing), None)
         mash_vessel = mash_step.vessel_name if mash_step else ""
+        # A Sparge water volume is what went from the HLT into the mash tun, never what a vessel held.
         measured = next((reading for reading in sheet.readings
-                         if reading.kind == "volume" and mash_vessel and reading.vessel == mash_vessel), None)
+                         if reading.kind == "volume" and mash_vessel and reading.vessel == mash_vessel
+                         and reading.stage != SPARGE_WATER), None)
         first = recipe["mash_steps"][0] if recipe and recipe["mash_steps"] else None
         planned_volume = None
         if first is None:
@@ -1291,11 +1303,12 @@ class Page:
                            f"for {span(sparge_step.hit, until)} in step {sparge_step.n}")
         else:
             sparge_temp = none("Not logged")
+        sparged = sheet.stage_readings(SPARGE_WATER, "volume")
         rows = [
             ("Mash liquor", "strike water", planned_temp, planned_html),
             (None, None, temp, volume_html),
             ("Sparge liquor", "", sparge_planned_temp, sparge_volume),
-            (None, None, sparge_temp, none("Not recorded")),
+            (None, None, sparge_temp, self.sparge_water(sparged[-1]) if sparged else none("Not recorded")),
         ]
         body = []
         for name, sub, temperature, volume in rows:
@@ -1308,6 +1321,16 @@ class Page:
                  'Planned or brewed</span></th><th scope="col">Temperature</th><th scope="col" class="n">Volume</th>'
                  f'</tr></thead><tbody>{"".join(body[:2])}</tbody><tbody>{"".join(body[2:])}</tbody></table>')
         return box("Liquor", f'{self.water_band()}{table}<p class="foot">{self.liquor_foot()}</p>', cls="liquor-box")
+
+    def sparge_water(self, reading) -> str:
+        """The Sparge liquor's brewed volume: the latest Sparge water reading that stands, which is the water that went
+        from the HLT into the mash tun, with the HLT's levels before and after the sparge when it was worked out from
+        them, and when it was saved."""
+        shown = self.volume(reading.value, reading.unit)[1]
+        levels = sparge_levels(reading.entry.data)
+        value, *before_after = as_saved(reading.value, *(levels or ()))
+        line = (f"{esc(reading.vessel)} {before_after[0]}{AR}{before_after[1]} {esc(shown)}, " if levels else "")
+        return f'{value} {esc(shown)}<span class="vs">{line}{self.since(reading.t)}</span>'
 
     def liquor_foot(self) -> str:
         sheet, recipe = self.sheet, self.sheet.recipe
@@ -1492,7 +1515,7 @@ class Page:
                 groups = [group for group in sheet.groups if group["no_stage"] and group["phase"] == phase]
             else:
                 groups = [group for group in sheet.groups if not group["no_stage"] and group["key"] == key]
-                if not groups and key not in OLD_STAGES:
+                if not groups and key not in SHOWN_WITH_READINGS:
                     body.append(f'<tbody class="empty"><tr><th scope="rowgroup" class="sg">{esc(STAGES[key])}</th>'
                                 '<td colspan="5" class="nr">Nothing recorded</td></tr></tbody>')
             body.extend(self.group_rows(group) for group in groups)
@@ -1877,7 +1900,14 @@ class Page:
             if value is None:
                 reading = "A reading with no number"
             elif kind == "volume":
-                reading = f"{value:.1f} {VOLUME_UNITS.get(text(data.get('unit')), text(data.get('unit')))}"
+                word = VOLUME_UNITS.get(text(data.get('unit')), text(data.get('unit')))
+                levels = sparge_levels(data) if data.get("measurement_stage") == SPARGE_WATER else None
+                if levels:
+                    # The sparge water, with the HLT's levels before and after the sparge it was worked out from.
+                    shown, before, after = as_saved(value, *levels)
+                    reading = f"{shown} {word} ({before} → {after})"
+                else:
+                    reading = f"{value:.1f} {word}"
             elif kind == "ph":
                 reading = f"pH {value:.2f}"
             elif data.get("scale") == "sg":

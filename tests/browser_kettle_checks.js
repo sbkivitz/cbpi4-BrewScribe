@@ -9,7 +9,7 @@ const conventional = [{id: "role-hlt", name: "HLT"}, {id: "role-mash", name: "Ma
 const emptyRecipe = {basic: {name: ""}, steps: []};
 const roles = {hlt: "role-hlt", mash: "role-mash", boil: "role-bk"};
 const stages = [["strike_water", roles.hlt], ["mash_start", roles.mash], ["mash_end", roles.mash],
-  ["first_runnings", roles.boil], ["last_runnings", roles.boil], ["pre_boil", roles.boil],
+  ["sparge_water", roles.hlt], ["first_runnings", roles.boil], ["last_runnings", roles.boil], ["pre_boil", roles.boil],
   ["boil", roles.boil], ["post_boil", roles.boil], ["transfer", roles.boil]];
 const evidence = {passed: false, checks: 0, cases: [], stageMatrix: [], roleMatrix: []};
 window.brewscribeKettleEvidence = evidence;
@@ -153,10 +153,10 @@ export async function runKettleCase(name) {
         await choose(stage);
         check($("vessel").value === id && $("vessel-status").textContent.includes("only configured"),
           `Recipe-free ${stage} did not suggest its unique conventional vessel`);
-        // Named beside Total volume and on additions, the list closed until Change.
-        const name = conventional.find(vessel => vessel.id === id).name;
+        // Named beside the volume ("From HLT" at Sparge water) and on additions, the list closed until Change.
+        const name = conventional.find(vessel => vessel.id === id).name, sparge = stage === "sparge_water";
         check(!$("vessel").disabled && $("vessel-field").hidden && !$("volume-vessel").hidden &&
-          $("volume-vessel").textContent.includes(`In ${name}`) && $("addition-target").textContent.includes(`Into ${name}`),
+          $("volume-vessel").textContent.includes(`${sparge ? "From" : "In"} ${name}`) && $("addition-target").textContent.includes(`Into ${name}`),
           `${stage} didn't name ${name} beside Total volume and on additions, or showed the vessel list unasked`);
         if (index === 0) {
           $("change-vessel").click();
@@ -167,7 +167,8 @@ export async function runKettleCase(name) {
           check(!$("vessel-field").hidden && $("vessel-field").closest("#addition-form") && !$("volume-vessel").hidden &&
             document.activeElement === $("vessel"), "Change on additions didn't open the vessel list there");
         }
-        const values = {volume: String(20.125 - index)};
+        // Sparge water is worked out from the HLT's levels before and after the sparge.
+        const values = sparge ? {"level-before": String(30.125 - index), "level-after": "20"} : {volume: String(20.125 - index)};
         if (stage === "mash_start") {
           input("ph-temperature-unit", "c");
           Object.assign(values, {gravity: "12.5", ph: "5.35", "gravity-temperature": "72", "ph-temperature": "20"});

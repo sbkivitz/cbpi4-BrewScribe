@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms,
-  hopTarget, reminderRecorded, reminderStillNeeded, reminderTarget, shout, stageLink,
+  alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, canonicalUuid, craftBeerPiRoot, dismissNotice,
+  emptyAlarms, hopTarget, reminderRecorded, reminderStillNeeded, reminderTarget, shout, stageLink,
 } from "../cbpi4_BrewScribe/web/alarms.js";
 
 const stages = ["strike_water", "mash_start", "mash_end", "boil"];
@@ -15,9 +15,23 @@ test("stage links open a known stage, can put the cursor in a reading, and leave
   assert.deepEqual(stageLink("#stage=whirlpool", stages), {stage: "whirlpool", known: false, focus: ""});
   assert.deepEqual(stageLink("#stage=", stages), {stage: "", known: false, focus: ""});
   assert.deepEqual(stageLink("#now", stages), {now: true});
-  for (const own of ["", "#", "#ph", "#composer", "#history-heading", "#nowhere", "#mystage=boil"]) {
+  for (const own of ["", "#", "#ph", "#composer", "#history-heading", "#nowhere", "#mystage=boil", "#pastry", "#brewery"]) {
     assert.equal(stageLink(own, stages), null, own);
   }
+});
+
+test("#past opens Past brews, and #brew= one brew by its ID in any spelling, written as the server writes it", () => {
+  const id = "9f2c41d0-1b2c-4d3e-8f40-5a6b7c8d9e0f";
+  assert.deepEqual(stageLink("#past", stages), {past: true});
+  for (const spelling of [id, id.toUpperCase(), id.replaceAll("-", ""), `{${id}}`, `urn:uuid:${id}`,
+    `URN:UUID:${id.toUpperCase()}`, `%7B${id}%7D`, ` ${id} `]) {
+    assert.deepEqual(stageLink(`#brew=${spelling}`, stages), {brew: id}, spelling);
+  }
+  assert.deepEqual(stageLink(`#brew=${id}&focus=ph`, stages), {brew: id});
+  for (const malformed of ["", "today", id.slice(0, -1), `${id}0`, id.replace("9", "g"), `${id}-extra`, "{}"]) {
+    assert.deepEqual(stageLink(`#brew=${malformed}`, stages), {brew: ""}, malformed);
+  }
+  assert.equal(canonicalUuid(null), "");
 });
 
 test("Brew Day and /ws are found from the server's hints, and BrewScribe on its own has neither", () => {
