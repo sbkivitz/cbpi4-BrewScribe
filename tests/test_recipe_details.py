@@ -4,13 +4,14 @@ BeerSmith's fermentation and packaging plan, BeerSmith's notes and tasting under
 profile's numbers and BeerSmith's measured values in About this record, and the printed sheet's boxes for what's
 measured after brew day. Every recipe file here is made up inside the test."""
 
+import codecs
 import html
 import json
 import re
 import unittest
 from unittest.mock import patch
 
-from cbpi4_BrewScribe.beerxml import read_recipe
+from cbpi4_BrewScribe.beerxml import MAX_BYTES, read_recipe, recipe_names
 
 from test_brew_history import cells, kettle_brew
 from test_report_rendering import RECIPE, Brew, Markup, SheetTestCase, ramp, words
@@ -299,6 +300,68 @@ class RecipeFileReadingTests(unittest.TestCase):
                              [RECIPE])
         self.assertEqual(recipe["notes"], "First line\nsecond line\n\nafter a gap\nlast line")
         self.assertEqual(recipe["brewer"], "Example Brewer")
+
+
+class RecipeFileCharacterTests(unittest.TestCase):
+    """A recipe file is read whatever encoding its characters turn out to be in, and its recipe is found by name the
+    way CraftBeerPi compares recipe names. A file too big, or with a document type or entity, is never read."""
+
+    # "Kölsch" as Windows-1252 and Latin-1 write it, with ö as the single byte F6.
+    KOLSCH = b"<RECIPE><NAME>K\xf6lsch</NAME><EST_OG>1.048 SG</EST_OG></RECIPE>"
+
+    @staticmethod
+    def file(recipes, encoding=None):
+        """A recipe file holding recipes' bytes as they are, declaring encoding if one is given."""
+        declaration = b"" if encoding is None else f'<?xml version="1.0" encoding="{encoding}"?>'.encode("ascii")
+        return declaration + b"<RECIPES>" + recipes + b"</RECIPES>"
+
+    def test_a_name_saved_in_windows_1252_is_read_whatever_the_file_declares_and_matched_as_craftbeerpi_does(self):
+        cases = (("UTF-8 declared", self.file(self.KOLSCH, "UTF-8")), ("nothing declared", self.file(self.KOLSCH)),
+                 ("after a UTF-8 byte order mark", codecs.BOM_UTF8 + self.file(self.KOLSCH)))
+        for case, data in cases:
+            with self.subTest(case=case):
+                self.assertEqual(recipe_names(data), ["Kölsch"])
+                for name in ("Kölsch", "Kolsch", "KÖLSCH", "  kölsch "):
+                    self.assertEqual(read_recipe(data, [name])["og"], 1.048, name)
+                self.assertIsNone(read_recipe(data, ["Kolsch Ale"]))
+
+    def test_a_file_in_the_encoding_it_declares_reads_as_before(self):
+        step = (b"<MASH><MASH_STEPS><MASH_STEP><NAME>Rest</NAME><DISPLAY_STEP_TEMP>152 \xb0F</DISPLAY_STEP_TEMP>"
+                b"</MASH_STEP></MASH_STEPS></MASH>")
+        recipe = read_recipe(self.file(self.KOLSCH.replace(b"</RECIPE>", step + b"</RECIPE>"), "ISO-8859-1"),
+                             ["Kölsch"])
+        self.assertEqual((recipe["name"], recipe["mash_steps"][0]["display_step_temp"]), ("Kölsch", (152.0, "f")))
+
+    def test_bytes_windows_1252_leaves_undefined_are_read_as_latin_1(self):
+        for byte in (0x81, 0x8D, 0x8F, 0x90, 0x9D):
+            with self.subTest(byte=hex(byte)):
+                odd = self.KOLSCH.replace(b"</RECIPE>", b"<NOTES>Odd " + bytes([byte]) + b"</NOTES></RECIPE>")
+                recipe = read_recipe(self.file(odd, "UTF-8"), ["Kolsch"])
+                self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Odd " + chr(byte)))
+
+    def test_a_name_exactly_the_same_comes_before_one_the_same_but_for_accents_case_or_spaces(self):
+        data = self.file("<RECIPE><NAME>Kolsch</NAME><EST_OG>1.044</EST_OG></RECIPE>"
+                         "<RECIPE><NAME>Kölsch</NAME><EST_OG>1.048</EST_OG></RECIPE>".encode("utf-8"), "UTF-8")
+        self.assertEqual([read_recipe(data, [name])["og"] for name in ("Kölsch", "Kolsch", "KOLSCH")],
+                         [1.048, 1.044, 1.044])
+
+    def test_a_file_with_a_document_type_or_entity_or_over_the_size_limit_is_never_read(self):
+        hostile = '<!DOCTYPE R [<!ENTITY e "x">]><RECIPES><RECIPE><NAME>A&e;</NAME></RECIPE></RECIPES>'
+        files = {encoding: f'<?xml version="1.0" encoding="{encoding}"?>{hostile}'.encode(encoding)
+                 for encoding in ("UTF-8", "ISO-8859-1", "UTF-16")}
+        # UTF-7 can write < as +ADw-, so a check of the bytes alone never sees the document type.
+        files["UTF-7"] = b'<?xml version="1.0" encoding="UTF-7"?>' + hostile.replace("<!", "+ADw-!").encode("ascii")
+        # Only the fallback reads this one: it declares UTF-8 but holds Windows-1252's ö.
+        self.assertEqual(recipe_names(self.file(self.KOLSCH, "UTF-8")), ["Kölsch"])
+        files["fallback"] = b'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE RECIPES>' + self.file(self.KOLSCH)
+        for case, data in files.items():
+            with self.subTest(case=case):
+                self.assertEqual(recipe_names(data), [])
+                self.assertIsNone(read_recipe(data, ["A", "Ax", "Kölsch"]))
+        # Up to 2 MB is read; a byte more isn't.
+        data = self.file(self.KOLSCH, "UTF-8")
+        data += b" " * (MAX_BYTES - len(data))
+        self.assertEqual((recipe_names(data), recipe_names(data + b" ")), (["Kölsch"], []))
 
 
 class HeaderTests(RecipeDetailsTestCase):

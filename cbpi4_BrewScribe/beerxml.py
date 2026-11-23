@@ -3,6 +3,9 @@
 BeerXML stores volumes in litres, weights in kilograms and temperatures in °C. BeerSmith also writes DISPLAY_*
 fields in the brewer's own units ("23.00 gal", "134.6 F"); those are used where the sheet quotes the file.
 
+A file is read even when its characters aren't in the encoding it declares, and its recipe is found by name the way
+CraftBeerPi compares recipe names, ignoring accents, letter case and spacing (recipe_key).
+
 Besides the plan, the report shows the recipe's style, yeasts, water profiles, equipment profile and the values
 BeerSmith saves once a brew of the recipe is measured. It also reads the brewer and assistant brewer, the recipe's
 notes and tasting, BeerSmith's fermentation stages, ageing and carbonation, and its calories. FORCED_CARBONATION isn't
@@ -11,8 +14,10 @@ read: BeerSmith writes it TRUE for bottled beer.
 
 from __future__ import annotations
 
+import codecs
 import math
 import re
+import unicodedata
 import xml.etree.ElementTree as ElementTree
 from typing import Iterable, Optional
 
@@ -70,28 +75,99 @@ def _temperature(text) -> Optional[tuple[float, str]]:
 
 
 def recipe_elements(data) -> list:
-    """Every RECIPE in the file, or none when the file is too big, isn't BeerXML or can't be read."""
+    """Every RECIPE in the file, or none when the file is too big, has a document type or entity declaration, or isn't
+    XML however it's read (_texts)."""
     if not isinstance(data, (bytes, bytearray)) or len(data) > MAX_BYTES:
         return []
-    # A recipe file never needs a document type or entities; refusing them keeps expansion attacks out.
+    data = bytes(data)
+    # A recipe file never needs a document type or entities; refusing them keeps expansion attacks out. The bytes are
+    # checked, and so is the text of each way they're read, since an encoding such as UTF-16 hides the words from a
+    # check of the bytes.
     if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         return []
-    try:
-        root = ElementTree.fromstring(bytes(data))
-    except Exception:  # A broken or hostile file is simply not a recipe; every parser failure means the same.
-        return []
-    return [root] if root.tag == "RECIPE" else list(root.iter("RECIPE"))
+    for text in _texts(data):
+        if "<!DOCTYPE" in text or "<!ENTITY" in text:
+            return []
+        try:
+            root = ElementTree.fromstring(text)
+        except Exception:  # A broken or hostile file is simply not a recipe; every parser failure means the same.
+            continue
+        return [root] if root.tag == "RECIPE" else list(root.iter("RECIPE"))
+    return []
+
+
+# Byte order marks, longest first, and the encodings they mark.
+_BOMS = ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"), (codecs.BOM_UTF8, "utf-8-sig"),
+         (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
+_DECLARED = re.compile(rb"""<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z][A-Za-z0-9._-]*)["']""")
+
+
+def _declared_encoding(data: bytes) -> str:
+    """The encoding a file says it's in: by its byte order mark, by the way UTF-16 starts its XML declaration without
+    one, else by the declaration's encoding; UTF-8 when it says nothing."""
+    for mark, encoding in _BOMS:
+        if data.startswith(mark):
+            return encoding
+    if data.startswith(b"<\x00?\x00"):
+        return "utf-16-le"
+    if data.startswith(b"\x00<\x00?"):
+        return "utf-16-be"
+    declared = _DECLARED.match(data)
+    return declared.group(1).decode("ascii") if declared else "utf-8"
+
+
+def _texts(data: bytes):
+    """The file's text, each way it can be read, in the order tried: as the file says it's written, then UTF-8, then
+    Windows-1252, then Latin-1, which reads any bytes. A program that saved a name with an accent in Windows-1252 may
+    still have declared UTF-8. A way that can't read the bytes is skipped, as is one already tried. The parser takes
+    the text as it is, whatever encoding its declaration names."""
+    tried = set()
+    for encoding in (_declared_encoding(data), "utf-8-sig", "cp1252", "latin-1"):
+        try:
+            name = codecs.lookup(encoding).name
+        except LookupError:
+            continue
+        # UTF-8 is read with a byte order mark allowed. A one-byte encoding would read the mark as text, so it reads
+        # what follows the mark.
+        name = "utf-8-sig" if name == "utf-8" else name
+        if name in tried:
+            continue
+        tried.add(name)
+        body = data
+        if name in ("cp1252", "iso8859-1") and data.startswith(codecs.BOM_UTF8):
+            body = data[len(codecs.BOM_UTF8):]
+        try:
+            text = body.decode(name)
+        except (LookupError, ValueError):  # Not an encoding for text, or one these bytes aren't in.
+            continue
+        yield text
 
 
 def recipe_names(data) -> list[str]:
     return [name for name in (_text(recipe, "NAME") for recipe in recipe_elements(data)) if name]
 
 
+def recipe_key(name: str) -> str:
+    """A recipe name in the form CraftBeerPi compares names in: its accents and other combining marks dropped, letters
+    casefolded, and each run of spaces one space, trimmed. "  KÖLSCH " and "Kolsch" are the same recipe."""
+    decomposed = unicodedata.normalize("NFKD", name)
+    bare = "".join(character for character in decomposed if not unicodedata.combining(character))
+    return " ".join(bare.casefold().split())
+
+
 def read_recipe(data, names: Iterable[str]) -> Optional[dict]:
-    """The planned values of the recipe whose NAME is one of names, or None when no recipe in the file matches."""
+    """The planned values of the file's recipe for names, CraftBeerPi's names for the brew's recipe, or None when no
+    recipe in the file is theirs. A NAME the same as one of names comes first, then one that's the same by recipe_key,
+    each in the file's order: exact first matters only when the file has two names that differ by accents, letter case
+    or spaces alone."""
     wanted = {name.strip() for name in names if isinstance(name, str) and name.strip()}
-    for recipe in recipe_elements(data):
+    recipes = recipe_elements(data) if wanted else []
+    for recipe in recipes:
         if _text(recipe, "NAME") in wanted:
+            return _facts(recipe)
+    keys = {recipe_key(name) for name in wanted} - {""}
+    for recipe in recipes:
+        if recipe_key(_text(recipe, "NAME")) in keys:
             return _facts(recipe)
     return None
 
@@ -105,6 +181,11 @@ def _volume(recipe, tag, display_tag) -> Optional[float]:
 
 def _within(value, low, high) -> Optional[float]:
     return value if value is not None and low <= value <= high else None
+
+
+def _ph(value) -> Optional[float]:
+    """A pH the file gives, above 0 and at most 14; anything else is None."""
+    return value if value is not None and 0 < value <= 14 else None
 
 
 def _fermentable(item) -> dict:
@@ -202,7 +283,7 @@ def _water(item) -> dict:
         "name": _text(item, "NAME"),
         "litres": litres if litres is not None and litres > 0 else None,
         "ions": ions,
-        "ph": ph if ph is not None and 0 < ph <= 14 else None,
+        "ph": _ph(ph),
     }
 
 
@@ -361,7 +442,7 @@ def _facts(recipe) -> dict:
         "colour_text": _text(recipe, "EST_COLOR"),
         "ibu": leading(_text(recipe, "IBU"))[0],
         "ibu_method": _text(recipe, "IBU_METHOD"),
-        "mash_ph": _number(_text(mash, "PH")),
+        "mash_ph": _ph(_number(_text(mash, "PH"))),
         "sparge_temp_c": _number(_text(mash, "SPARGE_TEMP")),
         "mash_steps": steps,
         "sparge_step": sparge,

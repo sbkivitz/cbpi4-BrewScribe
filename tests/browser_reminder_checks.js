@@ -171,11 +171,24 @@ export async function runBrewDayReadingChecks() {
         `${early}: Mash Tun /#stage=mash_start&focus=ph,${late}: Mash Tun /#stage=mash_end&focus=ph`,
       `Brew Day wasn't offered both reminders at the mash: ${JSON.stringify(answer)}`);
     // Brew Day draws its pH box with what this page shows beside its own: the recipe's target, and the usual range.
+    // With no recipe file, the target is the mash_ph_target of CraftBeerPi's recipe.
     const boxes = answer.reminders.map(item => item.readings[0]);
     check($("ph-usual-range").textContent === `recipe target ${boxes[0].target}` && boxes.every(box => box.target === 5.4) &&
       boxes.map(box => box.sample_temperature).join() === "optional,asked" &&
       boxes.every(box => box.sample_usual?.min === 50 && box.sample_usual?.max === 95),
       `Brew Day's pH boxes ${JSON.stringify(boxes)} don't match the page's "${$("ph-usual-range").textContent}"`);
+    // A recipe file whose mash pH is 5.2 comes first, on this page and in Brew Day's box. No copy was kept when the brew
+    // started, so it's CraftBeerPi's current file, which has the brew's recipe.
+    const written = await fetch("/__tests__/recipe-file", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({xml: `<RECIPES><RECIPE><NAME>${recipe.basic.name}</NAME><MASH><PH>5.2000000</PH></MASH>` +
+        "</RECIPE></RECIPES>"})});
+    check(written.ok, "Private recipe file fixture failed");
+    window.dispatchEvent(new Event("online"));
+    await wait(async () => (await state()).recipePlans[dayId]?.mash_ph === 5.2 &&
+      $("ph-usual-range").textContent === "recipe target 5.2", "The recipe file's mash pH didn't become the page's pH target");
+    const fromFile = (await readings()).body.reminders.map(item => item.readings[0].target);
+    check(fromFile.every(target => target === 5.2),
+      `Brew Day's pH boxes have targets ${JSON.stringify(fromFile)} where the page shows "${$("ph-usual-range").textContent}"`);
 
     // RECORD on the reminder, as the brewer does on this page, then the same reading from Brew Day. Both end in 0, as
     // readings from a box that steps from 5.40 often do, and both are written with 2 decimals wherever they're read.

@@ -778,8 +778,8 @@ class Page:
         return self.cell("Original gravity", planned, brewed, diff, source, more=into)
 
     def ph_cell(self) -> str:
-        sheet, recipe = self.sheet, self.sheet.recipe or {}
-        target = recipe.get("mash_ph")
+        sheet = self.sheet
+        target = sheet.mash_ph_target
         planned = f"{target:.2f}" if target is not None else none("Not in the recipe file")
         readings = [reading for reading in sheet.readings
                     if reading.kind == "ph" and reading.stage in {"mash_start", "mash", "mash_end"}]

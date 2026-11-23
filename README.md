@@ -559,10 +559,11 @@ new ones use the new setting. BrewScribe never converts a recorded number.
 
 Every time of day BrewScribe shows, on its page and in the report, follows
 CraftBeerPi's `CLOCK_FORMAT` setting: "12-hour" shows "2:41 PM" and "7:00 AM",
-and "24-hour" shows "14:41" and "07:00". On a CraftBeerPi without the setting,
-or with a value BrewScribe doesn't know, times are 24-hour. The 12-hour form
-always uses AM and PM, whatever language your browser or CraftBeerPi's
-computer is set to.
+and "24-hour" shows "14:41" and "07:00". BrewScribe reads the setting as
+CraftBeerPi does: only exactly "12-hour" gives 12-hour times, so any other
+value, even "12-HOUR", and a CraftBeerPi without the setting give 24-hour
+times. The 12-hour form always uses AM and PM, whatever language your browser
+or CraftBeerPi's computer is set to.
 
 A change of the setting reaches the page the next time it checks with
 BrewScribe's server, normally within 15 seconds, without a reload. Offline, and
@@ -619,6 +620,28 @@ the dates, the gravity when racking, and the taste score and notes. A style
 BeerSmith calls just "Style" is its placeholder for no style, so the report
 says the style isn't named and leaves out the placeholder's ranges.
 
+A recipe in the file is the brew's when its name is the one CraftBeerPi has
+for the recipe, ignoring accents, letter case and extra spaces: "Kölsch" in
+the file matches "Kolsch" or "KÖLSCH " in CraftBeerPi. When two recipes in
+the file have names that differ only in those ways, the one whose name is
+exactly the same wins. A file is read even when its characters aren't in the
+encoding it declares, as when a program saves "ö" in Windows' own encoding in
+a file that says it's UTF-8. BrewScribe still doesn't read a file over 2 MB,
+or one with a document type or entity declaration (`<!DOCTYPE`,
+`<!ENTITY`), which no recipe file needs.
+
+The file's mash pH, the pH in BeerSmith's mash profile, is the pH you aim for
+everywhere. The report prints it as the planned mash pH, BrewScribe's page
+shows it beside its pH box in the mash ("recipe target 5.2"), and Brew Day's
+pH box shows it too. All three take it from the same file as the report's
+other planned values, and only when it's a number above 0 and up to 14. When
+the file gives none, they use the `mash_ph_target` of CraftBeerPi's recipe
+(see the next section): the recipe the brew follows, else the one CraftBeerPi
+has loaded. The report, made later, takes the recipe the brew followed, else
+the last one CraftBeerPi had loaded during the brew. With neither, the page
+says where most mashes land ("most mashes 5.3–5.5"), Brew Day's box shows no
+target, and the report's planned mash pH reads "Not in the recipe file".
+
 ### Recipe water and grist values (optional)
 
 A recipe in CraftBeerPi can carry planned water and grist values in its basic
@@ -648,7 +671,8 @@ isn't accepted, because US and imperial gallons differ). Weights take `kg`,
 instead of the amounts. BrewScribe works out the water-to-grist ratio from
 the mash water only, and the chloride-to-sulfate ratio from the two ion
 concentrations. A missing or invalid value gets a short explanation, never a
-guess.
+guess. A mash pH in the recipe file comes before `mash_ph_target` (see The
+recipe file).
 
 ## Data and privacy
 
@@ -970,8 +994,9 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   client-chosen UUID `day_id` and a `started_at` time with a time zone.
 - `GET /api/days/{day_id}?after_sequence=N`: a brew and its entries received
   after sequence `N`. For a brew that isn't finished, `recipe_plan` gives its
-  recipe file's planned OG (`og`, or `null`) and whether its equipment profile
-  adds top-up water (`top_up`), from the copy kept when the brew started or
+  recipe file's planned OG (`og`, or `null`), whether its equipment profile
+  adds top-up water (`top_up`), and its mash pH (`mash_ph`, a number above 0
+  and up to 14, or `null`), from the copy kept when the brew started or
   CraftBeerPi's current file with the same recipe; it's `null` with no recipe
   file for the brew.
 - `POST /api/days/{day_id}/entries`: save 1 to 200 entries at once.
@@ -1000,7 +1025,7 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   `/api/reminder` and `/api/temperature-status`: what BrewScribe knows about
   CraftBeerPi and the server. `/api/settings` gives CraftBeerPi's
   `temperature_unit` (`c` or `f`) and its `clock_format`, `12-hour` or
-  `24-hour` (`24-hour` when CraftBeerPi has no clock setting).
+  `24-hour` (`24-hour` unless CraftBeerPi's setting is exactly `12-hour`).
 - `GET /api/brew-day/readings`: the reminders whose reading Brew Day's pop-up
   can save here: CraftBeerPi's `Check mash pH` (Early mash) and `BrewScribe:
   Check mash pH before mash-out` (End of mash). `log` is the open brew
@@ -1016,10 +1041,11 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   `optional` otherwise; either way a temperature is taken, never needed.
   `sample_usual` is the range of cooled sample temperatures BrewScribe's page
   takes without asking you to check them, as `min` and `max` in
-  `temperature_unit` (`null` without a unit). `target` is the recipe's mash pH
-  target, which the page shows beside its pH box, or `null`. `saved` is the
-  reading standing in that stage now (`entry_id`, `value`, `text` and
-  `occurred_at`) or `null`.
+  `temperature_unit` (`null` without a unit). `target` is the brew's mash pH
+  target, which the page shows beside its pH box: the recipe file's mash pH
+  (`mash_ph` in `recipe_plan`), else the `mash_ph_target` of CraftBeerPi's
+  recipe, else `null`. `saved` is the reading standing in that stage now
+  (`entry_id`, `value`, `text` and `occurred_at`) or `null`.
 - `POST /api/brew-day/readings`: save one, with `entry_id` (a UUID chosen by
   the client), `day_id` (the open brew's), `title` (the reminder's), `kind`
   (`ph`), `value`, and optionally `temperature` with `temperature_unit`.

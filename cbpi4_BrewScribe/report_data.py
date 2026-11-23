@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .beerxml import KILOGRAMS, LITRES, leading, read_recipe, recipe_names
+from .recipe_reference import mash_ph_target
 from .store import HISTORY_KIND, superseded_entries
 
 # Long quiet stretches are left out of the graphs and drawn hatched. False draws the whole log on one scale.
@@ -190,6 +191,20 @@ def observed_recipe_names(entries) -> list[str]:
             if isinstance(name, str) and name.strip() and name.strip() not in names:
                 names.append(name.strip())
     return names
+
+
+def logged_recipe(entries) -> Optional[dict]:
+    """The CraftBeerPi recipe a brew's targets come from, as BrewScribe's page and Brew Day take it while the brew is
+    open: the recipe the log's latest recipe link confirmed, while it has one, else the latest recipe CraftBeerPi showed
+    the log. None when the log saw no recipe. entries are in the order they were saved."""
+    link = observed = None
+    for entry in entries:
+        event = entry.data.get("event") if entry.kind == "step" and isinstance(entry.data, dict) else None
+        if event in ("recipe_link_confirmed", "recipe_link_removed"):
+            link = entry.data.get("recipe")
+        elif event == "recipe_observed":
+            observed = entry.data.get("recipe")
+    return link if isinstance(link, dict) else observed if isinstance(observed, dict) else None
 
 
 def starting_gravities(measured) -> bool:
@@ -406,6 +421,8 @@ class Sheet:
         self.volume_unit = self._volume_unit()
         self.recipe_names = self._observed_recipe_names()
         self.recipe = read_recipe(recipe_xml, self.recipe_names) if recipe_xml else None
+        # The planned mash pH, as the page and Brew Day showed the target while the brew was open.
+        self.mash_ph_target = mash_ph_target((self.recipe or {}).get("mash_ph"), logged_recipe(self.entries))
         self.recipe_origin = recipe_origin if recipe_xml else None
         self.recipe_file_given = bool(recipe_xml)
         self.recipe_file_readable = bool(recipe_xml) and bool(recipe_names(recipe_xml))

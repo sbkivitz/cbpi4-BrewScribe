@@ -389,7 +389,9 @@ the fields for direct entry.
 
 Empty boxes stay empty: no example numbers that could pass for readings. A
 usual range goes in the label instead ("pH · most mashes 5.3–5.5", Bru'n
-Water's figure), and "Last saved here: 5.42, 2:28 PM" sits above the boxes.
+Water's figure), or the brew's own target when it has one ("pH · recipe
+target 5.2", the recipe file's mash pH, else CraftBeerPi's recipe's
+`mash_ph_target`), and "Last saved here: 5.42, 2:28 PM" sits above the boxes.
 At Final volume / transfer the Gravity label carries the recipe's planned OG
 ("planned OG 1.049"), a muted line under it says to take the OG from the
 cooled wort going into the fermenter, and once an OG is saved, Last saved here

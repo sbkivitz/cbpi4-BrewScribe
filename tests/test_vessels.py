@@ -56,9 +56,9 @@ class VesselTests(unittest.TestCase):
             self.assertEqual(caught.exception.status, status)
 
     def test_clock_setting_is_12_or_24_hour_and_24_hour_unless_craftbeerpi_says_otherwise(self):
-        for clock, expected in (("12-hour", "12-hour"), ("24-hour", "24-hour"), ("12-HOUR", "12-hour"),
-                                ("24-Hour", "24-hour"), (None, "24-hour"), ("", "24-hour"), ("12h", "24-hour"),
-                                ("noon", "24-hour"), (12, "24-hour")):
+        for clock, expected in (("12-hour", "12-hour"), ("24-hour", "24-hour"), ("12-HOUR", "24-hour"),
+                                ("24-Hour", "24-hour"), (" 12-hour", "24-hour"), (None, "24-hour"), ("", "24-hour"),
+                                ("12h", "24-hour"), ("noon", "24-hour"), (12, "24-hour")):
             with self.subTest(clock=clock):
                 self.service.settings = lambda clock=clock: {"temperature_unit": "f", "clock_format": clock}
                 self.assertEqual(self.service.handle("GET", "/api/settings")[1],
@@ -81,7 +81,7 @@ class VesselTests(unittest.TestCase):
         host = ReadOnlyCraftBeerPi("http://127.0.0.1:8010")
         missing = object()
         for clock, expected in (({"value": "12-hour"}, "12-hour"), ({"value": "24-hour"}, "24-hour"),
-                                ({"value": "12-HOUR"}, "12-hour"), (missing, "24-hour"), ({}, "24-hour"),
+                                ({"value": "12-HOUR"}, "24-hour"), (missing, "24-hour"), ({}, "24-hour"),
                                 ({"value": None}, "24-hour"), ({"value": "13-hour"}, "24-hour"),
                                 ("12-hour", "24-hour")):
             config = {"TEMP_UNIT": {"value": "F"}, **({} if clock is missing else {"CLOCK_FORMAT": clock})}

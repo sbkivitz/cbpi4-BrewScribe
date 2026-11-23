@@ -209,7 +209,7 @@ class ServiceTests(unittest.TestCase):
         for settings, expected in (
             (lambda: {"temperature_unit": "f", "clock_format": "12-hour"}, "12-hour"),
             (lambda: {"temperature_unit": "f", "clock_format": "24-hour"}, "24-hour"),
-            (lambda: {"temperature_unit": "f"}, "24-hour"), (lambda: {"clock_format": "12-Hour"}, "12-hour"),
+            (lambda: {"temperature_unit": "f"}, "24-hour"), (lambda: {"clock_format": "12-Hour"}, "24-hour"),
             (lambda: {"temperature_unit": "f", "clock_format": "noon"}, "24-hour"), (None, "24-hour"),
         ):
             self.service.settings = settings

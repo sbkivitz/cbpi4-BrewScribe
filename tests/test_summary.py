@@ -1,4 +1,5 @@
 import csv
+import html
 import io
 import json
 import os
@@ -690,8 +691,8 @@ class SummaryTests(unittest.TestCase):
         self.assertRegex(twenty_four.path.name, rf"^{re.escape(named)}-24-hour-tz-[a-f0-9]{{64}}\.zip$")
         self.assertEqual(self.summaries.download(self.day_id, clock_format="24-hour").path.name,
                          f"{named}-24-hour.zip")
-        # The setting is read whatever its case; none, or one BrewScribe doesn't know, is 24-hour.
-        for setting, kept in (("12-HOUR", twelve), (None, twenty_four), ("13-hour", twenty_four)):
+        # Only exactly "12-hour" is 12-hour, as CraftBeerPi reads it; none, or any other value, is 24-hour.
+        for setting, kept in (("12-HOUR", twenty_four), (None, twenty_four), ("13-hour", twenty_four)):
             self.assertEqual(self.summaries.download(self.day_id, zone, setting).path, kept.path)
         self.assertEqual(self.summaries.download(self.day_id, zone).path, twenty_four.path)
         # Only the report's times of day change: the download's name and its data files don't.
@@ -808,12 +809,13 @@ class RecipeSnapshotTests(unittest.TestCase):
         self.assertFalse(self.kept(day.day_id).exists())
         self.assertEqual(list(self.kept(day.day_id).parent.iterdir()), [])
 
-    def test_an_open_brews_snapshot_carries_the_planned_og_from_the_file_its_report_uses(self):
-        def recipe(name, og, top_up):
+    def test_an_open_brews_snapshot_carries_the_plan_from_the_file_its_report_uses(self):
+        def recipe(name, og, top_up, mash_ph=None):
+            mash = "" if mash_ph is None else f"<MASH><PH>{mash_ph}</PH></MASH>"
             return (f"<RECIPES><RECIPE><NAME>{name}</NAME><EST_OG>{og}</EST_OG><EQUIPMENT><TOP_UP_WATER>{top_up}"
-                    "</TOP_UP_WATER></EQUIPMENT></RECIPE></RECIPES>").encode()
+                    f"</TOP_UP_WATER></EQUIPMENT>{mash}</RECIPE></RECIPES>").encode()
 
-        self.upload.write_bytes(recipe("First recipe", "1.022 SG", "0.0000000"))
+        self.upload.write_bytes(recipe("First recipe", "1.022 SG", "0.0000000", "5.2000000"))
         service = BrewDayService(self.store, self.summaries)
         day = self.start()
 
@@ -823,15 +825,21 @@ class RecipeSnapshotTests(unittest.TestCase):
         # Until the brew follows a recipe, no recipe in the file is the brew's
         self.assertIsNone(plan())
         self.store.observe_recipe({"name": "First recipe", "steps": []})
-        self.assertEqual(plan(), {"og": 1.022, "top_up": False})
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2})
         # The copy kept when the brew started counts, as for the report's targets
-        self.upload.write_bytes(recipe("First recipe", "1.0500000", "7.5708672"))
-        self.assertEqual(plan(), {"og": 1.022, "top_up": False})
+        self.upload.write_bytes(recipe("First recipe", "1.0500000", "7.5708672", "5.4"))
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2})
         self.kept(day.day_id).unlink()
-        self.assertEqual(plan(), {"og": 1.05, "top_up": True})
-        self.upload.write_bytes(recipe("First recipe", "0.990", ""))
-        self.assertEqual(plan(), {"og": None, "top_up": False})
-        self.upload.write_bytes(recipe("Second recipe", "1.050", "0"))
+        self.assertEqual(plan(), {"og": 1.05, "top_up": True, "mash_ph": 5.4})
+        # A mash pH is taken only as a number above 0 and up to 14
+        for mash_ph, taken in (("14", 14.0), (None, None), ("", None), ("0", None), ("-5.2", None), ("14.5", None),
+                               ("acid", None)):
+            with self.subTest(mash_ph=mash_ph):
+                self.upload.write_bytes(recipe("First recipe", "0.990", "", mash_ph))
+                self.assertEqual(plan(), {"og": None, "top_up": False, "mash_ph": taken})
+        self.upload.write_bytes(recipe("Second recipe", "1.050", "0", "5.2"))
+        self.assertIsNone(plan())
+        self.upload.unlink()
         self.assertIsNone(plan())
         # A file that can't be read costs the page its plan, never the brew's entries
         with patch.object(self.summaries, "recipe_plan", side_effect=OSError("private test failure")), \
@@ -842,6 +850,24 @@ class RecipeSnapshotTests(unittest.TestCase):
         self.upload.write_bytes(recipe("First recipe", "1.050", "0"))
         self.summaries.finish_day(day.day_id, "manual")
         self.assertIsNone(plan())
+
+    def test_a_recipe_file_whose_characters_arent_in_its_declared_encoding_still_plans_the_brew(self):
+        # The file declares UTF-8 but writes ö as Windows-1252 does, and CraftBeerPi calls the recipe Kolsch.
+        self.upload.write_bytes(b'<?xml version="1.0" encoding="UTF-8"?><RECIPES><RECIPE><NAME>K\xf6lsch</NAME>'
+                                b"<EST_OG>1.048 SG</EST_OG><BOIL_TIME>60</BOIL_TIME><MASH><PH>5.3</PH></MASH>"
+                                b"</RECIPE></RECIPES>")
+        service = BrewDayService(self.store, self.summaries)
+        day = self.start()
+        self.store.observe_recipe({"name": "Kolsch", "steps": []})
+        self.assertEqual(service.handle("GET", f"/api/days/{day.day_id}")[1]["recipe_plan"],
+                         {"og": 1.048, "top_up": False, "mash_ph": 5.3})
+        self.summaries.finish_day(day.day_id, "manual")
+        with zipfile.ZipFile(self.summaries.download(day.day_id).path) as bundle:
+            page = bundle.read("summary.html").decode()
+        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page.split("<body>", 1)[-1])))
+        for planned in ("Recipe Kölsch", "Original gravity Planned 1.048", "Mash pH Planned 5.30", "Boil Planned 60 min",
+                        "BrewScribe kept a copy of it when the brew started."):
+            self.assertIn(planned, text)
 
 
 if __name__ == "__main__":

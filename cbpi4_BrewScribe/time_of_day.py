@@ -2,20 +2,20 @@
 
 Only the times people read follow it: saved data, the API's stamps, the download's data files and durations never do.
 The page has the same two rules, readClockFormat and clockText in web/math.js, and a test runs both on the same moments.
-The 24-hour form, how the setting is read, and the AM and PM words whatever the host's language are BrewScribe's own
-choices, kept here and in web/math.js so they're easy to change.
+The setting is read as CraftBeerPi reads it. The 24-hour form and the AM and PM words whatever the host's language are
+BrewScribe's own choices, kept here and in web/math.js so they're easy to change.
 """
 
 TWELVE_HOUR = "12-hour"
 TWENTY_FOUR_HOUR = "24-hour"
-# With no clock setting, as on a CraftBeerPi that doesn't have one, or with one BrewScribe doesn't know.
+# With no clock setting, as on a CraftBeerPi that doesn't have one, or with any other value.
 DEFAULT_CLOCK_FORMAT = TWENTY_FOUR_HOUR
 
 
 def read_clock_format(setting) -> str:
-    """CraftBeerPi's CLOCK_FORMAT value as "12-hour" or "24-hour", whatever its case. Anything else is 24-hour."""
-    value = setting.lower() if isinstance(setting, str) else ""
-    return value if value in (TWELVE_HOUR, TWENTY_FOUR_HOUR) else DEFAULT_CLOCK_FORMAT
+    """CraftBeerPi's CLOCK_FORMAT value as "12-hour" or "24-hour", as CraftBeerPi reads it: 12-hour only for exactly
+    "12-hour", and 24-hour for anything else, "12-HOUR" or " 12-hour" too."""
+    return TWELVE_HOUR if setting == TWELVE_HOUR else DEFAULT_CLOCK_FORMAT
 
 
 def clock_text(moment, clock_format, seconds=False) -> str:

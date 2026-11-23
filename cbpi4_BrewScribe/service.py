@@ -331,8 +331,9 @@ class BrewDayService:
             return self._observe_recipe(raw, native_observation)
 
     def _recipe_plan(self, day_id):
-        """An open brew's planned OG and top-up water, which the page keeps with the brew so it shows offline too. A
-        recipe file that can't be read only costs the page its planned OG, never the brew's entries."""
+        """An open brew's plan from its recipe file: its planned OG, top-up water and mash pH, which the page keeps with
+        the brew so they show offline too, and Brew Day's pH box takes its target from. A recipe file that can't be
+        read only costs the plan, never the brew's entries."""
         try:
             return self.summaries.recipe_plan(day_id)
         except Exception:  # Every failure here means the same to the page: no plan.
@@ -466,10 +467,11 @@ class BrewDayService:
                          "reminders": [reminder_answer(title, unit) for title in READING_REMINDERS]}
         snapshot = self.store.snapshot(day.day_id)
         contexts = self._reading_contexts(snapshot, raw_recipe)
+        plan = self._recipe_plan(day.day_id)
         return 200, {
             "log": {"day_id": snapshot["day"].day_id, "name": snapshot["day"].name}, "why_not": None,
             "temperature_unit": unit,
-            "reminders": [reminder_answer(title, unit, contexts[reminder["stage"]], snapshot["entries"])
+            "reminders": [reminder_answer(title, unit, contexts[reminder["stage"]], snapshot["entries"], plan)
                           for title, reminder in READING_REMINDERS.items()],
         }
 

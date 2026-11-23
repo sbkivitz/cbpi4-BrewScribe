@@ -8,10 +8,12 @@ test("an instant's time of day is in the time zone asked for, as the clock setti
   assert.equal(timeOfDay(instant, "24-hour", {timeZone: "America/Los_Angeles"}), "14:41");
   assert.equal(timeOfDay(instant, "12-hour", {timeZone: "Asia/Kolkata", seconds: true}), "4:11:07 AM");
   assert.equal(timeOfDay(Date.parse("2026-11-22T00:05:00Z"), "24-hour", {timeZone: "UTC"}), "00:05");
-  assert.equal(timeOfDay(new Date("2026-11-22T00:05:00Z"), "12-HOUR", {timeZone: "UTC"}), "12:05 AM");
-  // With no setting, or one BrewScribe doesn't know, times are 24-hour; something that isn't a time gives none.
+  assert.equal(timeOfDay(new Date("2026-11-22T00:05:00Z"), "12-hour", {timeZone: "UTC"}), "12:05 AM");
+  // With no setting, or any value but exactly "12-hour", as CraftBeerPi reads it, times are 24-hour; something that
+  // isn't a time gives none.
   assert.equal(timeOfDay(instant, undefined, {timeZone: "UTC"}), "22:41");
   assert.equal(timeOfDay(instant, "13-hour", {timeZone: "UTC"}), "22:41");
+  assert.equal(timeOfDay(instant, "12-HOUR", {timeZone: "UTC"}), "22:41");
   for (const missing of [undefined, null, "", "not a time", NaN]) assert.equal(timeOfDay(missing, "12-hour"), "");
 });
 

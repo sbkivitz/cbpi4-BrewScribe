@@ -146,8 +146,9 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.extension.cbpi.config["TEMP_UNIT"] = "C"
         response = await self.client.get("/brewscribe/api/settings")
         self.assertEqual(await response.json(), {"temperature_unit": "c", "clock_format": "24-hour"})
-        # CraftBeerPi's clock setting, read whatever its case; one BrewScribe doesn't know is 24-hour.
-        for setting, expected in (("12-hour", "12-hour"), ("24-HOUR", "24-hour"), ("twelve", "24-hour")):
+        # CraftBeerPi's clock setting, read as CraftBeerPi reads it: only exactly "12-hour" is 12-hour.
+        for setting, expected in (("12-hour", "12-hour"), ("12-HOUR", "24-hour"), ("24-HOUR", "24-hour"),
+                                  ("twelve", "24-hour")):
             self.extension.cbpi.config["CLOCK_FORMAT"] = setting
             response = await self.client.get("/brewscribe/api/settings")
             self.assertEqual((await response.json())["clock_format"], expected, setting)

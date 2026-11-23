@@ -819,6 +819,38 @@ class RecipeTests(SheetTestCase):
         self.assertIn("Style Amber Ale", page)
         self.assertIn("Volume into the fermenter Planned 20.0 gal", page)
 
+    def test_the_planned_mash_ph_is_the_files_else_the_target_of_the_recipe_the_brew_followed(self):
+        def recipe(target):
+            return {"name": RECIPE, "steps": [], **({"reference_values": {"mash_ph_target": target}} if target else {})}
+
+        def planned(file_ph, *events):
+            """The sheet's planned mash pH, with the recipe file's MASH/PH (None for none, False for no file at all)
+            and the recipe entries CraftBeerPi and BrewScribe's page made during the brew, in order."""
+            brew = Brew()
+            for seconds, (event, target) in enumerate(events, 1):
+                brew.add("step", {"event": event, "recipe": None if target is False else recipe(target)}, seconds,
+                         "server")
+            brew.reading("ph", 5.42, 600, stage="mash_start")
+            brew.close(3600)
+            mash = b"" if file_ph is None else f"<PH>{file_ph}</PH>".encode()
+            xml = None if file_ph is False else beer_xml().replace(b"<PH>5.40</PH>", mash)
+            return re.search(r"Mash pH Planned (.+?) Brewed", words(self.page(brew, recipe=xml))).group(1)
+
+        followed, removed, observed = "recipe_link_confirmed", "recipe_link_removed", "recipe_observed"
+        cases = (
+            ("the file's", "5.20", "5.2", (followed, 5.4)),
+            ("CraftBeerPi's, without one in the file", "5.40", None, (followed, 5.4)),
+            ("CraftBeerPi's, with no file", "5.40", False, (followed, 5.4)),
+            ("CraftBeerPi's, with the file's out of reach", "5.40", "15", (followed, 5.4)),
+            ("the followed recipe's, not one loaded later", "5.40", None, (followed, 5.4), (observed, 5.6)),
+            ("the recipe CraftBeerPi had last, once the brew stopped following one", "5.60", None, (observed, 5.6),
+             (followed, 5.4), (removed, False)),
+            ("none", "Not in the recipe file", None, (followed, None)),
+        )
+        for case, shown, file_ph, *events in cases:
+            with self.subTest(case=case):
+                self.assertEqual(planned(file_ph, *events), shown)
+
 
 class EscapingTests(SheetTestCase):
     def test_every_value_from_the_brew_or_the_recipe_file_is_escaped(self):

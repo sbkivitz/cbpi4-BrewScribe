@@ -11,10 +11,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from cbpi4_BrewScribe.native_reminders import checkpoint_plan
+from cbpi4_BrewScribe.recipe_reference import mash_ph_target
 from cbpi4_BrewScribe.recipes import recipe_state
 from cbpi4_BrewScribe.reminder_readings import READINGS, READING_REMINDERS, STAGE_NAMES, reading_text
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore
+from cbpi4_BrewScribe.summary import SummaryManager
 
 WEB = Path(__file__).resolve().parents[1] / "cbpi4_BrewScribe" / "web"
 EARLY, LATE = "Check mash pH", "BrewScribe: Check mash pH before mash-out"
@@ -121,6 +123,18 @@ class ReminderReadingTests(unittest.TestCase):
         self.assertEqual(page["numbers"], written)
         self.assertEqual([reading_text("ph", value) for value in values], [f"pH {number}" for number in written])
 
+    def test_the_page_and_the_server_choose_the_same_mash_ph_target(self):
+        recipes = [None, {}, {"reference_values": None}] + [{"reference_values": {"mash_ph_target": target}}
+                                                           for target in (5.4, 5, "5.4", False)]
+        cases = [[file_ph, recipe] for file_ph in (5.2, 14, None, "5.2", True) for recipe in recipes]
+        script = ("const page = await import(process.argv[1]); console.log(JSON.stringify(JSON.parse(process.argv[2])"
+                  ".map(([filePh, recipe]) => page.mashPhTarget(filePh, recipe) ?? null)));")
+        server = [mash_ph_target(file_ph, recipe) for file_ph, recipe in cases]
+        self.assertEqual(self.node(script, (WEB / "math.js").as_uri(), json.dumps(cases)), server)
+        # The file's mash pH, else CraftBeerPi's recipe's target, else none.
+        self.assertEqual(server[:len(recipes)], [5.2] * len(recipes))
+        self.assertEqual(server[2 * len(recipes):3 * len(recipes)], [None, None, None, 5.4, 5, None, None])
+
     def test_with_no_open_log_every_reminder_is_listed_and_nothing_can_be_saved(self):
         answer = self.readings()
         self.assertEqual(answer["log"], None)
@@ -190,7 +204,7 @@ class ReminderReadingTests(unittest.TestCase):
         self.assertEqual(self.node(script, (WEB / "math.js").as_uri(), json.dumps(cases)),
                          [False, False, True, True] * 2, f"Warnings from the page's check for {cases}")
 
-    def test_target_is_the_mash_ph_target_of_the_logs_recipe(self):
+    def test_without_a_recipe_file_target_is_the_mash_ph_target_of_the_logs_recipe(self):
         def targets():
             return [item["readings"][0]["target"] for item in self.readings()["reminders"]]
 
@@ -211,6 +225,29 @@ class ReminderReadingTests(unittest.TestCase):
                 if reference is not None:
                     self.raw["basic"]["brewing_reference"] = reference
                 self.assertEqual(targets(), [target, target])
+
+    def test_target_is_the_recipe_files_mash_ph_before_craftbeerpis_target(self):
+        upload = Path(self.temp.name) / "upload" / "beer.xml"
+        upload.parent.mkdir()
+        self.service.summaries = SummaryManager(self.store, Path(self.temp.name) / "archives", recipe_file=upload)
+
+        def targets():
+            return [item["readings"][0]["target"] for item in self.readings()["reminders"]]
+
+        # The file's mash pH, else CraftBeerPi's recipe's target, else none; a file pH out of reach doesn't count.
+        for file_ph, reference, target in (("5.2", None, 5.2), (None, 5.4, 5.4), ("5.2", 5.4, 5.2), (None, None, None),
+                                           ("15", 5.4, 5.4)):
+            with self.subTest(file_ph=file_ph, reference=reference):
+                mash = "" if file_ph is None else f"<MASH><PH>{file_ph}</PH></MASH>"
+                upload.write_text(f"<RECIPES><RECIPE><NAME>Pale ale</NAME>{mash}</RECIPE></RECIPES>", encoding="utf-8")
+                self.raw["basic"].pop("brewing_reference", None)
+                if reference is not None:
+                    self.raw["basic"]["brewing_reference"] = {"mash_ph_target": reference}
+                # With no open log there's no brew to aim for.
+                self.assertEqual(targets(), [None, None])
+                day_id = self.start()
+                self.assertEqual(targets(), [target, target])
+                self.service.handle("POST", f"/api/days/{day_id}/finish", {})
 
     def test_the_vessel_is_the_recipes_mash_kettle_else_the_only_mash_tun(self):
         self.vessels.append({"id": "copper-id", "name": "Copper"})

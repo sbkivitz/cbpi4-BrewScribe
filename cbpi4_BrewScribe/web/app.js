@@ -7,7 +7,7 @@ import {
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
-import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS, DEFAULT_CLOCK_FORMAT, readClockFormat, stampText, timeOfDay} from "./math.js";
+import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS, mashPhTarget, DEFAULT_CLOCK_FORMAT, readClockFormat, stampText, timeOfDay} from "./math.js";
 import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, newestEntry, reminderRecorded, reminderStillNeeded, shout, stageLink} from "./alarms.js";
 import {beerSmithIntro, brewCounts, brewTime, countWords, countingChange, leaveOutEffect, newestFirst, statusText} from "./history.js";
 
@@ -55,7 +55,7 @@ let mashVessel, additionTargetSignature;
 let vesselListOpen = false, vesselListHome = "volume", vesselListContext = "";
 let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
-// Each open brew's plan from its recipe file, as the server last sent it: {og, top_up} or null, by brew.
+// Each open brew's plan from its recipe file, as the server last sent it: {og, top_up, mash_ph} or null, by brew.
 let recipePlans = {};
 /* Counts stage choices (and pauses or unlinks of recipe following), each counted as its storage write starts. A redraw
    notes it as its storage read starts, and the browser applies the two in that order, so a redraw that read before a
@@ -563,8 +563,8 @@ function liveRecipe() {
     ? currentRecipeContext(recipeForFollowing, recipePrompts) : undefined;
 }
 /* The selected brew's plan from its recipe file, as the server sends it with the brew and this device keeps it, so it
-   shows offline too: the planned OG (BeerXML EST_OG) and whether the equipment profile adds top-up water in the
-   fermenter. It comes from the file the report's targets use. */
+   shows offline too: the planned OG (BeerXML EST_OG), whether the equipment profile adds top-up water in the
+   fermenter, and the mash pH (MASH/PH). It comes from the file the report's targets use. */
 function recipePlan() {
   return recipePlans[selected] || null;
 }
@@ -734,10 +734,10 @@ function updateStageNavigation(entries, recipe) {
   // The plan's OG goes in the Gravity label where the OG is measured, as the mash pH target goes in pH's.
   const planned = plannedOg();
   setText("gravity-planned", id === "transfer" && planned !== undefined ? `planned OG ${fixed3(planned)}` : "");
-  // Where a mash pH usually lands, in the label rather than as a grey number in the box.
-  const target = recipe?.reference_values?.mash_ph_target;
+  // Where a mash pH usually lands, in the label rather than as a grey number in the box, unless the brew has a target.
+  const target = mashPhTarget(recipePlan()?.mash_ph, recipe);
   setText("ph-usual-range", !["mash", "mash_start", "mash_end"].includes(id) ? ""
-    : typeof target === "number" && Number.isFinite(target) ? `recipe target ${target}` : "most mashes 5.3–5.5");
+    : target !== undefined ? `recipe target ${target}` : "most mashes 5.3–5.5");
 }
 function renderBrewSequence(state, entries) {
   const composer = $("composer"), focused = document.activeElement;

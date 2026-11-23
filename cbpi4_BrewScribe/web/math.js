@@ -215,6 +215,14 @@ export function readingNumber(value, decimals) {
   return !Number.isFinite(value) || text.includes("e") || fraction.length >= decimals
     ? text : `${whole}.${fraction.padEnd(decimals, "0")}`;
 }
+/* The mash pH a brew aims for, shown beside the pH box as "recipe target 5.2": the recipe file's mash pH, from the
+   brew's plan, else the mash_ph_target of CraftBeerPi's recipe, else undefined. The server gives Brew Day's pH box and
+   the report the same one, by the same rule (mash_ph_target in recipe_reference.py). */
+export function mashPhTarget(filePh, recipe) {
+  const finite = value => typeof value === "number" && Number.isFinite(value);
+  const reference = recipe?.reference_values?.mash_ph_target;
+  return finite(filePh) ? filePh : finite(reference) ? reference : undefined;
+}
 /* A gravity reading against the planned OG, in the report's words, with the plan named: "4 points over the planned
    1.049", or "≈1.050 SG, about 1 point over the planned 1.049" from Brix. Points come from the unrounded SG, as the
    report's do. Empty for °P, Brix from a hydrometer, or with no planned OG. */
@@ -359,17 +367,17 @@ export function gravityScales(value, scale) {
 
 /* Times of day as people read them, following CraftBeerPi's clock setting, CLOCK_FORMAT. time_of_day.py has the same
    two rules for the report, and a test runs both on the same moments. Only the times people read follow it: saved
-   data, the API's stamps, file names and durations never do. The 24-hour form, how the setting is read, and the AM and
-   PM words whatever the browser's language are BrewScribe's own choices, kept here and in time_of_day.py so they're
-   easy to change. */
+   data, the API's stamps, file names and durations never do. The setting is read as CraftBeerPi reads it. The 24-hour
+   form and the AM and PM words whatever the browser's language are BrewScribe's own choices, kept here and in
+   time_of_day.py so they're easy to change. */
 export const TWELVE_HOUR = "12-hour", TWENTY_FOUR_HOUR = "24-hour";
-// With no clock setting, as on a CraftBeerPi that doesn't have one, or with one BrewScribe doesn't know.
+// With no clock setting, as on a CraftBeerPi that doesn't have one, or with any other value.
 export const DEFAULT_CLOCK_FORMAT = TWENTY_FOUR_HOUR;
 
-// CraftBeerPi's CLOCK_FORMAT value as "12-hour" or "24-hour", whatever its case. Anything else is 24-hour.
+// CraftBeerPi's CLOCK_FORMAT value as "12-hour" or "24-hour", as CraftBeerPi reads it: 12-hour only for exactly
+// "12-hour", and 24-hour for anything else, "12-HOUR" or " 12-hour" too.
 export function readClockFormat(setting) {
-  const value = typeof setting === "string" ? setting.toLowerCase() : "";
-  return value === TWELVE_HOUR || value === TWENTY_FOUR_HOUR ? value : DEFAULT_CLOCK_FORMAT;
+  return setting === TWELVE_HOUR ? TWELVE_HOUR : DEFAULT_CLOCK_FORMAT;
 }
 
 // A time of day from its hour (0 to 23), minute and second: "11:15 PM" and "7:00 AM" in 12-hour form, "23:15" and

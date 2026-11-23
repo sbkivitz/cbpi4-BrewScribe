@@ -569,16 +569,17 @@ class SummaryManager:
         return recipe, "current" if recipe is not None else None
 
     def recipe_plan(self, day_id: str) -> Optional[dict]:
-        """What brew day asks for at Final volume / transfer: the recipe's planned OG, and whether its equipment profile
-        adds top-up water in the fermenter, which the planned OG counts. It comes from the recipe file the report's
-        targets use. None with no recipe file for the brew."""
+        """What brew day takes from the recipe file the report's targets use. At Final volume / transfer: the recipe's
+        planned OG, and whether its equipment profile adds top-up water in the fermenter, which the planned OG counts.
+        In the mash: the file's mash pH (MASH/PH), the brew's mash pH target. None with no recipe file for the brew."""
         names = observed_recipe_names(self.store.entries(day_id))
         data, _ = self._recipe(self._folder(day_id))
         recipe = read_recipe(data, names) if data is not None and names else None
         if recipe is None:
             return None
         og, top_up = recipe["og"], recipe["equipment_profile"]["top_up_water_litres"]
-        return {"og": og if og is not None and 1.0 < og <= 1.2 else None, "top_up": bool(top_up and top_up > 0)}
+        return {"og": og if og is not None and 1.0 < og <= 1.2 else None, "top_up": bool(top_up and top_up > 0),
+                "mash_ph": recipe["mash_ph"]}
 
     def _report(self, day_id: str, summary: dict, zone, folder: Path, clock_format: str) -> tuple[str, bool]:
         """The log sheet, and whether it could be drawn. Odd data never stops the ZIP: a sheet that fails to draw

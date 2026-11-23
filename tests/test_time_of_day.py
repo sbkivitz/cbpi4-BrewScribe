@@ -53,15 +53,15 @@ class TimeOfDayTests(unittest.TestCase):
         self.assertEqual(page, [clock_text(time(*moment), setting, seconds) for moment, setting, seconds in CASES])
 
     def test_the_page_and_the_server_read_the_clock_setting_alike(self):
-        settings = ["12-hour", "24-hour", "12-HOUR", "24-Hour", "12-hour ", "12h", "24", "", None, 12, True,
+        settings = ["12-hour", "24-hour", "12-HOUR", "24-Hour", " 12-hour", "12-hour ", "12h", "24", "", None, 12, True,
                     ["12-hour"]]
         script = ("const page = await import(process.argv[1]); console.log(JSON.stringify(JSON.parse(process.argv[2])"
                   ".map(page.readClockFormat)));")
         page = self.node(script, (WEB / "math.js").as_uri(), json.dumps(settings))
         server = [read_clock_format(setting) for setting in settings]
         self.assertEqual(page, server)
-        # Matched whatever its case; anything else, or no setting, is 24-hour.
-        self.assertEqual(server, ["12-hour", "24-hour", "12-hour", "24-hour"] + ["24-hour"] * 8)
+        # As CraftBeerPi reads it: exactly "12-hour" is 12-hour; anything else, or no setting, is 24-hour.
+        self.assertEqual(server, ["12-hour"] + ["24-hour"] * 12)
 
 
 if __name__ == "__main__":

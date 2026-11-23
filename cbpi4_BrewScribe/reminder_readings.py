@@ -10,12 +10,12 @@ page that follows the recipe, as the page does until the brewer says otherwise t
 
 from __future__ import annotations
 
-import math
 import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
+from .recipe_reference import mash_ph_target
 from .recipes import recipe_definition, step_phase
 from .store import _same_json, superseded_entries
 
@@ -168,14 +168,13 @@ def log_recipe(link: Optional[dict], current: Optional[dict]) -> Optional[dict]:
     return link["recipe"] if link and link["recipe"] is not None else current
 
 
-def recipe_target(kind: str, stage: str, recipe: Optional[dict]):
-    """The target BrewScribe's page shows beside a reading's box: in a mash stage, the recipe's mash pH target, as
-    "recipe target 5.4" (updateStageNavigation in app.js). None when the recipe has no finite one."""
-    if kind != "ph" or stage not in MASH_STAGES or recipe is None:
+def recipe_target(kind: str, stage: str, recipe: Optional[dict], plan: Optional[dict] = None):
+    """The target BrewScribe's page shows beside a reading's box: in a mash stage, the brew's mash pH target, as
+    "recipe target 5.2" (updateStageNavigation in app.js). That's the recipe file's mash pH, from the open brew's plan,
+    else the log's recipe's mash_ph_target (mash_ph_target in recipe_reference.py); None when neither gives one."""
+    if kind != "ph" or stage not in MASH_STAGES:
         return None
-    values = recipe.get("reference_values")
-    value = values.get("mash_ph_target") if isinstance(values, dict) else None
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+    return mash_ph_target(plan.get("mash_ph") if isinstance(plan, dict) else None, recipe)
 
 
 def reading_context(stage: str, vessels: list, current: dict, link: Optional[dict], prompts: list) -> dict:
@@ -267,9 +266,11 @@ def _milliseconds(entry):
     return (datetime.fromisoformat(entry.occurred_at.replace("Z", "+00:00")) - _EPOCH) // timedelta(milliseconds=1)
 
 
-def reminder_answer(title: str, temperature_unit: Optional[str], context: Optional[dict] = None, entries=()) -> dict:
+def reminder_answer(title: str, temperature_unit: Optional[str], context: Optional[dict] = None, entries=(),
+                    plan: Optional[dict] = None) -> dict:
     """One reminder in the answer to GET /api/brew-day/readings, its sample temperatures in temperature_unit. Without
-    a context there's no open log to save in."""
+    a context there's no open log to save in. plan is the open brew's plan from its recipe file (recipe_plan in
+    summary.py), or None."""
     reminder = READING_REMINDERS[title]
     stage = reminder["stage"]
     usual = SAMPLE_USUAL.get(temperature_unit)
@@ -279,7 +280,7 @@ def reminder_answer(title: str, temperature_unit: Optional[str], context: Option
         readings.append({
             "kind": kind, **READINGS[kind], "sample_temperature": reminder["sample_temperature"],
             "sample_usual": dict(usual) if usual else None,
-            "target": recipe_target(kind, stage, context["recipe"]) if context else None,
+            "target": recipe_target(kind, stage, context["recipe"], plan) if context else None,
             "saved": None if saved is None else {
                 "entry_id": saved.entry_id, "value": saved.data["value"],
                 "text": reading_text(kind, saved.data["value"]), "occurred_at": saved.occurred_at,

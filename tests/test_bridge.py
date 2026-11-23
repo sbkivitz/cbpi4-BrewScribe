@@ -198,8 +198,9 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_settings_give_craftbeerpis_clock_setting_and_24_hour_without_one(self):
         missing = object()
-        for setting, expected in (("12-hour", "12-hour"), ("24-hour", "24-hour"), ("12-HOUR", "12-hour"),
-                                  (missing, "24-hour"), (None, "24-hour"), ("", "24-hour"), ("13-hour", "24-hour")):
+        for setting, expected in (("12-hour", "12-hour"), ("24-hour", "24-hour"), ("12-HOUR", "24-hour"),
+                                  (" 12-hour", "24-hour"), (missing, "24-hour"), (None, "24-hour"), ("", "24-hour"),
+                                  ("13-hour", "24-hour")):
             with self.subTest(setting=setting):
                 self.cbpi.config.pop("CLOCK_FORMAT", None)
                 if setting is not missing:
