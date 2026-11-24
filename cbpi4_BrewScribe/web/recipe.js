@@ -51,7 +51,8 @@ export function currentRecipeContext(recipe, prompts = []) {
   // A running sparge opens Sparge water, as the HLT is read before the sparge pump starts; the runnings come next.
   if (phase === "sparge") stage = step.status === "D" ? "last_runnings" : "sparge_water";
   else if (phase === "mash_out") stage = "mash_end";
-  else if (step.type === "HeatStep") {
+  // Heating the strike water before the first rest, BrewStart's HLT included, opens HLT water prep.
+  else if (["HeatStep", "BrewStart"].includes(step.type)) {
     if (recipe.steps.slice(index + 1).some(item => item.type === "MashStep")) stage = "strike_water";
   } else if (step.type === "MashInStep" && planned) stage = "strike_water";
   else if (step.type === "MashStep") stage = step.status === "D" ? "mash_end" : "mash_start";

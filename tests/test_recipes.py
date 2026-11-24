@@ -218,6 +218,15 @@ class RecipeTests(unittest.TestCase):
         self.observe()
         self.assertEqual(self.store.recipe_prompts(self.day.day_id)[0]["measurement_stage"], "strike_water")
 
+    def test_brewstart_heating_the_hlt_is_hlt_water_prep(self):
+        self.raw["steps"] = [
+            {"id": "start", "name": "BrewStart", "type": "BrewStart", "status": "A", "props": {}},
+            {"id": "in", "name": "MashIn", "type": "MashInStep", "status": "I", "props": {"Kettle": "mash"}},
+            {"id": "mash", "name": "Mash", "type": "MashStep", "status": "I", "props": {"Kettle": "mash"}},
+        ]
+        self.observe()
+        self.assertEqual(self.store.recipe_prompts(self.day.day_id)[0]["measurement_stage"], "strike_water")
+
     def test_reset_heat_cycle_does_not_borrow_an_earlier_active_reminder(self):
         self.raw["steps"][0]["type"] = "HeatStep"
         self.raw["steps"][1]["type"] = "MashStep"

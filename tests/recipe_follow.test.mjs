@@ -160,6 +160,14 @@ test("a loaded idle recipe starts with its planned strike-water worksheet", () =
   assert.equal(next.planned, true);
   assert.equal(next.prompt, undefined);
 });
+test("BrewStart heating the HLT before the mash opens HLT water prep", () => {
+  const r = {name: "Ready by", steps: [
+    {id: "start", name: "BrewStart", type: "BrewStart", status: "A", props: {}},
+    {id: "in", name: "MashIn", type: "MashInStep", status: "I", props: {Kettle: "mash"}},
+    {id: "mash", name: "Mash", type: "MashStep", status: "I", props: {Kettle: "mash"}},
+  ]};
+  assert.equal(currentRecipeContext(r).stage, "strike_water");
+});
 test("active and completed steps choose prospective worksheets, not fabricated completion", () => {
   const r = recipe();
   r.steps[0].status = "D"; r.steps[1].status = "A";

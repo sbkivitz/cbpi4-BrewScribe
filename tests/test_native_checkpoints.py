@@ -94,6 +94,22 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             checkpoint_plan(value)
 
+    def test_strike_water_is_asked_once_from_the_first_step_that_prepares_it(self):
+        # BrewStart heats the HLT and holds it until the water is moved, so the strike water is asked for then. The
+        # same reminder stays up through MashIn until it's answered, and isn't asked again there.
+        for first, kind in (("start", "BrewStart"), ("heat", "HeatStep")):
+            with self.subTest(kind=kind):
+                value = snapshot("in")
+                value["steps"].insert(0, {"id": first, "name": kind, "type": kind, "status": "A", "props": {},
+                                          "timer": None})
+                for step in value["steps"][1:]:
+                    step["status"] = "I"
+                self.assertEqual([item[0] for item in checkpoint_plan(value)[0]], [f"strike_water:{first}"])
+                value["steps"][0]["status"], value["steps"][1]["status"] = "D", "A"
+                self.assertEqual([item[0] for item in checkpoint_plan(value)[0]], [f"strike_water:{first}"])
+                value["steps"][1]["status"], value["steps"][2]["status"] = "D", "A"
+                self.assertNotIn(f"strike_water:{first}", [item[0] for item in checkpoint_plan(value)[0]])
+
     def test_generic_timed_rest_before_an_explicit_sparge_still_gets_the_pre_end_ph_check(self):
         value = snapshot()
         value["steps"][1].update(type="WaitStep", name="Conversion hold")

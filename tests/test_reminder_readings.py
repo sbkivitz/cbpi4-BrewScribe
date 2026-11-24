@@ -137,15 +137,19 @@ class ReminderReadingTests(unittest.TestCase):
 
     def test_the_server_follows_a_sparge_to_the_stage_the_page_follows_it_to(self):
         """A running sparge opens Sparge water, as the HLT is read before the sparge pump starts, and a finished one
-        Last runnings, here as in the page's own rule (recipe.js currentRecipeContext)."""
+        Last runnings, here as in the page's own rule (recipe.js currentRecipeContext). BrewStart heating the HLT
+        before the mash opens HLT water prep, as a heating step does."""
         recipes = [{"name": "Sparge", "steps": [
             step("rest", "Rest", "MashStep", "D", "mash-id"), step("sparge", "Sparge", "MashStep", status, "mash-id"),
             step("boil", "Boil", "BoilStep", "I", "bk-id"),
-        ]} for status in ("A", "D")]
+        ]} for status in ("A", "D")] + [{"name": "Ready by", "steps": [
+            step("start", "BrewStart", "BrewStart", "A", None), step("in", "MashIn", "MashInStep", "I", "mash-id"),
+            step("rest", "Rest", "MashStep", "I", "mash-id"),
+        ]}]
         script = ("const page = await import(process.argv[1]); console.log(JSON.stringify(JSON.parse(process.argv[2])"
                   ".map(recipe => page.currentRecipeContext(recipe, []).stage)));")
         server = [current_recipe_context(recipe, [])["stage"] for recipe in recipes]
-        self.assertEqual(server, ["sparge_water", "last_runnings"])
+        self.assertEqual(server, ["sparge_water", "last_runnings", "strike_water"])
         self.assertEqual(self.node(script, (WEB / "recipe.js").as_uri(), json.dumps(recipes)), server)
 
     def test_a_ph_is_written_as_brewscribes_page_writes_it(self):

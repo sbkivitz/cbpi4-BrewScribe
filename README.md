@@ -116,7 +116,10 @@ CraftBeerPi's own time, and raises checkpoint reminders as CraftBeerPi
 notifications: "BrewScribe: Record strike water", "Check mash pH before
 mash-out", "HLT level before the sparge", "Check first runnings", "Check last
 runnings", "HLT level after the sparge", "Record before-boil readings",
-"Record after-boil readings" and "Record final volume and OG". "Check mash pH
+"Record after-boil readings" and "Record final volume and OG". "Record strike
+water" comes with the first step that prepares the strike water before the
+first mash rest (BrewStart, a heating step or MashIn), and stays up through the
+others until it's answered. "Check mash pH
 before mash-out" comes five brewing minutes before the last mash rest's timer
 runs out. "HLT level before the sparge" comes as the sparge step starts, just
 before "Check first runnings", and asks for the HLT's level before the sparge

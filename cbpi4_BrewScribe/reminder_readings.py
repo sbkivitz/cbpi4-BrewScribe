@@ -143,7 +143,7 @@ def current_recipe_context(recipe: dict, prompts: list) -> Optional[dict]:
         stage = "last_runnings" if done else "sparge_water"
     elif phase == "mash_out":
         stage = "mash_end"
-    elif kind == "HeatStep":
+    elif kind in ("HeatStep", "BrewStart"):
         if any(item["type"] == "MashStep" for item in steps[index + 1:]):
             stage = "strike_water"
     elif kind == "MashInStep" and planned:

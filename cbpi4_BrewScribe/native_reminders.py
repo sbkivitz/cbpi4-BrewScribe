@@ -17,6 +17,9 @@ SOURCE_ERROR = "BrewScribe could not interpret this recipe checkpoint safely. Us
 SCHEDULED_ERROR = "A scheduled BrewScribe checkpoint could not be shown. Check the recording page manually."
 FINISH_KEY = "finish"
 FINISH_TITLE = "Record final volume and OG"
+# The steps that prepare the strike water before the first mash rest: BrewStart heats the HLT and holds it until the
+# water is moved (Ready by), a HeatStep heats it, and MashIn heats it in the mash tun.
+STRIKE_WATER_STEPS = frozenset({"BrewStart", "HeatStep", "MashInStep"})
 # The sparge water's two reminders, word for word as Brew Day's mockup shows them: the HLT's level as the first sparge
 # step starts, which BrewScribe keeps, and its level once the last one is done, which saves the sparge water.
 SPARGE_BEFORE = ("HLT level before the sparge", "Read the HLT's level before the sparge pump starts. BrewScribe keeps "
@@ -92,8 +95,11 @@ def _checkpoints(snapshot, plan=None):
             now.append(("sparge_level_before:" + current["id"], *SPARGE_BEFORE))
         now.append(("first_runnings:" + current["id"], "Check first runnings",
                     "Once wort is flowing into the boil kettle, sample the incoming stream for first runnings. Check last runnings before collection ends. A timed later alert needs a running sparge timer."))
-    elif current["type"] in {"MashInStep", "HeatStep"} and not any(step["type"] == "MashStep" for step in before):
-        now.append(("strike_water:" + current["id"], "Record strike water",
+    elif current["type"] in STRIKE_WATER_STEPS and not any(step["type"] == "MashStep" for step in before):
+        # One reminder for the strike water, from the first step that prepares it: it stays up through the later ones
+        # until it's answered, and once answered it isn't asked again.
+        first = next(step for step in steps if step["type"] in STRIKE_WATER_STEPS)
+        now.append(("strike_water:" + first["id"], "Record strike water",
                     "Record the measured strike-water total and any treatments you actually added. This does not confirm that grain has been mixed in."))
     elif current["type"] == "BoilStep":
         now.append(("before_boil:" + current["id"], "Record before-boil readings",

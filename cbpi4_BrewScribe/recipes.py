@@ -141,7 +141,8 @@ def checkpoint(entry_id, recipe_name, step=None, *, recipe_steps=(), previous_st
             " Record actual hop additions during the boil step. Use Before boil for pre-boil samples"
             " and Boil for additions made during this step; an active step alone does not prove a rolling boil."
         )
-    elif step["type"] == "HeatStep":
+    elif step["type"] in ("HeatStep", "BrewStart"):
+        # Heating the strike water before the first rest, BrewStart's HLT included: HLT water prep.
         first_mash = next((index for index, item in enumerate(recipe_steps) if item["type"] == "MashStep"), None)
         if first_mash is not None and any(item["id"] == step["id"] for item in recipe_steps[:first_mash]):
             prompt["measurement_stage"] = "strike_water"
