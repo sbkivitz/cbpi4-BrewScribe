@@ -341,10 +341,10 @@ class RecipeFileCharacterTests(unittest.TestCase):
                 recipe = read_recipe(self.file(odd, "UTF-8"), ["Kolsch"])
                 self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Odd " + chr(byte)))
 
-    def test_a_file_that_says_iso_8859_1_latin_1_or_us_ascii_is_read_as_windows_1252(self):
+    def test_a_file_that_says_iso_8859_1_or_latin_1_is_read_as_windows_1252(self):
         # BeerSmith on Windows says ISO-8859-1 but writes an apostrophe as Windows-1252's 0x92
         brewers = self.KOLSCH.replace(b"</RECIPE>", b"<NOTES>Brewer\x92s choice</NOTES></RECIPE>")
-        for declared in ("ISO-8859-1", "latin-1", "US-ASCII"):
+        for declared in ("ISO-8859-1", "latin-1"):
             with self.subTest(declared=declared):
                 recipe = read_recipe(self.file(brewers, declared), ["Kölsch"])
                 self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Brewer\u2019s choice"))
@@ -359,6 +359,17 @@ class RecipeFileCharacterTests(unittest.TestCase):
                 for data in (self.file(brewers, declared), self.file(utf8, declared)):
                     recipe = read_recipe(data, ["Kölsch"])
                     self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Brewer\u2019s choice"))
+
+    def test_a_file_that_says_us_ascii_but_holds_other_bytes_is_read_as_utf_8_then_windows_1252(self):
+        # Read as Windows-1252 first, UTF-8's "Kölsch" would be "KÃ¶lsch", and its recipe wouldn't be found
+        utf8 = "<RECIPE><NAME>Kölsch</NAME><NOTES>Brewer\u2019s choice</NOTES></RECIPE>".encode("utf-8")
+        brewers = self.KOLSCH.replace(b"</RECIPE>", b"<NOTES>Brewer\x92s choice</NOTES></RECIPE>")
+        for case, recipes in (("UTF-8", utf8), ("Windows-1252", brewers)):
+            with self.subTest(case=case):
+                data = self.file(recipes, "US-ASCII")
+                self.assertEqual(recipe_names(data), ["Kölsch"])
+                recipe = read_recipe(data, ["Kölsch"])
+                self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Brewer\u2019s choice"))
 
     def test_a_name_exactly_the_same_comes_before_one_the_same_but_for_accents_case_or_spaces(self):
         data = self.file("<RECIPE><NAME>Kolsch</NAME><EST_OG>1.044</EST_OG></RECIPE>"

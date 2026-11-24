@@ -727,13 +727,13 @@ the file matches "Kolsch" or "KÖLSCH " in CraftBeerPi. When two recipes in
 the file have names that differ only in those ways, the one whose name is
 exactly the same wins. A file is read even when its characters aren't in the
 encoding it declares, as when a program saves "ö" in Windows' own encoding in
-a file that says it's UTF-8. A file that says it's ISO-8859-1 (Latin-1) or
-US-ASCII is read in Windows' own encoding (Windows-1252), as web browsers and
-CraftBeerPi read it: BeerSmith on Windows says ISO-8859-1 but writes its
-curly apostrophe (’) the way Windows' encoding does, which ISO-8859-1 would
-read as an invisible control character. BrewScribe still doesn't read a file
-over 2 MB, or one with a document type or entity declaration (`<!DOCTYPE`,
-`<!ENTITY`), which no recipe file needs.
+a file that says it's UTF-8. A file that says it's ISO-8859-1 (Latin-1) is
+read in Windows' own encoding (Windows-1252), as web browsers and CraftBeerPi
+read it: BeerSmith on Windows says ISO-8859-1 but writes its curly apostrophe
+(’) the way Windows' encoding does, which ISO-8859-1 would read as an
+invisible control character. BrewScribe still doesn't read a file over 2 MB,
+or one with a document type or entity declaration (`<!DOCTYPE`, `<!ENTITY`),
+which no recipe file needs.
 
 The file's mash pH, the pH in BeerSmith's mash profile, is the pH you aim for
 everywhere. The report prints it as the planned mash pH, BrewScribe's page
