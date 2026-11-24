@@ -166,13 +166,22 @@ export async function runBrewDayReadingChecks() {
     await wait(() => $("cbpi-alarm-title").textContent === "CHECK MASH pH" && !$("cbpi-alarm-record").hidden,
       "Brew Day's Check mash pH reminder didn't show with Record");
     const answer = (await readings()).body;
-    check(answer.log?.day_id === dayId && answer.temperature_unit === "f" &&
-      answer.reminders.map(item => `${item.title}: ${item.vessel} ${item.page}`).join() ===
-        `${early}: Mash Tun /#stage=mash_start&focus=ph,${late}: Mash Tun /#stage=mash_end&focus=ph`,
-      `Brew Day wasn't offered both reminders at the mash: ${JSON.stringify(answer)}`);
+    const offered = answer.reminders.map(item => `${item.title}: ${item.vessel} ${item.page}`).join("\n");
+    check(answer.log?.day_id === dayId && answer.temperature_unit === "f" && offered === [
+      `${early}: Mash Tun /#stage=mash_start&focus=ph`, `${late}: Mash Tun /#stage=mash_end&focus=ph`,
+      "BrewScribe: Record strike water: HLT /#stage=strike_water&focus=volume",
+      "BrewScribe: HLT level before the sparge: HLT /#stage=sparge_water&focus=level-before",
+      "BrewScribe: Check first runnings: Boil Kettle /#stage=first_runnings&focus=gravity",
+      "BrewScribe: Check last runnings: Boil Kettle /#stage=last_runnings&focus=gravity",
+      "BrewScribe: HLT level after the sparge: HLT /#stage=sparge_water&focus=level-after",
+      "BrewScribe: Record before-boil readings: Boil Kettle /#stage=pre_boil&focus=volume",
+      "BrewScribe: Record after-boil readings: Boil Kettle /#stage=post_boil&focus=volume",
+      "BrewScribe: Record final volume and OG: Boil Kettle /#stage=transfer&focus=volume",
+      "BrewScribe: Review the finished brew: Boil Kettle /#stage=transfer&focus=volume",
+    ].join("\n"), `Brew Day wasn't offered every reminder with its vessel and link: ${offered}`);
     // Brew Day draws its pH box with what this page shows beside its own: the recipe's target, and the usual range.
     // With no recipe file, the target is the mash_ph_target of CraftBeerPi's recipe.
-    const boxes = answer.reminders.map(item => item.readings[0]);
+    const boxes = answer.reminders.slice(0, 2).map(item => item.readings[0]);
     check($("ph-usual-range").textContent === `recipe target ${boxes[0].target}` && boxes.every(box => box.target === 5.4) &&
       boxes.map(box => box.sample_temperature).join() === "optional,asked" &&
       boxes.every(box => box.sample_usual?.min === 50 && box.sample_usual?.max === 95),
@@ -186,7 +195,7 @@ export async function runBrewDayReadingChecks() {
     window.dispatchEvent(new Event("online"));
     await wait(async () => (await state()).recipePlans[dayId]?.mash_ph === 5.2 &&
       $("ph-usual-range").textContent === "recipe target 5.2", "The recipe file's mash pH didn't become the page's pH target");
-    const fromFile = (await readings()).body.reminders.map(item => item.readings[0].target);
+    const fromFile = (await readings()).body.reminders.slice(0, 2).map(item => item.readings[0].target);
     check(fromFile.every(target => target === 5.2),
       `Brew Day's pH boxes have targets ${JSON.stringify(fromFile)} where the page shows "${$("ph-usual-range").textContent}"`);
 
@@ -289,7 +298,88 @@ export async function runBrewDayReadingChecks() {
       "The link to Early mash didn't open it with the cursor in pH");
     const lateEarly = await samePair(early, 5.36);
     check(lateEarly.data.recipe_prompt_id === first.data.recipe_prompt_id, "A late early-mash pH lost the rest's reminder");
+    const kept = await runKeptLevelChecks({dayId, input, readings, state, synced});
     return {passed: true, checks, dayId, pickedUpMs, answer, saved: [first, mashOut, lateEarly].map(item => item.data),
-      correction: correction.data};
+      correction: correction.data, kept};
   } finally { db.close(); }
+}
+
+/* The sparge water in two moments. The HLT's level before the sparge, saved on its own on this page, is kept by
+   BrewScribe until the level after: Brew Day's level box and the Finish dialog both say so. A level given in Brew Day
+   shows in the Before box without a reload, and the level after typed here saves the sparge water from it. */
+async function runKeptLevelChecks({dayId, input, readings, state, synced}) {
+  const before = "BrewScribe: HLT level before the sparge", after = "BrewScribe: HLT level after the sparge";
+  const box = (answer, title) => answer.reminders.find(item => item.title === title).readings[0];
+  const snapshot = async () => (await fetch(`/api/days/${dayId}`)).json();
+  location.hash = "#stage=sparge_water&focus=level-before";
+  await wait(() => document.activeElement === $("level-before") && $("composer").dataset.stage === "sparge_water" &&
+    !location.hash, "The link to the level before the sparge didn't open Sparge water with the cursor in Before");
+  // Brew Day writes levels in the unit its answer names: US gallons here, as CraftBeerPi is in °F and no brew has a
+  // volume yet. The page's boxes are in US gallons too.
+  const unit = (await readings()).body.volume_unit;
+  check(unit === "us_gal" && $("volume-unit").value === "us_gal",
+    `Brew Day's levels are in ${unit} and the page's in ${$("volume-unit").value}`);
+
+  input("level-before", "10.0");
+  check($("sparge-line").textContent === "Save now and BrewScribe keeps this level until the sparge ends. Then add the " +
+    "level after the sparge here or in Brew Day.", `The level before alone says "${$("sparge-line").textContent}"`);
+  $("entry-form").requestSubmit();
+  await wait(() => $("save-status-brief").textContent.startsWith("\u2713 Kept · HLT 10.0 US gal before the sparge · Sparge water · "),
+    "Save with only the level before didn't keep it");
+  check($("save-status-brief").textContent.endsWith(" · on the server") && $("save-status-undo").hidden &&
+    $("level-before").value === "10.0" && $("sparge-line").textContent.startsWith("BrewScribe kept this level at ") &&
+    $("draft-brief").textContent === "", `Once kept: receipt "${$("save-status-brief").textContent}", line ` +
+    `"${$("sparge-line").textContent}", Before "${$("level-before").value}", draft "${$("draft-brief").textContent}"`);
+  const keptHere = (await snapshot()).kept_level, offered = (await readings()).body;
+  check(keptHere?.value === 10 && keptHere.unit === unit && keptHere.vessel_id === "test-hlt" &&
+    box(offered, before).saved?.text === "HLT 10.00 gal before the sparge" &&
+    box(offered, after).level_before?.text === "10.00 gal" && !(await state()).entries.some(entry => entry.kind === "volume"),
+    `The level kept here isn't what Brew Day is offered, or it became an entry: ${JSON.stringify([keptHere, offered])}`);
+
+  // Finishing now would leave the sparge water unsaved: the dialog says so, and Cancel keeps recording.
+  $("close").click();
+  await wait(() => $("finish-dialog").open, "Finish brew day… didn't ask first");
+  const said = $("finish-kept").textContent;
+  check(!$("finish-kept").hidden && said.startsWith("The sparge water isn't saved: BrewScribe has the HLT's level " +
+    "before the sparge (10 US gal, ") && said.endsWith(") but not the level after. Finishing won't save it.") &&
+    $("finish-dialog").getAttribute("aria-describedby").split(" ").includes("finish-kept"),
+    `The Finish dialog says "${said}" about the kept level`);
+  $("finish-cancel").click();
+  await wait(() => !$("finish-dialog").open, "Cancel didn't close the Finish dialog");
+
+  // Brew Day gives a level before: the page's own check, every 15 seconds, brings it into the Before box.
+  const level = {day_id: dayId, title: before, readings: [{entry_id: storage.uuid(), kind: "level", value: 10.25, unit}]};
+  const given = await readings(level);
+  check(given.status === 201 && given.body.text ===
+    "HLT 10.25 gal before the sparge kept in BrewScribe until the level after (Sparge water, HLT)",
+    `Brew Day's level before the sparge got ${JSON.stringify(given)}`);
+  const givenAt = performance.now();
+  await wait(() => $("level-before").value === "10.25" && $("sparge-line").textContent.startsWith("BrewScribe kept this level at "),
+    "Within its sync interval, the page didn't show Brew Day's level before the sparge in its Before box");
+  const shownMs = Math.round(performance.now() - givenAt);
+  const keptThere = (await snapshot()).kept_level;
+  check(keptThere?.entry_id === level.readings[0].entry_id && keptThere.source_id === "brew-day" &&
+    $("draft-brief").textContent === "", `Brew Day's level isn't the one kept: ${JSON.stringify(keptThere)}`);
+
+  // The level after typed here saves the sparge water from it, with when the level before was given.
+  input("level-after", "4.6");
+  check($("sparge-line").textContent === "Sparge water 5.65 US gal: 10.25 before the sparge less 4.6 after.",
+    `With both levels the line says "${$("sparge-line").textContent}"`);
+  $("entry-form").requestSubmit();
+  let water;
+  await wait(async () => {
+    water = (await state()).entries.find(entry => entry.kind === "volume" && entry.data.measurement_stage === "sparge_water");
+    return water && !water.pending && await synced() && (await snapshot()).kept_level === null;
+  }, "The page didn't save the sparge water from the kept level, or the level stayed kept");
+  check(water.data.value === 5.65 && water.data.level_before === 10.25 && water.data.level_after === 4.6 &&
+    water.data.level_before_at === keptThere.given_at && water.data.vessel_id === "test-hlt" && water.data.unit === unit,
+    `The page saved ${JSON.stringify(water.data)} from the kept level ${JSON.stringify(keptThere)}`);
+  await wait(() => $("level-before").value === "" && $("sparge-line").hidden &&
+    $("volume-last").textContent.includes("5.65 US gal (HLT 10.25 \u2192 4.60)"),
+    "The used level stayed in the Before box, or Last saved here doesn't give the levels");
+  const used = (await readings()).body;
+  check(box(used, before).saved?.text === "HLT 10.25 gal before the sparge" && box(used, after).level_before === null &&
+    box(used, after).saved?.text === "5.65 gal (HLT 10.25 \u2192 4.60)",
+    `Once the sparge water is saved Brew Day is offered ${JSON.stringify([box(used, before), box(used, after)])}`);
+  return {shownMs, kept: keptHere, given: keptThere, water: water.data};
 }

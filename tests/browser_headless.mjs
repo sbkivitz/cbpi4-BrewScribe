@@ -672,7 +672,7 @@ try {
     // buttons keep to one line, the boxes are at least 44 px tall, and the two levels stand side by side only where the
     // group has 340 px for them.
     const spargeLayouts = async () => {
-      const lines = {empty: "", "before-only": "The level before stays in this tab until you save. Add the level after the sparge, then save.",
+      const lines = {empty: "", "before-only": "Save now and BrewScribe keeps this level until the sparge ends. Then add the level after the sparge here or in Brew Day.",
         both: "Sparge water 5.4 US gal: 10.0 before the sparge less 4.6 after.", error: "", typed: ""};
       const levels = {empty: ["", ""], "before-only": ["10.0", ""], both: ["10.0", "4.6"], error: ["10.0", "10.5"], typed: ["", ""]};
       const views = [];

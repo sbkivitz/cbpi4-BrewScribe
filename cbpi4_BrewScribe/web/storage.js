@@ -83,7 +83,16 @@ export async function localState(db) {
       .filter(item => item.id.startsWith("prompts:")).map(item => [item.id.slice(8), item.value])),
     recipePlans: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
       .filter(item => item.id.startsWith("recipe-plan:")).map(item => [item.id.slice(12), item.value])),
+    keptLevels: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
+      .filter(item => item.id.startsWith("kept-level:")).map(item => [item.id.slice(11), item.value])),
   }));
+}
+
+/* The HLT's level before the sparge that BrewScribe's server keeps for a brew until the level after, as the server last
+   gave it, or null once it's gone. It isn't an entry, so it's kept beside them. */
+export async function keepLevel(db, dayId, level) {
+  return transact(db, ["settings"], "readwrite", tx =>
+    tx.objectStore("settings").put({id: `kept-level:${dayId}`, value: level}));
 }
 
 export async function sourceId(db) {
@@ -481,6 +490,10 @@ export async function mergeSnapshot(db, snapshot) {
     // The brew's plan from its recipe file (its planned OG and top-up water), kept so it shows offline too.
     if (snapshot.recipe_plan !== undefined) {
       tx.objectStore("settings").put({id: `recipe-plan:${snapshot.day.day_id}`, value: snapshot.recipe_plan});
+    }
+    // The HLT's level before the sparge that the server keeps for the brew, from either screen.
+    if (snapshot.kept_level !== undefined) {
+      tx.objectStore("settings").put({id: `kept-level:${snapshot.day.day_id}`, value: snapshot.kept_level});
     }
     if (snapshot.recipe_link !== undefined) {
       const pending = (await requestResult(tx.objectStore("commands").getAll()))

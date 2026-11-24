@@ -139,12 +139,21 @@ class ManualMeasurementTests(unittest.TestCase):
             ({"level_after": 12, "value": 0}, "must be lower than its level before"),
             ({"value": 5.3}, "The sparge water must be the HLT's level before the sparge less its level after"),
             ({"value": 5.4001}, "less its level after"),
+            # When the kept level before was given comes only with the levels, as a time with its time zone.
+            ({"level_before": None, "level_after": None, "value": 5.5, "level_before_at": "2026-11-22T18:00:00Z"},
+             "When the HLT's level before the sparge was given goes only with both levels"),
+            ({"level_before_at": "2026-11-22 18:00"}, "must be a time with its time zone"),
+            ({"level_before_at": 1764000000}, "must be a time with its time zone"),
         ):
             with self.subTest(changes=changes), self.assertRaises(APIError) as caught:
                 self.service.handle("POST", self.target, {"entries": [self.sparge(**changes)]})
             self.assertIn(words, str(caught.exception))
             self.assertEqual(caught.exception.status, 400)
         self.assertEqual(len(self.store.entries(self.day.day_id)), 1)
+        # With both levels it's kept as sent.
+        given = self.sparge(level_before_at="2026-11-22T18:00:00.000Z")
+        _, response = self.service.handle("POST", self.target, {"entries": [given]})
+        self.assertEqual(response["entries"][0]["data"]["level_before_at"], "2026-11-22T18:00:00.000Z")
 
     def test_the_download_never_compares_the_sparge_water_with_the_hlts_volumes(self):
         # Sparge water is what went from the HLT into the mash tun, not what the HLT held.

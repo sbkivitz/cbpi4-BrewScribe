@@ -494,7 +494,7 @@ dialog::backdrop { background: rgb(3 6 9 / .75); }
 .finish-missing ul { margin: 0; padding-left: 1.2rem; }
 .finish-missing li + li { margin-top: .5rem; }
 .finish-saved { margin: 0 0 1rem; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-muted); font-variant-numeric: tabular-nums; }
-#finish-unsaved { margin: 0 0 1rem; font-size: 1rem; }
+#finish-unsaved, #finish-kept { margin: 0 0 1rem; font-size: 1rem; }
 #finish-closes { margin: 0 0 .5rem; font-weight: 600; }
 #finish-more { margin: 0; }
 #instrument-error { color: var(--error); background: var(--error-soft); padding: .8rem; }
@@ -679,7 +679,7 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
   /* Finish brew day…: the blue and slate buttons full width, and Cancel centred under them. Its gaps are a little
      smaller, and it reaches nearer the top and bottom of the screen, so its longest case fits a 390 × 844 phone. */
   #finish-dialog { max-height: calc(100dvh - 1rem); padding: 1.1rem; }
-  #finish-dialog h2, .finish-missing, #finish-unsaved { margin-bottom: .75rem; }
+  #finish-dialog h2, .finish-missing, #finish-unsaved, #finish-kept { margin-bottom: .75rem; }
   #finish-dialog .dialog-actions { margin-top: 1rem; }
   #finish-dialog .dialog-actions button.quiet { flex: 0 0 auto; margin: 0 auto; }
   #start-form button { width: 100%; }

@@ -114,11 +114,16 @@ CraftBeerPi's core:
 With them, BrewScribe records each step change the moment it happens, with
 CraftBeerPi's own time, and raises checkpoint reminders as CraftBeerPi
 notifications: "BrewScribe: Record strike water", "Check mash pH before
-mash-out", "Check first runnings", "Check last runnings", "Record before-boil
-readings", "Record after-boil readings" and "Record final volume and OG". "Check
-mash pH before mash-out" comes five brewing minutes before the last mash
-rest's timer runs out, and "Check last runnings" five minutes before the
-sparge step's timer does. "Record final volume and OG" comes when every recipe
+mash-out", "HLT level before the sparge", "Check first runnings", "Check last
+runnings", "HLT level after the sparge", "Record before-boil readings",
+"Record after-boil readings" and "Record final volume and OG". "Check mash pH
+before mash-out" comes five brewing minutes before the last mash rest's timer
+runs out. "HLT level before the sparge" comes as the sparge step starts, just
+before "Check first runnings", and asks for the HLT's level before the sparge
+pump starts. "Check last runnings" comes five minutes before the sparge step's
+timer runs out. "HLT level after the sparge" comes once the sparge step is
+done, before "Record before-boil readings", and asks for the HLT's level
+again. "Record final volume and OG" comes when every recipe
 step is done, while the wort is still in the kettle: it asks for the kettle's
 volume, then the OG from the cooled wort going into the fermenter (or in the
 fermenter, once the recipe's top-up water is mixed in), and gives the recipe's
@@ -311,13 +316,32 @@ before the sparge less 4.6 after." That difference is the reading saved, with
 the two levels beside it. The level after the sparge has to be lower than the
 level before.
 
-You can type the level before on its own and carry on. It stays in this
-browser tab, unsaved, until you add the level after the sparge and save. If
-you move on to First runnings, or the recipe moves on while Sparge water is
-open, the level stays at Sparge water: other stages name it ("Unsaved in
-Sparge water: HLT level before the sparge, 10.0 US gal") with **Go there**,
-and **Finish brew day…** lists it. As with any unsaved field, reloading or
-closing the tab loses it.
+The two levels come at different moments, and BrewScribe's reminders in
+CraftBeerPi ask for each: "HLT level before the sparge" as the sparge step
+starts, and "HLT level after the sparge" once it's done. You can give either
+level here or in Brew Day's box on the reminder, and each screen shows a level
+given on the other.
+
+- **Save readings** with only the level before keeps it in BrewScribe until
+  the level after, and says so: "✓ Kept · HLT 10.0 US gal before the sparge".
+  BrewScribe's server keeps it for the open brew, through restarts. With
+  nothing typed there, the Before box shows it on every device, in its own
+  unit, and the line under the boxes says when it was kept. A new level before
+  replaces it.
+- With the level after too, **Save readings** saves the sparge water worked
+  out from both, as above. A sparge water saved any way, here or in Brew Day,
+  uses up the kept level, and so does finishing the brew. The kept level is
+  never an entry on its own, so it isn't in the log, the report or the
+  downloads.
+- A level before that isn't kept yet, because it hasn't been saved or the
+  server couldn't be reached when it was, stays in this browser tab as an
+  unsaved field. If you move on to First runnings, or the recipe moves on
+  while Sparge water is open, it stays at Sparge water: other stages name it
+  ("Unsaved in Sparge water: HLT level before the sparge, 10.0 US gal") with
+  **Go there**, and **Finish brew day…** lists it. As with any unsaved field,
+  reloading or closing the tab loses it.
+- **Finish brew day…** also says when BrewScribe is keeping a level before the
+  sparge but the sparge water isn't saved.
 
 If you'd rather type the volume itself, for example because water went into
 the HLT during the sparge, choose **Type the sparge volume instead** and type
@@ -357,8 +381,11 @@ then warnings, then everything else. "N more waiting" opens the rest.
   cursor in that reading's box. Once the reading is saved, it says so ("✓ pH
   5.42 recorded"). A reminder that asks for two readings, such as "Record final
   volume and OG", puts the cursor in the first one not yet saved, and says so
-  only once both are saved ("✓ 11.4 US gal · 1.053 SG recorded"). A reading
-  saved in Brew Day's own pop-up shows here like any other.
+  only once both are saved ("✓ 11.4 US gal · 1.053 SG recorded"). "HLT level
+  before the sparge" and "HLT level after the sparge" open Sparge water at the
+  HLT's level before or after the sparge; the first says "✓ HLT 10 US gal
+  kept" once BrewScribe keeps that level. A reading saved in Brew Day's box on
+  a reminder shows here like any other.
 - **Record** on a hop alert opens Boil (Before boil for first-wort hops) at
   that hop's recipe button. It records nothing by itself.
 - **Answer in Brew Day** switches to Brew Day, or to CraftBeerPi's usual start
@@ -371,7 +398,9 @@ BrewScribe makes no sounds itself.
 
 Other pages can open a stage with a link to `/brewscribe/#stage=<id>`, aimed at
 the browser tab named `brewscribe`, optionally followed by `&focus=ph`,
-`gravity`, `volume` or `note`. The stage IDs are `strike_water`, `mash_start`,
+`gravity`, `volume`, `level-before`, `level-after` or `note`.
+`level-before` and `level-after` are Sparge water's boxes for the HLT's level
+before and after the sparge. The stage IDs are `strike_water`, `mash_start`,
 `mash_end`, `sparge_water`, `first_runnings`, `last_runnings`, `pre_boil`,
 `boil`, `post_boil` and `transfer`. `/brewscribe/#now` just shows BrewScribe,
 with the open brew at its open stage. `/brewscribe/#past` opens Past brews, and
@@ -726,7 +755,8 @@ Everything BrewScribe saves stays on the machine that runs CraftBeerPi, in a
 `brewscribe` folder inside CraftBeerPi's config folder:
 
 - `brewday.sqlite3` (with its `-wal` and `-shm` files while CraftBeerPi runs):
-  every brew, entry, recipe step change, reminder and clock check;
+  every brew, entry, recipe step change, reminder and clock check, and the
+  HLT's level before the sparge while BrewScribe keeps it;
 - `brewday.archives/<brew ID>/`: each finished brew's copied temperatures
   (`temperatures.csv`, with a manifest and checksum in `temperatures.json`),
   its `recipe.xml`, its figures for Past brews (`figures.json`, worked out
@@ -1042,11 +1072,22 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
 - `GET /api/days/{day_id}?after_sequence=N`: a brew and its entries received
   after sequence `N`. For a brew that isn't finished, `recipe_plan` gives its
   recipe file's planned OG (`og`, or `null`), whether its equipment profile
-  adds top-up water (`top_up`), and its mash pH (`mash_ph`, a number above 0
-  and up to 14, or `null`), from the copy kept when the brew started or
-  CraftBeerPi's current file with the same recipe; it's `null` with no recipe
-  file for the brew.
+  adds top-up water (`top_up`), its mash pH (`mash_ph`, a number above 0
+  and up to 14, or `null`), its boil volume (`boil_litres`) and its sparge
+  water (`sparge_litres`), both in litres or `null`, from the copy kept when
+  the brew started or CraftBeerPi's current file with the same recipe; it's
+  `null` with no recipe file for the brew. `kept_level` is the HLT's level
+  before the sparge that BrewScribe is keeping for the brew (see
+  [Sparge water](#sparge-water)), with `entry_id`, `value`, `unit`, `vessel`,
+  `vessel_id`, `source_id` and `given_at`, the time BrewScribe was given it; or
+  `null`.
 - `POST /api/days/{day_id}/entries`: save 1 to 200 entries at once.
+- `POST /api/days/{day_id}/kept-level`: keep the HLT's level before the sparge
+  for the open brew, as BrewScribe's page does when it's saved on its own:
+  `entry_id` (a UUID chosen by the client), `value`, `unit` (`us_gal` or `l`),
+  `vessel`, `vessel_id` and `source_id`. It answers with `kept_level`, as
+  above. A new level replaces the one kept, and sending the same one again is
+  safe. A brew that isn't open returns 409 Conflict.
 - `POST /api/days/{day_id}/recipe-link`: confirm the open recipe, or stop
   following it.
 - `GET /api/days/{day_id}/prompts`, `POST /api/days/{day_id}/prompts`: the
@@ -1073,37 +1114,90 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   CraftBeerPi and the server. `/api/settings` gives CraftBeerPi's
   `temperature_unit` (`c` or `f`) and its `clock_format`, `12-hour` or
   `24-hour` (`24-hour` unless CraftBeerPi's setting is exactly `12-hour`).
-- `GET /api/brew-day/readings`: the reminders whose reading Brew Day's pop-up
-  can save here: CraftBeerPi's `Check mash pH` (Early mash) and `BrewScribe:
-  Check mash pH before mash-out` (End of mash). `log` is the open brew
-  (`day_id` and `name`), or `null` with `why_not`, a sentence for the brewer.
-  `temperature_unit` is CraftBeerPi's setting, `c` or `f` (`null` if it can't
-  be read). Each of `reminders` gives its `title`, `stage` and `stage_name`,
-  the `vessel` BrewScribe would save the reading against or `vessel_problem`
-  saying why it can't tell, a `page` link to that stage on BrewScribe's page,
-  and its `readings`. Each reading has its `kind`, `label`, `min` and `max`,
-  and `decimals`, the fewest decimals BrewScribe writes it with: a pH of 5.4
-  is "pH 5.40" in `text` and on BrewScribe's page. `sample_temperature` is
-  `asked` where the reminder's words ask for the sample's temperature and
-  `optional` otherwise; either way a temperature is taken, never needed.
-  `sample_usual` is the range of cooled sample temperatures BrewScribe's page
-  takes without asking you to check them, as `min` and `max` in
-  `temperature_unit` (`null` without a unit). `target` is the brew's mash pH
-  target, which the page shows beside its pH box: the recipe file's mash pH
-  (`mash_ph` in `recipe_plan`), else the `mash_ph_target` of CraftBeerPi's
-  recipe, else `null`. `saved` is the reading standing in that stage now
-  (`entry_id`, `value`, `text` and `occurred_at`) or `null`.
-- `POST /api/brew-day/readings`: save one, with `entry_id` (a UUID chosen by
-  the client), `day_id` (the open brew's), `title` (the reminder's), `kind`
-  (`ph`), `value`, and optionally `temperature` with `temperature_unit`.
-  BrewScribe saves it in the open brew as its page would after **Record** on
-  that reminder, timed when it arrives, with the `source_id` `brew-day`. It
-  answers 201 with `entry_id`, `day_id`, `stage`, `vessel` and `text`, and
-  the same body sent again gets 200 and the same answer. Something wrong in
-  the body returns 400, and a reading that can't be saved as asked returns 409
-  with a `reason`: `no_open_log`, `log_changed`, `entry_id_reused` (that ID
-  was saved with different content) or `vessel_unknown`. Each `error` is a
-  sentence for the brewer.
+- `GET /api/brew-day/readings`: the reminders whose readings Brew Day's box
+  on a reminder can save here: every one that asks for a reading, from
+  CraftBeerPi's `Check mash pH` and `BrewScribe: Record strike water` to
+  `BrewScribe: Record final volume and OG`, and `BrewScribe: Review the
+  finished brew`, an older BrewScribe's title for that last one. `log` is the
+  open brew (`day_id` and `name`), or `null` with `why_not`, a sentence for
+  the brewer. `temperature_unit` is CraftBeerPi's setting, `c` or `f` (`null`
+  if it can't be read). `volume_unit` is `us_gal` or `l`, with `volume_label`
+  `gal` or `L`: every volume, level and sparge water in the answer is in it,
+  and Brew Day sends them in it. It's the unit most used by the open brew's
+  volume readings, else by the newest brew with any, else US gallons when
+  CraftBeerPi uses °F and litres when it uses °C, else `null`.
+  - Each of `reminders` gives its `title`, `stage` and `stage_name`, the
+    `vessel` BrewScribe would save its readings against or `vessel_problem`
+    saying why it can't tell, a `page` link to that stage on BrewScribe's page
+    with the cursor in its first reading, and its `readings`, in the order the
+    reminder asks for them.
+  - Each reading has its `kind` (`ph`, `gravity`, `volume`, `level` or
+    `sparge_water`), `label`, and `asked`: `true` when the reminder's words
+    ask for it, `false` when it's only offered. Nothing is ever required.
+    `usual` is the range BrewScribe's sliders cover and where they start
+    (`min`, `max` and `start`); a reading outside it is still taken.
+    `sample_temperature` is `asked`, `optional` or `none`, and `sample_usual`
+    is the range of cooled sample temperatures BrewScribe's page takes without
+    asking you to check them, as `min` and `max` in `temperature_unit` (`null`
+    without a unit or a sample). `target` is what the recipe plans, with
+    `text` to show, or `null`. `saved` is the reading standing in that stage
+    now, with its `text`, or `null`.
+  - A pH has `min` 0, `max` 14 and `decimals` 2, the fewest decimals
+    BrewScribe writes it with: a pH of 5.4 is "pH 5.40". Its sample
+    temperature is asked at End of mash and After boil. Its `target`, in the
+    two mash stages, is the brew's mash pH target as a number: the recipe
+    file's mash pH (`mash_ph` in `recipe_plan`), else the `mash_ph_target` of
+    CraftBeerPi's recipe.
+  - Gravity has `choices`: SG and °P on a hydrometer and °Bx on a
+    refractometer, each with its own `min`, `max`, `decimals`, `usual` and
+    `sample_temperature`. A hydrometer's sample temperature is asked; °Bx's is
+    optional, or asked when your refractometer has no temperature
+    compensation. `chosen` is the instrument and scale of the newest gravity
+    reading in this brew, else in the newest brew with one, else SG.
+    `refractometer` is your refractometer setup from the newest °Bx reading
+    saved with a wort correction factor, from any brew: the factor, its
+    temperature compensation, and its calibration temperature with that
+    temperature's unit; or `null`. Its `target` is the recipe's OG, at Final
+    volume / transfer and, when the recipe adds no top-up water, at After
+    boil.
+  - A volume, level or sparge water has `unit` (`volume_unit`), `min` 0, `max`
+    `null` and `decimals` 2 in US gallons or 1 in litres, and no sample
+    temperature. A volume's `target` is the recipe file's boil volume, at
+    Before boil and at Last runnings. A level's `saved` is the level
+    BrewScribe is keeping before the sparge, else the level before of the
+    sparge water saved. A sparge water also has `level_before`, the level
+    BrewScribe is keeping, when it's in `volume_unit`; its `target` is the
+    recipe file's sparge water.
+- `POST /api/brew-day/readings`: save readings from one reminder: the open
+  brew's `day_id`, the reminder's `title`, and `readings`, at most one of
+  each kind that reminder takes, each with its own `entry_id` (a UUID chosen
+  by the client).
+  - A pH sends `value` and, if wanted, `temperature` with `temperature_unit`.
+    Gravity sends `value`, `instrument` and `scale`, a pair from `choices`,
+    and a temperature in the same way. A volume or a level sends `value` and
+    `unit`. A sparge water sends `unit` and either `level_after`, with
+    `level_before` too when BrewScribe isn't keeping one or to replace it, or
+    `value`, the sparge volume typed instead; never both.
+  - They're saved all together or not at all, in the open brew, as
+    BrewScribe's page saves them at that stage after **Record** on that
+    reminder, timed when they arrive, with the `source_id` `brew-day`. A °Bx
+    reading is saved with the refractometer setup the GET gives. A level isn't
+    saved: BrewScribe keeps it as the HLT's level before the sparge. A sparge
+    water from the levels has its `value` worked out as before less after, in
+    exact decimals, and `level_before_at` when it used the kept level.
+  - It answers 201 with `day_id`, `stage`, `vessel`, `saved` (each reading's
+    `entry_id`, `kind` and `text`) and `text`, a sentence for Brew Day. The
+    same body sent again gets 200 and the same answer.
+  - A single pH sent with `entry_id`, `kind` (`ph`), `value` and the
+    temperature at the top, instead of in `readings`, is saved in the same way
+    and answered with `entry_id`, `day_id`, `stage`, `vessel` and `text`.
+  - Something wrong in the body returns 400 with a sentence for the brewer,
+    such as "The HLT's level after the sparge should be lower than before
+    it.", "Give the HLT's level before the sparge too.", "Send the HLT's level
+    after the sparge or the sparge volume, not both." or "Choose SG, °Bx or
+    °P." Readings that can't be saved as asked return 409 with a `reason`:
+    `no_open_log`, `log_changed`, `entry_id_reused` (an ID already saved with
+    different content) or `vessel_unknown`, and an `error` sentence.
 - `GET /brewscribe/status/reminder` (inside CraftBeerPi only): just whether
   CraftBeerPi's mash pH reminder is enabled, and its state.
 
@@ -1126,7 +1220,10 @@ holds. When it was worked out from the HLT's levels, it also carries
 the sparge in the entry's `unit`, as they were typed. The two come together or
 not at all, only at `sparge_water`; neither can be negative, the level after
 must be lower than the level before, and `value` must be the level before less
-the level after. A sparge volume typed as it is has `value` alone.
+the level after. A sparge volume typed as it is has `value` alone. A sparge
+water worked out from a level BrewScribe kept may also carry
+`data.level_before_at`, the time the level before was given; it comes only
+with the two levels.
 
 ## Fonts
 

@@ -434,6 +434,7 @@ class RecipeTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DROP TABLE recipe_prompts")
             db.execute("DROP TABLE recipe_tracking")
+            db.execute("DROP TABLE kept_levels")
             db.execute("PRAGMA user_version=3")
         migrated = BrewDayStore(self.path)
         self.assertEqual(migrated.entries(self.day.day_id), before)

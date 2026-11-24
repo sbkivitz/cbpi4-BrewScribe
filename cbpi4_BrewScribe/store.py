@@ -43,6 +43,8 @@ MANUAL_KINDS = frozenset({"volume", "gravity", "ph", "addition", "note"})
 HISTORY_KIND = "history"
 HISTORY_ACTIONS = ("leave_out", "count_again")
 HISTORY_REASON_LIMIT = 200
+# The stage whose volume is the sparge water: saving one ends the wait of the HLT's level kept before the sparge.
+SPARGE_WATER = "sparge_water"
 
 
 def superseded_entries(entries) -> dict:
@@ -179,7 +181,7 @@ class BrewDayStore:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, 4):
+            if version not in (0, 1, 2, 3, 4, 5):
                 raise ValueError(f"Unsupported BrewScribe database version: {version}")
             if version == 0:
                 db.execute(
@@ -265,6 +267,18 @@ class BrewDayStore:
                 )
                 db.execute("CREATE INDEX recipe_prompts_by_day ON recipe_prompts(day_id)")
                 db.execute("PRAGMA user_version=4")
+            if version < 5:
+                # The HLT's level before the sparge, kept for a brew log until the level after: never an entry. kept is
+                # 1 until a Sparge water volume is saved in that log or the log closes. The row stays after that, so the
+                # same level sent again is still known.
+                db.execute(
+                    """CREATE TABLE kept_levels (
+                        day_id TEXT PRIMARY KEY REFERENCES brew_days(day_id),
+                        data TEXT NOT NULL,
+                        kept INTEGER NOT NULL CHECK(kept IN (0, 1))
+                    )"""
+                )
+                db.execute("PRAGMA user_version=5")
 
     @contextmanager
     def _connection(self, write: bool = False):
@@ -488,6 +502,9 @@ class BrewDayStore:
                 int(source_clock_trusted),
             ),
         )
+        if entry.kind == "volume" and entry.data.get("measurement_stage") == SPARGE_WATER:
+            # The sparge water is saved, from whichever screen, so the level kept for it is no longer waiting.
+            db.execute("UPDATE kept_levels SET kept=0 WHERE day_id=?", (day_id,))
         return self._entry(
             db, db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
         )
@@ -707,6 +724,95 @@ class BrewDayStore:
             reading = self._record_clock(db, reading)
             entry = Entry(entry_id, kind, reading.wall_time, source_id, data, reading.context())
             return self._append(db, day_id, [entry], reading, source_clock_trusted=True)[0], True
+
+    def append_readings_on_receipt(
+        self, day_id: str, source_id: str, readings: list, same: Callable,
+    ) -> tuple[list[StoredEntry], bool]:
+        """Save several readings into the open brew log together, all or none, timed when the server receives them, by
+        the same rules as append. readings is a list of (entry_id, kind, data). An entry ID already saved is kept as it
+        is when same(entry, index) says it's that reading, and otherwise nothing is saved (ConflictError). Returns the
+        entries in the order given and whether any is new. Raises NotOpenError when a reading is new and day_id isn't
+        the open log."""
+        day_id = _identifier(day_id)
+        items = [(_identifier(entry_id), kind, data) for entry_id, kind, data in readings]
+        reading = self.time_source.capture()
+        with self._connection(write=True) as db:
+            saved = {}
+            for index, (entry_id, _, _) in enumerate(items):
+                row = db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
+                if row is not None:
+                    entry = self._entry(db, row)
+                    if not same(entry, index):
+                        raise ConflictError("An entry ID was reused with different content")
+                    saved[entry_id] = entry
+            fresh = [item for item in items if item[0] not in saved]
+            if fresh:
+                open_day = db.execute("SELECT day_id FROM brew_days WHERE status != 'finished'").fetchone()
+                if open_day is None or open_day["day_id"] != day_id:
+                    raise NotOpenError(None if open_day is None else open_day["day_id"])
+                reading = self._record_clock(db, reading)
+                entries = [Entry(entry_id, kind, reading.wall_time, source_id, data, reading.context())
+                           for entry_id, kind, data in fresh]
+                for entry in self._append(db, day_id, entries, reading, source_clock_trusted=True):
+                    saved[entry.entry_id] = entry
+            return [saved[entry_id] for entry_id, _, _ in items], bool(fresh)
+
+    def keep_level(self, day_id: str, level: dict) -> tuple[dict, bool]:
+        """Keep the HLT's level before the sparge for the open brew log, in place of any kept before, until a Sparge
+        water volume is saved in that log or the log closes. It's never an entry. level has entry_id, value, unit,
+        vessel, vessel_id and source_id, and gets given_at, when BrewScribe received it. Returns the level and whether
+        it's new: one with the same entry ID, already kept for this log, is returned as it was given, for the caller to
+        compare. Raises NotOpenError when day_id isn't the open log, and ConflictError when an entry has the ID."""
+        day_id, entry_id = _identifier(day_id), _identifier(level["entry_id"])
+        reading = self.time_source.capture()
+        with self._connection(write=True) as db:
+            previous = db.execute("SELECT data FROM kept_levels WHERE day_id=?", (day_id,)).fetchone()
+            if previous is not None and json.loads(previous["data"])["entry_id"] == entry_id:
+                return json.loads(previous["data"]), False
+            if db.execute("SELECT 1 FROM entries WHERE entry_id=?", (entry_id,)).fetchone() is not None:
+                raise ConflictError("An entry ID was reused with different content")
+            open_day = db.execute("SELECT day_id FROM brew_days WHERE status != 'finished'").fetchone()
+            if open_day is None or open_day["day_id"] != day_id:
+                raise NotOpenError(None if open_day is None else open_day["day_id"])
+            reading = self._record_clock(db, reading)
+            kept = {**level, "entry_id": entry_id, "given_at": reading.wall_time}
+            db.execute("INSERT OR REPLACE INTO kept_levels(day_id, data, kept) VALUES (?, ?, 1)",
+                       (day_id, _json_object(kept)))
+            return kept, True
+
+    def kept_level(self, day_id: str, *, ended: bool = False) -> Optional[dict]:
+        """The HLT's level before the sparge that BrewScribe is keeping for a brew log, or None. With ended, also the
+        last one given once it's no longer kept, so the same level sent again is still known."""
+        day_id = _identifier(day_id)
+        with self._connection() as db:
+            row = db.execute(f"SELECT data FROM kept_levels WHERE day_id=?{'' if ended else ' AND kept=1'}",
+                             (day_id,)).fetchone()
+            return None if row is None else json.loads(row["data"])
+
+    def newest_refractometer_reading(self) -> Optional[StoredEntry]:
+        """The newest °Bx reading saved with a wort correction factor that still stands, from any brew: the newest
+        refractometer setup the server has, as BrewScribe's page saves its setup with each °Bx reading. By the reading's
+        time, then by receipt. A reading later corrected or withdrawn is passed over, so a factor the brewer took back is
+        never used again; a correction is a reading of its own."""
+        with self._connection() as db:
+            rows = db.execute(
+                """SELECT * FROM entries WHERE kind='gravity' AND data LIKE '%"wort_correction_factor"%'
+                   ORDER BY sequence"""
+            ).fetchall()
+            readings = [self._entry(db, row) for row in rows]
+            readings = [entry for entry in readings if entry.data.get("scale") == "brix"
+                        and "wort_correction_factor" in entry.data]
+            for entry in sorted(readings, key=lambda entry: (normalize_instant(entry.occurred_at), entry.sequence),
+                                reverse=True):
+                # A correction names the entry it replaces and a withdrawal the entries it withdraws, by entry ID.
+                taken_back = db.execute(
+                    """SELECT 1 FROM entries WHERE entry_id != ? AND kind IN ('gravity', 'withdrawal')
+                       AND data LIKE ?""",
+                    (entry.entry_id, f'%"{entry.entry_id}"%'),
+                ).fetchone()
+                if taken_back is None:
+                    return entry
+        return None
 
     @staticmethod
     def _is_recipe_link(db, row):
@@ -1114,6 +1220,8 @@ class BrewDayStore:
                     (now, reason, day_id),
                 )
                 self._lifecycle(db, day_id, "finished", now, received_clock=reading, reason=reason)
+                # A level kept for the sparge water goes with the log: nothing is saved from it.
+                db.execute("UPDATE kept_levels SET kept=0 WHERE day_id=?", (day_id,))
                 if encoded_boundary is not None:
                     db.execute(
                         """UPDATE temperature_boundaries SET end_boundary=?

@@ -1,45 +1,119 @@
 """Readings Brew Day saves in BrewScribe from its reminder pop-ups, and what BrewScribe's page would save them as.
 
-Brew Day's prompt for a reminder that asks for a reading can save that reading here, so the brewer needn't switch to
-BrewScribe's tab. The entry must be the one BrewScribe's page saves after RECORD on the same reminder, so the functions
-below follow the page's own rules (web/recipe.js, web/vessels.js and web/app.js) with what the server can see:
-CraftBeerPi's recipe and kettles, and the brew log. What each browser keeps for itself (its equipment roles, a vessel
-or stage the brewer chose there, a paused recipe, unsaved fields) never reaches the server, so these are the rules of a
-page that follows the recipe, as the page does until the brewer says otherwise there.
+Brew Day's prompt for a reminder that asks for a reading can save it here, so the brewer needn't switch to BrewScribe's
+tab. Each entry must be the one BrewScribe's page saves at the same stage, so the functions below follow the page's own
+rules (web/recipe.js, web/vessels.js and web/app.js) with what the server can see: CraftBeerPi's recipe and kettles,
+and the brew log. What each browser keeps for itself (its equipment roles, a vessel or stage the brewer chose there, a
+paused recipe, unsaved fields) never reaches the server, so these are the rules of a page that follows the recipe, as
+the page does until the brewer says otherwise there.
 """
 
 from __future__ import annotations
 
+import math
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
 from .recipe_reference import mash_ph_target
 from .recipes import recipe_definition, step_phase
+from .report_data import sparge_levels
 from .store import _same_json, superseded_entries
 
-# The reminders Brew Day may save a reading for, by the title CraftBeerPi shows: the stage BrewScribe saves it in, the
-# readings it takes, in the order Brew Day asks for them, and whether its words ask for the sample's temperature
-# ("asked") or not ("optional"). Either way BrewScribe takes a temperature and never needs one; Brew Day shows a box
-# for it only where asked. The same titles and stages as REMINDER_TARGETS in web/alarms.js, where RECORD on
-# BrewScribe's page puts the cursor in the same reading.
+# The sparge water's two reminders (native_reminders.py): the HLT's level as the sparge starts, kept until the level
+# after it, which saves the sparge water.
+LEVEL_BEFORE = "BrewScribe: HLT level before the sparge"
+LEVEL_AFTER = "BrewScribe: HLT level after the sparge"
+
+
+def _asked(kind):
+    return {"kind": kind, "asked": True}
+
+
+def _offered(kind):
+    return {"kind": kind, "asked": False}
+
+
+# The reminders Brew Day may save readings for, by the title CraftBeerPi shows: the stage BrewScribe saves them in, and
+# the readings each takes, in the order Brew Day asks for them. A reading the reminder's own words ask for is asked; an
+# offered one is one the brewer often takes then. BrewScribe never needs any of them. The same titles and stages as
+# REMINDER_TARGETS in web/alarms.js, where RECORD on BrewScribe's page opens the same stage.
 READING_REMINDERS = {
     # CraftBeerPi's own early-mash reminder (StepController), which BrewScribe turns on at startup.
-    "Check mash pH": {"stage": "mash_start", "readings": ("ph",), "sample_temperature": "optional"},
-    # BrewScribe's own reminder (native_reminders.py), which says to record the cooled sample's temperature.
-    "BrewScribe: Check mash pH before mash-out": {"stage": "mash_end", "readings": ("ph",), "sample_temperature": "asked"},
+    "Check mash pH": {"stage": "mash_start", "readings": (_asked("ph"),)},
+    # The rest are BrewScribe's own reminders (native_reminders.py).
+    "BrewScribe: Check mash pH before mash-out": {"stage": "mash_end", "readings": (_asked("ph"),)},
+    # The HLT's fill. Its treatments stay on BrewScribe's page.
+    "BrewScribe: Record strike water": {"stage": "strike_water", "readings": (_asked("volume"),)},
+    LEVEL_BEFORE: {"stage": "sparge_water", "readings": (_asked("level"),)},
+    "BrewScribe: Check first runnings": {"stage": "first_runnings", "readings": (_asked("gravity"), _offered("ph"))},
+    "BrewScribe: Check last runnings": {
+        "stage": "last_runnings", "readings": (_asked("gravity"), _offered("ph"), _offered("volume"))},
+    LEVEL_AFTER: {"stage": "sparge_water", "readings": (_asked("sparge_water"),)},
+    "BrewScribe: Record before-boil readings": {"stage": "pre_boil", "readings": (_asked("volume"), _asked("gravity"))},
+    "BrewScribe: Record after-boil readings": {
+        "stage": "post_boil", "readings": (_asked("volume"), _asked("gravity"), _offered("ph"))},
+    "BrewScribe: Record final volume and OG": {"stage": "transfer", "readings": (_asked("volume"), _asked("gravity"))},
+    # The same reminder as an older BrewScribe titles it: CraftBeerPi keeps a reminder up across an update.
+    "BrewScribe: Review the finished brew": {"stage": "transfer", "readings": (_asked("volume"), _asked("gravity"))},
 }
 # The stages' names as BrewScribe's page shows them (manualCheckpoints in web/app.js).
-STAGE_NAMES = {"mash_start": "Early mash", "mash_end": "End of mash"}
-# Each kind of reading: its label, the values BrewScribe accepts, and the fewest decimals it's written with, here and on
-# BrewScribe's page (PH_DECIMALS in web/math.js): 5.40, as Brew Day's pH box shows it.
-READINGS = {"ph": {"label": "pH", "min": 0, "max": 14, "decimals": 2}}
+STAGE_NAMES = {
+    "strike_water": "HLT water prep", "mash_start": "Early mash", "mash_end": "End of mash",
+    "sparge_water": "Sparge water", "first_runnings": "First runnings", "last_runnings": "Last runnings",
+    "pre_boil": "Before boil", "post_boil": "After boil", "transfer": "Final volume / transfer",
+}
+# Each kind of reading Brew Day may send: its label, what the brewer's sentences call it, and the box a link to
+# BrewScribe's page puts the cursor in.
+LABELS = {"ph": "pH", "gravity": "Gravity", "volume": "Volume", "level": "HLT level before the sparge",
+          "sparge_water": "Sparge water"}
+NAMES = {"ph": "pH", "gravity": "gravity", "volume": "volume", "level": "the HLT's level before the sparge",
+         "sparge_water": "sparge water"}
+LINK_FOCUS = {"ph": "ph", "gravity": "gravity", "volume": "volume", "level": "level-before",
+              "sparge_water": "level-after"}
+# A pH: what BrewScribe accepts, the fewest decimals it's written with here and on BrewScribe's page (PH_DECIMALS in
+# web/math.js), 5.40 as Brew Day's pH box shows it, and usual, the range the page's slider covers and where it starts
+# (readingRange in web/app.js), for Brew Day's keys.
+READINGS = {"ph": {"label": "pH", "min": 0, "max": 14, "decimals": 2, "usual": {"min": 4, "max": 7, "start": 5.4}}}
+# The stages whose reminders' words ask for the pH sample's temperature: End of mash ("record its actual temperature")
+# and After boil ("Keep each sample's own temperature").
+PH_SAMPLE_ASKED = ("mash_end", "post_boil")
+# Gravity as Brew Day offers it, in this order, each with what BrewScribe accepts, its fewest decimals and the page's
+# slider range. A hydrometer's reading depends on the sample's temperature, so it's asked for. A refractometer's
+# temperature compensation (ATC) usually covers it, so it's offered, unless the brewer's setup says there's none.
+GRAVITY_CHOICES = (
+    {"instrument": "hydrometer", "scale": "sg", "label": "SG", "min": 0.9, "max": 1.5, "decimals": 3,
+     "usual": {"min": 1.0, "max": 1.12, "start": 1.05}},
+    {"instrument": "refractometer", "scale": "brix", "label": "°Bx", "min": 0, "max": 100, "decimals": 1,
+     "usual": {"min": 0, "max": 25, "start": 12}},
+    {"instrument": "hydrometer", "scale": "plato", "label": "°P", "min": 0, "max": 100, "decimals": 1,
+     "usual": {"min": 0, "max": 25, "start": 12}},
+)
+SCALES = {choice["scale"]: choice for choice in GRAVITY_CHOICES}
+# The choice to start in when no gravity has been saved: the hydrometer in SG.
+FIRST_CHOICE = {"instrument": "hydrometer", "scale": "sg"}
+# Volumes, levels and the sparge water by unit: the word Brew Day shows, the fewest decimals, and the page's slider
+# range.
+VOLUME_UNITS = {
+    "us_gal": {"label": "gal", "decimals": 2, "usual": {"min": 0, "max": 20, "start": 5}},
+    "l": {"label": "L", "decimals": 1, "usual": {"min": 0, "max": 80, "start": 20}},
+}
+LITRES_PER_US_GALLON = 3.785411784
 # The cooled-sample temperatures BrewScribe's page takes without asking the brewer to check them, by temperature unit,
 # bounds included: sampleTemperatureWarning in web/math.js warns below 10 °C and above 35 °C.
 SAMPLE_USUAL = {"c": {"min": 10, "max": 35}, "f": {"min": 50, "max": 95}}
 # The stages where BrewScribe's page shows the recipe's mash pH target beside its pH box (updateStageNavigation).
 MASH_STAGES = ("mash", "mash_start", "mash_end")
+# Each stage's equipment role and the kettle names it goes by (equipmentRoles and stageRole in web/vessels.js).
+ROLES = {
+    "hlt": {"name": "HLT / Hot Liquor Tank", "aliases": ("hlt", "hot liquor tank"),
+            "stages": ("strike_water", "sparge_water")},
+    "mash": {"name": "Mash Tun", "aliases": ("mash tun",), "stages": ("mash", "mash_start", "mash_end")},
+    "boil": {"name": "Boil Kettle", "aliases": ("boil kettle",),
+             "stages": ("first_runnings", "last_runnings", "pre_boil", "boil", "post_boil", "transfer")},
+}
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
@@ -104,9 +178,9 @@ def _configured(vessels, vessel_id):
     return next((vessel for vessel in vessels if vessel["id"] == vessel_id), None)
 
 
-def _recipe_vessel(vessels, recipe, prompt, step_id):
-    """The vessel the recipe gives a mash stage (vessels.js recipeVessel): (vessel, None), (None, why it can't tell),
-    or None when the recipe doesn't say."""
+def _recipe_vessel(vessels, recipe, stage, prompt, step_id):
+    """The vessel the recipe gives a stage in the mash or the boil kettle (vessels.js recipeVessel): (vessel, None),
+    (None, why it can't tell), or None when the recipe doesn't say. HLT water prep and Sparge water never ask it."""
     steps = recipe["steps"]
     context_step_id = (prompt or {}).get("step_id") or step_id
     linked = next((step for step in steps if step["id"] == context_step_id), None) if context_step_id else None
@@ -114,17 +188,27 @@ def _recipe_vessel(vessels, recipe, prompt, step_id):
             linked is None or (prompt or {}).get("recipe_name") and prompt["recipe_name"] != recipe["name"]):
         return None, ("The linked reminder is not an available step of the current recipe. Choose the actual vessel; "
                       "the reminder link has not been changed.")
-    if linked is not None and linked["type"] != "MashStep" and step_phase(linked) == "mash_out":
+    role = stage_role(stage)
+    if role == "mash" and linked is not None and linked["type"] != "MashStep" and step_phase(linked) == "mash_out":
         applicable = [step for step in steps[:steps.index(linked)]
                       if step["type"] == "MashStep" and step_phase(step) != "sparge"]
         description = "mash steps before mash-out (sample vessel, not the heating vessel)"
+    elif stage == "post_boil" and linked is not None and _kettle(linked):
+        applicable, description = [linked], "linked after-boil step"
     else:
-        applicable = [step for step in steps
-                      if step["type"] == "MashStep" and (linked is None or step["id"] == linked["id"])]
-        description = "actual mash step"
+        kind = {"mash": "MashStep", "boil": "BoilStep"}.get(role)
+        applicable = ([step for step in steps if step["type"] == kind] if kind
+                      else [linked] if linked is not None else [])
+        # The runnings, after the boil and the transfer take any boil step's kettle; the others the linked step's.
+        if linked is not None and stage not in ("first_runnings", "last_runnings", "post_boil", "transfer"):
+            applicable = [step for step in applicable if step["id"] == linked["id"]]
+        description = ("boil step (receiving kettle)" if stage in ("first_runnings", "last_runnings")
+                       else "boil step (suggested transfer source)" if stage == "transfer"
+                       else "actual mash step" if kind == "MashStep" else "boil step" if kind == "BoilStep"
+                       else "linked step")
     if not applicable:
         return ((None, "The linked recipe step does not identify this stage's vessel. Choose the actual vessel.")
-                if linked is not None else None)
+                if linked is not None and stage not in ("first_runnings", "last_runnings", "transfer") else None)
     kettles = {_kettle(step) for step in applicable}
     if not any(kettles):
         return None
@@ -135,31 +219,46 @@ def _recipe_vessel(vessels, recipe, prompt, step_id):
             else (None, f"The recipe's {description} vessel is no longer configured. Choose the actual vessel."))
 
 
+def stage_role(stage: str) -> Optional[str]:
+    """The equipment role a stage's readings go in: hlt, mash or boil (stageRole in web/vessels.js)."""
+    return next((role for role, item in ROLES.items() if stage in item["stages"]), None)
+
+
+def _named_vessel(vessels, stage):
+    """The only kettle named as the stage's role usually is (vessels.js defaultVessel, without equipment roles):
+    (vessel, None), or (None, why not). The page's words, without its advice to save an Equipment role: a role stays in
+    the browser it's saved in, so it never decides the vessel of a reading from Brew Day."""
+    role = ROLES[stage_role(stage)]
+    named = [vessel for vessel in vessels if re.sub(r"\s+", " ", vessel["name"].strip()).lower() in role["aliases"]]
+    if len(named) == 1:
+        return named[0], None
+    return None, (f"More than one configured vessel matches {role['name']}. Choose the actual vessel." if named
+                  else f"No unique {role['name']} is identified. Choose the actual vessel.")
+
+
 def suggested_vessel(vessels: list, recipe: dict, stage: str, prompt: Optional[dict] = None,
                      follow_step: Optional[dict] = None) -> tuple:
-    """The vessel BrewScribe's page suggests for a reading in a mash stage (app.js resolveVessel, with vessels.js
+    """The vessel BrewScribe's page suggests for a reading in a stage (app.js resolveVessel, with vessels.js
     defaultVessel and recipeVessel): (vessel, None), or (None, why it can't tell, in the page's words). The page also
     keeps equipment roles, and vessels a brewer chose, in each browser; the server can't see those, so only the recipe
     and the kettles' names count here, as on a browser with none saved."""
+    if stage in ROLES["hlt"]["stages"]:
+        # Water preparation and the sparge water come from the HLT, whichever kettle the recipe heats.
+        return _named_vessel(vessels, stage)
     mash_out_heater = (stage == "mash_end" and follow_step is not None and follow_step["type"] != "MashStep"
                        and step_phase(follow_step) == "mash_out")
-    if follow_step is not None and prompt is None and not mash_out_heater:
+    if (follow_step is not None and prompt is None and not mash_out_heater
+            and stage not in ("first_runnings", "last_runnings", "transfer")):
         step = next((item for item in recipe["steps"] if item["id"] == follow_step["id"]), None)
         kettle = _kettle(step) if step is not None else None
         if kettle:
             vessel = _configured(vessels, kettle)
             return ((vessel, None) if vessel is not None
                     else (None, "The confirmed recipe step's vessel is no longer configured. Choose the actual vessel."))
-    from_recipe = _recipe_vessel(vessels, recipe, prompt, follow_step["id"] if follow_step is not None else None)
+    from_recipe = _recipe_vessel(vessels, recipe, stage, prompt, follow_step["id"] if follow_step is not None else None)
     if from_recipe is not None:
         return from_recipe
-    named = [vessel for vessel in vessels if re.sub(r"\s+", " ", vessel["name"].strip()).lower() == "mash tun"]
-    if len(named) == 1:
-        return named[0], None
-    # The page's words without its advice to save an Equipment role: a role stays in the browser it's saved in, so it
-    # never decides the vessel of a reading from Brew Day.
-    return None, ("More than one configured vessel matches Mash Tun. Choose the actual vessel." if named
-                  else "No unique Mash Tun is identified. Choose the actual vessel.")
+    return _named_vessel(vessels, stage)
 
 
 def log_recipe(link: Optional[dict], current: Optional[dict]) -> Optional[dict]:
@@ -210,13 +309,60 @@ def reading_context(stage: str, vessels: list, current: dict, link: Optional[dic
     }
 
 
-def reading_data(stage: str, reading: dict, context: dict) -> dict:
-    """The entry's data, as saveEntries in app.js builds it: entryData's fields, then the recipe link, the recipe
-    reminder and the stage."""
-    data = {"vessel": context["vessel"]["name"], "vessel_id": context["vessel"]["id"], "value": reading["value"]}
+def entry_fields(reading: dict, refractometer: Optional[dict] = None, temperature_unit: Optional[str] = None,
+                 kept: Optional[dict] = None) -> dict:
+    """A reading's own fields in its entry, as entryData in web/app.js writes them for that kind. A °Bx reading carries
+    the brewer's refractometer setup, as refractometerData does, with its calibration temperature in the reading's
+    temperature unit, else temperature_unit. A sparge water worked out from the HLT's levels uses the level kept before
+    the sparge, and the time it was given, unless the level before is sent too."""
+    kind = reading["kind"]
+    if kind in ("ph", "gravity"):
+        fields = ({"instrument": reading["instrument"], "scale": reading["scale"]} if kind == "gravity" else {})
+        fields["value"] = reading["value"]
+        if (reading.get("instrument"), reading.get("scale")) == ("refractometer", "brix"):
+            fields.update(refractometer_fields(reading, refractometer, temperature_unit))
+        elif "temperature" in reading:
+            fields.update(temperature=reading["temperature"], temperature_unit=reading["temperature_unit"])
+        return fields
+    if kind == "sparge_water" and "value" not in reading:
+        before = reading["level_before"] if "level_before" in reading else kept["value"]
+        fields = {"value": sparge_water(before, reading["level_after"]), "level_before": before,
+                  "level_after": reading["level_after"]}
+        if "level_before" not in reading:
+            fields["level_before_at"] = kept["given_at"]
+    else:
+        fields = {"value": reading["value"]}
+    return {**fields, "unit": reading["unit"], "basis": "observed"}
+
+
+def refractometer_fields(reading: dict, refractometer: Optional[dict], temperature_unit: Optional[str]) -> dict:
+    """A °Bx reading's refractometer fields (refractometerData in web/app.js): the setup's temperature compensation and
+    wort correction factor, never a guessed one, and its calibration temperature, in the sample's temperature unit when
+    there is one. The ATC range is the brewer's check on one sample, so a reading from Brew Day hasn't confirmed it."""
+    setup = refractometer or {}
+    fields = {"temperature_compensation": setup.get("temperature_compensation", "unknown"), "atc_range_confirmed": False}
+    if "wort_correction_factor" in setup:
+        fields["wort_correction_factor"] = setup["wort_correction_factor"]
     if "temperature" in reading:
-        data["temperature"] = reading["temperature"]
-        data["temperature_unit"] = reading["temperature_unit"]
+        fields.update(temperature=reading["temperature"], temperature_unit=reading["temperature_unit"])
+    if "calibration_temperature" in setup:
+        unit = reading.get("temperature_unit") or temperature_unit or setup["calibration_temperature_unit"]
+        calibration = setup["calibration_temperature"]
+        if setup["calibration_temperature_unit"] != unit:
+            calibration = calibration * 9 / 5 + 32 if unit == "f" else (calibration - 32) * 5 / 9
+        fields.update(calibration_temperature=calibration, temperature_unit=unit)
+    return fields
+
+
+def sparge_water(before, after) -> float:
+    """The HLT's level before the sparge less its level after, worked out in exact decimals: 10.0 and 4.6 give 5.4."""
+    return float(Decimal(repr(before)) - Decimal(repr(after)))
+
+
+def reading_data(stage: str, fields: dict, context: dict) -> dict:
+    """The entry's data, as saveEntries in app.js builds it: the vessel and entryData's fields, then the recipe link,
+    the recipe reminder and the stage."""
+    data = {"vessel": context["vessel"]["name"], "vessel_id": context["vessel"]["id"], **fields}
     if context["recipe_link_id"]:
         data["recipe_link_id"] = context["recipe_link_id"]
     if context["recipe_prompt_id"]:
@@ -252,13 +398,55 @@ def reading_text(kind: str, value) -> str:
     return f"{READINGS[kind]['label']} {reading_number(value, READINGS[kind]['decimals'])}"
 
 
+def _places(values, decimals: int) -> int:
+    """How many decimals numbers written together get: at least decimals, and as many as the longest has, so they're
+    never rounded and line up."""
+    written = [number_text(value) for value in values]
+    return max([decimals] + [len(text.partition(".")[2]) for text in written if "e" not in text])
+
+
+def gravity_text(value, scale: str) -> str:
+    """A gravity as Brew Day shows it, with at least its scale's decimals: "1.048 SG", "12.5 °Bx", "12.0 °P"."""
+    choice = SCALES[scale]
+    return f"{reading_number(value, choice['decimals'])} {choice['label']}"
+
+
+def volume_text(value, unit: str) -> str:
+    """A volume as Brew Day shows it, with at least its unit's decimals: "6.40 gal", "24.2 L"."""
+    spec = VOLUME_UNITS[unit]
+    return f"{reading_number(value, spec['decimals'])} {spec['label']}"
+
+
+def sparge_text(data: dict) -> str:
+    """A sparge water as Brew Day shows it: "5.40 gal (HLT 10.00 → 4.60)" when it was worked out from the HLT's levels,
+    the three numbers with the same decimals so they add up, else just the volume: "5.50 gal"."""
+    levels = sparge_levels(data)
+    if levels is None:
+        return volume_text(data["value"], data["unit"])
+    spec = VOLUME_UNITS[data["unit"]]
+    places = _places((data["value"], *levels), spec["decimals"])
+    value, before, after = (reading_number(number, places) for number in (data["value"], *levels))
+    return f"{value} {spec['label']} ({data['vessel']} {before} → {after})"
+
+
+def level_text(level: dict) -> str:
+    """The HLT's level before the sparge as Brew Day shows it: "HLT 10.00 gal before the sparge"."""
+    return f"{level['vessel']} {volume_text(level['value'], level['unit'])} before the sparge"
+
+
 def standing_reading(entries, stage: str, kind: str):
     """The reading BrewScribe's page shows for a reminder as "✓ pH 5.42 recorded" (alarms.js reminderRecorded): the
     newest of that kind in the stage, leaving out those corrected or withdrawn. The page reads times to the millisecond
     and keeps entries in entry ID order, so a tie goes to the lowest ID."""
+    return newest_reading(entries, kind, stage)
+
+
+def newest_reading(entries, kind: str, stage: Optional[str] = None):
+    """The newest reading of a kind standing in a brew log, in one stage or any, by the same rule as standing_reading."""
     gone = superseded_entries(entries)
     readings = sorted((entry for entry in entries if entry.kind == kind and entry.entry_id not in gone
-                       and entry.data.get("measurement_stage") == stage), key=lambda entry: entry.entry_id)
+                       and (stage is None or entry.data.get("measurement_stage") == stage)),
+                      key=lambda entry: entry.entry_id)
     return max(readings, key=_milliseconds, default=None)
 
 
@@ -266,39 +454,213 @@ def _milliseconds(entry):
     return (datetime.fromisoformat(entry.occurred_at.replace("Z", "+00:00")) - _EPOCH) // timedelta(milliseconds=1)
 
 
-def reminder_answer(title: str, temperature_unit: Optional[str], context: Optional[dict] = None, entries=(),
-                    plan: Optional[dict] = None) -> dict:
-    """One reminder in the answer to GET /api/brew-day/readings, its sample temperatures in temperature_unit. Without
-    a context there's no open log to save in. plan is the open brew's plan from its recipe file (recipe_plan in
-    summary.py), or None."""
+def most_used_volume_unit(entries) -> Optional[str]:
+    """The unit most used by a brew log's volume readings, as its report takes it (Sheet.volume_unit in report_data.py):
+    US gallons on a tie, and None with no volume readings."""
+    gone = superseded_entries(entries)
+    units = Counter(entry.data.get("unit") for entry in entries
+                    if entry.kind == "volume" and entry.entry_id not in gone)
+    counted = [unit for unit in VOLUME_UNITS if units[unit]]
+    return max(counted, key=lambda unit: units[unit]) if counted else None
+
+
+def gravity_choice(entry) -> dict:
+    """The gravity choice Brew Day's box starts in: the instrument and scale of the brewer's newest gravity reading,
+    when Brew Day offers that pair, else the hydrometer in SG."""
+    pair = (entry.data.get("instrument"), entry.data.get("scale")) if entry is not None else None
+    if any(pair == (choice["instrument"], choice["scale"]) for choice in GRAVITY_CHOICES):
+        return {"instrument": pair[0], "scale": pair[1]}
+    return dict(FIRST_CHOICE)
+
+
+def refractometer_setup(entry) -> Optional[dict]:
+    """The brewer's refractometer setup, from a °Bx reading saved with it (BrewDayStore.newest_refractometer_reading):
+    its wort correction factor, temperature compensation, and calibration temperature with that temperature's unit,
+    each only when the reading has it. The sample's own temperature and its ATC check aren't the setup, so they stay
+    behind. None with no such reading."""
+    if entry is None:
+        return None
+    data = entry.data
+    setup = {"wort_correction_factor": data["wort_correction_factor"]}
+    if "temperature_compensation" in data:
+        setup["temperature_compensation"] = data["temperature_compensation"]
+    if "calibration_temperature" in data and data.get("temperature_unit") in SAMPLE_USUAL:
+        setup.update(calibration_temperature=data["calibration_temperature"],
+                     calibration_temperature_unit=data["temperature_unit"])
+    return setup
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _og_target(stage: str, plan: Optional[dict]) -> Optional[dict]:
+    """The recipe's planned OG for Brew Day's gravity box: at Final volume / transfer, and at After boil when the recipe
+    adds no top-up water, as the last reminder takes the OG (finish_message in native_reminders.py)."""
+    og = plan.get("og") if isinstance(plan, dict) else None
+    if not _number(og) or not (stage == "transfer" or stage == "post_boil" and plan.get("top_up") is not True):
+        return None
+    value = round(og, SCALES["sg"]["decimals"])
+    return {"value": value, "scale": "sg", "text": f"recipe OG {value:.3f}"}
+
+
+def _volume_target(kind: str, stage: str, plan: Optional[dict], unit: Optional[str]) -> Optional[dict]:
+    """The recipe file's volume for Brew Day's box, in unit: its boil volume (the report's planned volume before the
+    boil) at Before boil and Last runnings, where it says how much to collect, and its sparge volume (the report's
+    planned sparge liquor) for the sparge water."""
+    if unit not in VOLUME_UNITS or not isinstance(plan, dict):
+        return None
+    if kind == "volume" and stage in ("pre_boil", "last_runnings"):
+        litres, words = plan.get("boil_litres"), "recipe boil volume"
+    elif kind == "sparge_water":
+        litres, words = plan.get("sparge_litres"), "recipe sparge"
+    else:
+        return None
+    if not _number(litres) or litres <= 0:
+        return None
+    spec = VOLUME_UNITS[unit]
+    value = round(litres / LITRES_PER_US_GALLON if unit == "us_gal" else litres, spec["decimals"])
+    return {"value": value, "unit": unit, "text": f"{words} {value:.{spec['decimals']}f} {spec['label']}"}
+
+
+def _saved_entry(kind: str, entry) -> dict:
+    """A reading standing in a stage, for Brew Day: its ID, value and words, and what else its kind needs."""
+    data = entry.data
+    if kind == "ph":
+        return {"entry_id": entry.entry_id, "value": data["value"], "text": reading_text("ph", data["value"]),
+                "occurred_at": entry.occurred_at}
+    if kind == "gravity":
+        return {"entry_id": entry.entry_id, "value": data["value"], "instrument": data["instrument"],
+                "scale": data["scale"], "text": gravity_text(data["value"], data["scale"]),
+                "occurred_at": entry.occurred_at}
+    saved = {"entry_id": entry.entry_id, "value": data["value"], "unit": data["unit"]}
+    if kind == "sparge_water":
+        saved.update(level_before=data.get("level_before"), level_after=data.get("level_after"),
+                     text=sparge_text(data))
+    else:
+        saved["text"] = volume_text(data["value"], data["unit"])
+    return {**saved, "occurred_at": entry.occurred_at}
+
+
+def _level_saved(kept: Optional[dict], entries) -> Optional[dict]:
+    """The level before the sparge for Brew Day's level box: the one BrewScribe is keeping, else the level before of
+    the sparge water standing, else None."""
+    if kept is None:
+        water = standing_reading(entries, "sparge_water", "volume")
+        levels = sparge_levels(water.data) if water is not None else None
+        if levels is None:
+            return None
+        kept = {"value": levels[0], "unit": water.data["unit"], "vessel": water.data["vessel"]}
+    return {"value": kept["value"], "unit": kept["unit"], "text": level_text(kept)}
+
+
+def _reading(kind: str, asked: bool, stage: str, facts: dict, context: Optional[dict], entries) -> dict:
+    """One reading of a reminder in the answer to GET /api/brew-day/readings."""
+    plan = facts.get("plan") if context else None
+    usual = SAMPLE_USUAL.get(facts.get("temperature_unit"))
+    if kind == "ph":
+        spec = READINGS["ph"]
+        saved = standing_reading(entries, stage, "ph")
+        return {"kind": "ph", **spec, "usual": dict(spec["usual"]), "asked": asked,
+                "sample_temperature": "asked" if stage in PH_SAMPLE_ASKED else "optional",
+                "sample_usual": dict(usual) if usual else None,
+                "target": recipe_target("ph", stage, context["recipe"], plan) if context else None,
+                "saved": None if saved is None else _saved_entry("ph", saved)}
+    if kind == "gravity":
+        setup = facts.get("refractometer")
+        choices = [{**choice, "usual": dict(choice["usual"]), "sample_temperature": _gravity_sample(choice, setup)}
+                   for choice in GRAVITY_CHOICES]
+        chosen = facts.get("chosen") or dict(FIRST_CHOICE)
+        start = next(choice for choice in choices if (choice["instrument"], choice["scale"]) ==
+                     (chosen["instrument"], chosen["scale"]))
+        saved = standing_reading(entries, stage, "gravity")
+        return {"kind": "gravity", "label": LABELS["gravity"], "asked": asked, "usual": dict(start["usual"]),
+                "sample_temperature": start["sample_temperature"], "sample_usual": dict(usual) if usual else None,
+                "choices": choices, "chosen": dict(chosen), "refractometer": dict(setup) if setup else None,
+                "target": _og_target(stage, plan), "saved": None if saved is None else _saved_entry("gravity", saved)}
+    unit = facts.get("volume_unit")
+    spec = VOLUME_UNITS.get(unit)
+    reading = {"kind": kind, "label": LABELS[kind], "asked": asked, "unit": unit, "min": 0, "max": None,
+               "decimals": spec["decimals"] if spec else None, "usual": dict(spec["usual"]) if spec else None,
+               "sample_temperature": "none", "sample_usual": None}
+    kept = facts.get("kept") if context else None
+    if kind == "level":
+        return {**reading, "target": None, "saved": _level_saved(kept, entries)}
+    if kind == "sparge_water":
+        # Brew Day works the sparge water out from it as the level after is set, so it's in the answer's unit or none.
+        reading["level_before"] = ({"value": kept["value"], "text": volume_text(kept["value"], unit)}
+                                   if kept is not None and kept["unit"] == unit else None)
+    saved = standing_reading(entries, stage, "volume")
+    return {**reading, "target": _volume_target(kind, stage, plan, unit),
+            "saved": None if saved is None else _saved_entry(kind, saved)}
+
+
+def _gravity_sample(choice: dict, setup: Optional[dict]) -> str:
+    """Whether a gravity choice asks for the sample's temperature: always with a hydrometer, and with the refractometer
+    only when the brewer's setup says it has no temperature compensation."""
+    if choice["instrument"] == "hydrometer" or (setup or {}).get("temperature_compensation") == "no":
+        return "asked"
+    return "optional"
+
+
+def reminder_answer(title: str, facts: dict, context: Optional[dict] = None, entries=()) -> dict:
+    """One reminder in the answer to GET /api/brew-day/readings. facts are what its readings share: temperature_unit and
+    volume_unit, the open brew's plan from its recipe file (recipe_plan in summary.py), the gravity choice to start in
+    (chosen), the brewer's refractometer setup, and the level kept before the sparge (kept). Without a context there's
+    no open log to save in."""
     reminder = READING_REMINDERS[title]
     stage = reminder["stage"]
-    usual = SAMPLE_USUAL.get(temperature_unit)
-    readings = []
-    for kind in reminder["readings"]:
-        saved = standing_reading(entries, stage, kind)
-        readings.append({
-            "kind": kind, **READINGS[kind], "sample_temperature": reminder["sample_temperature"],
-            "sample_usual": dict(usual) if usual else None,
-            "target": recipe_target(kind, stage, context["recipe"], plan) if context else None,
-            "saved": None if saved is None else {
-                "entry_id": saved.entry_id, "value": saved.data["value"],
-                "text": reading_text(kind, saved.data["value"]), "occurred_at": saved.occurred_at,
-            },
-        })
+    first = next(item["kind"] for item in reminder["readings"] if item["asked"])
     return {
         "title": title, "stage": stage, "stage_name": STAGE_NAMES[stage],
         "vessel": context["vessel"]["name"] if context and context["vessel"] else None,
         "vessel_problem": context["vessel_problem"] if context else None,
-        "page": f"/#stage={stage}&focus={reminder['readings'][0]}",
-        "readings": readings,
+        "page": f"/#stage={stage}&focus={LINK_FOCUS[first]}",
+        "readings": [_reading(item["kind"], item["asked"], stage, facts, context, entries)
+                     for item in reminder["readings"]],
     }
 
 
+def joined(words) -> str:
+    """Words in a sentence: "a", "a and b", "a, b and c"."""
+    words = list(words)
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
 def reading_receipt(entry) -> dict:
-    """The answer to a saved reading, from the entry as BrewScribe saved it, so sending it again gets the same one."""
+    """The answer to a pH sent on its own, from the entry as BrewScribe saved it, so sending it again gets the same
+    one."""
     stage, vessel = entry.data["measurement_stage"], entry.data["vessel"]
     return {
         "entry_id": entry.entry_id, "day_id": entry.day_id, "stage": stage, "vessel": vessel,
         "text": f"{reading_text(entry.kind, entry.data['value'])} saved in BrewScribe ({STAGE_NAMES[stage]}, {vessel})",
     }
+
+
+def saved_text(kind: str, entry) -> str:
+    """A saved reading in words, as Brew Day shows it: "pH 5.40", "1.048 SG", "6.40 gal", "5.40 gal (HLT 10.00 → 4.60)"."""
+    data = entry.data
+    if kind == "ph":
+        return reading_text("ph", data["value"])
+    if kind == "gravity":
+        return gravity_text(data["value"], data["scale"])
+    return sparge_text(data) if kind == "sparge_water" else volume_text(data["value"], data["unit"])
+
+
+def readings_receipt(entries: list, kinds: list) -> dict:
+    """The answer to readings saved together, from the entries as BrewScribe saved them, so sending them again gets the
+    same one: each reading's words, and a sentence for Brew Day's log."""
+    stage, vessel = entries[0].data["measurement_stage"], entries[0].data["vessel"]
+    saved = [{"entry_id": entry.entry_id, "kind": kind, "text": saved_text(kind, entry)}
+             for entry, kind in zip(entries, kinds)]
+    words = [f"Sparge water {item['text']}" if item["kind"] == "sparge_water" else item["text"] for item in saved]
+    return {"day_id": entries[0].day_id, "stage": stage, "vessel": vessel, "saved": saved,
+            "text": f"{joined(words)} saved in BrewScribe ({STAGE_NAMES[stage]}, {vessel})"}
+
+
+def level_receipt(day_id: str, level: dict) -> dict:
+    """The answer to the HLT's level before the sparge, kept rather than saved, from the level as BrewScribe kept it."""
+    text = level_text(level)
+    return {"day_id": day_id, "stage": "sparge_water", "vessel": level["vessel"],
+            "saved": [{"entry_id": level["entry_id"], "kind": "level", "text": text}],
+            "text": f"{text} kept in BrewScribe until the level after ({STAGE_NAMES['sparge_water']}, {level['vessel']})"}

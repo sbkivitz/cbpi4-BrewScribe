@@ -3,14 +3,18 @@
    BrewScribe only listens to CraftBeerPi here. It never answers a prompt and never sends anything on /ws. */
 
 // Reminders that ask for a BrewScribe reading, by the title CraftBeerPi shows. "Check mash pH" is CraftBeerPi's own
-// early-mash reminder (StepController); the others are BrewScribe's checkpoint reminders (native_reminders.py). A
-// reminder that asks for several readings lists them in needs, in the order RECORD puts the cursor in them.
+// early-mash reminder (StepController); the others are BrewScribe's checkpoint reminders (native_reminders.py), which
+// CraftBeerPi shows with "BrewScribe: " in front. A reminder that asks for several readings lists them in needs, in the
+// order RECORD puts the cursor in them. focus is the box RECORD puts the cursor in, and kind, when it isn't focus, the
+// entry that records what the reminder asks for: the sparge water's two reminders are both answered by its volume.
 export const REMINDER_TARGETS = Object.freeze({
   "Check mash pH": Object.freeze({stage: "mash_start", focus: "ph"}),
   "BrewScribe: Check mash pH before mash-out": Object.freeze({stage: "mash_end", focus: "ph"}),
   "BrewScribe: Record strike water": Object.freeze({stage: "strike_water"}),
+  "BrewScribe: HLT level before the sparge": Object.freeze({stage: "sparge_water", focus: "level-before", kind: "volume"}),
   "BrewScribe: Check first runnings": Object.freeze({stage: "first_runnings"}),
   "BrewScribe: Check last runnings": Object.freeze({stage: "last_runnings"}),
+  "BrewScribe: HLT level after the sparge": Object.freeze({stage: "sparge_water", focus: "level-after", kind: "volume"}),
   "BrewScribe: Record before-boil readings": Object.freeze({stage: "pre_boil"}),
   "BrewScribe: Record after-boil readings": Object.freeze({stage: "post_boil"}),
   "BrewScribe: Record final volume and OG": Object.freeze({stage: "transfer", needs: Object.freeze(["volume", "gravity"])}),
@@ -18,8 +22,8 @@ export const REMINDER_TARGETS = Object.freeze({
   // raised before an update can still be showing.
   "BrewScribe: Review the finished brew": Object.freeze({stage: "transfer", needs: Object.freeze(["volume", "gravity"])}),
 });
-// The fields a stage link may put the cursor in.
-export const LINK_FOCUS = Object.freeze(["ph", "gravity", "volume", "note"]);
+// The fields a stage link may put the cursor in: the HLT's levels at Sparge water, before and after the sparge, too.
+export const LINK_FOCUS = Object.freeze(["ph", "gravity", "volume", "level-before", "level-after", "note"]);
 // Errors and warnings kept for the brewer to dismiss, as Brew Day keeps them.
 const KEPT_NOTICES = 10;
 // The copies of one warning a line remembers, as CraftBeerPi remembers the last 100 seen.
@@ -72,7 +76,8 @@ export function reminderRecorded(target, entries) {
   for (const entry of entries || []) {
     const data = entry?.data || {};
     const matches = target.hop ? String(data.recipe_hop_key ?? "").endsWith(`:${target.hop}`)
-      : data.measurement_stage === target.stage && (target.focus ? entry.kind === target.focus : READINGS.includes(entry.kind));
+      : data.measurement_stage === target.stage &&
+        (target.kind || target.focus ? entry.kind === (target.kind || target.focus) : READINGS.includes(entry.kind));
     if (matches && (!newest || Date.parse(entry.occurred_at) > Date.parse(newest.occurred_at))) newest = entry;
   }
   return newest;

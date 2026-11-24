@@ -27,7 +27,7 @@ const shown = id => !!$(id)?.checkVisibility();
 const label = id => document.querySelector(`label[for="${id}"]`).textContent;
 // Sparge water's words, as the brewer reads them.
 const spargeGuidance = "Read the HLT's level before the sparge starts and again when it ends. BrewScribe saves the difference as the sparge water.";
-const beforeOnly = "The level before stays in this tab until you save. Add the level after the sparge, then save.";
+const beforeOnly = "Save now and BrewScribe keeps this level until the sparge ends. Then add the level after the sparge here or in Brew Day.";
 const notLower = "The level after the sparge should be lower than before it. If water went into the HLT during the sparge, type the sparge volume instead.";
 const keptThere = "Your unsaved fields in Sparge water are kept there.";
 const keptLevel = "Unsaved in Sparge water: HLT level before the sparge, 10.0 US gal.";

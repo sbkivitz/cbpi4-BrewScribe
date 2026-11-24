@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, canonicalUuid, craftBeerPiRoot, dismissNotice,
-  emptyAlarms, hopTarget, reminderRecorded, reminderStillNeeded, reminderTarget, shout, stageLink,
+  LINK_FOCUS, REMINDER_TARGETS, alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, canonicalUuid,
+  craftBeerPiRoot, dismissNotice, emptyAlarms, hopTarget, reminderRecorded, reminderStillNeeded, reminderTarget, shout,
+  stageLink,
 } from "../cbpi4_BrewScribe/web/alarms.js";
 
 const stages = ["strike_water", "mash_start", "mash_end", "boil"];
@@ -145,12 +146,46 @@ test("the current step is the one Brew Day means: running, else stopped or faile
   assert.equal(alarmUpdate(state, {topic: "step_update", data: {}}), state);
 });
 
+test("the stage links of Sparge water's two reminders put the cursor in the HLT's level before or after the sparge", () => {
+  assert.deepEqual(stageLink("#stage=sparge_water&focus=level-before", ["sparge_water"]),
+    {stage: "sparge_water", known: true, focus: "level-before"});
+  assert.deepEqual(stageLink("#stage=sparge_water&focus=level-after", ["sparge_water"]),
+    {stage: "sparge_water", known: true, focus: "level-after"});
+  assert.deepEqual(stageLink("#stage=sparge_water&focus=level", ["sparge_water"]),
+    {stage: "sparge_water", known: true, focus: ""});
+  for (const title of ["BrewScribe: HLT level before the sparge", "BrewScribe: HLT level after the sparge"]) {
+    assert.ok(LINK_FOCUS.includes(reminderTarget(title).focus), title);
+  }
+});
+
+test("Sparge water's two reminders open it at each level, and are recorded once the sparge water is saved", () => {
+  const before = reminderTarget("BrewScribe: HLT level before the sparge");
+  const after = reminderTarget("BrewScribe: HLT level after the sparge");
+  assert.deepEqual(before, {stage: "sparge_water", focus: "level-before", kind: "volume"});
+  assert.deepEqual(after, {stage: "sparge_water", focus: "level-after", kind: "volume"});
+  const [item] = alarmQueue(feed(prompt("p3", "BrewScribe: HLT level before the sparge")));
+  assert.deepEqual(item.target, before);
+  const entry = (kind, at, extra = {}) => ({kind, occurred_at: at, data: {measurement_stage: "sparge_water", ...extra}});
+  const ph = entry("ph", "2026-11-12T20:10:00Z"), water = entry("volume", "2026-11-12T20:40:00Z", {level_before: 10, level_after: 4.6});
+  // A pH of the sparge water isn't the level either asks for; the sparge water answers both.
+  assert.equal(reminderRecorded(before, [ph]), null);
+  assert.equal(reminderRecorded(after, [ph, water]), water);
+  assert.equal(reminderRecorded(before, [ph, water]), water);
+  assert.deepEqual(reminderStillNeeded(after, []), [], "it asks for one reading");
+});
+
 test("reminders that ask for a BrewScribe reading know their stage; other prompts don't", () => {
   assert.deepEqual(reminderTarget("Check mash pH"), {stage: "mash_start", focus: "ph"});
   assert.deepEqual(reminderTarget("BrewScribe: Check mash pH before mash-out"), {stage: "mash_end", focus: "ph"});
   assert.deepEqual(reminderTarget("BrewScribe: Record before-boil readings"), {stage: "pre_boil"});
   assert.equal(reminderTarget("Hop Alert"), null);
   assert.equal(reminderTarget("toString"), null);
+  // Every reminder's stage is one of the page's stage IDs, and a box it names is one a stage link may focus.
+  for (const [title, target] of Object.entries(REMINDER_TARGETS)) {
+    assert.ok(["mash_start", "mash_end", "strike_water", "sparge_water", "first_runnings", "last_runnings", "pre_boil",
+      "post_boil", "transfer"].includes(target.stage), title);
+    for (const box of [target.focus, ...(target.needs || [])].filter(Boolean)) assert.ok(LINK_FOCUS.includes(box), `${title}: ${box}`);
+  }
   const [item] = alarmQueue(feed(prompt("p9", "BrewScribe: Check first runnings")));
   assert.deepEqual(item.target, {stage: "first_runnings"});
 });

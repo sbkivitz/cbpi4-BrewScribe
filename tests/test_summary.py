@@ -825,18 +825,28 @@ class RecipeSnapshotTests(unittest.TestCase):
         # Until the brew follows a recipe, no recipe in the file is the brew's
         self.assertIsNone(plan())
         self.store.observe_recipe({"name": "First recipe", "steps": []})
-        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2})
+        no_volumes = {"boil_litres": None, "sparge_litres": None}
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2, **no_volumes})
         # The copy kept when the brew started counts, as for the report's targets
         self.upload.write_bytes(recipe("First recipe", "1.0500000", "7.5708672", "5.4"))
-        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2})
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2, **no_volumes})
         self.kept(day.day_id).unlink()
-        self.assertEqual(plan(), {"og": 1.05, "top_up": True, "mash_ph": 5.4})
+        self.assertEqual(plan(), {"og": 1.05, "top_up": True, "mash_ph": 5.4, **no_volumes})
         # A mash pH is taken only as a number above 0 and up to 14
         for mash_ph, taken in (("14", 14.0), (None, None), ("", None), ("0", None), ("-5.2", None), ("14.5", None),
                                ("acid", None)):
             with self.subTest(mash_ph=mash_ph):
                 self.upload.write_bytes(recipe("First recipe", "0.990", "", mash_ph))
-                self.assertEqual(plan(), {"og": None, "top_up": False, "mash_ph": taken})
+                self.assertEqual(plan(), {"og": None, "top_up": False, "mash_ph": taken, **no_volumes})
+        # The boil volume and the sparge water, in litres, as the report plans them: the recipe's boil size, and the
+        # mash step named for the sparge that adds water.
+        self.upload.write_bytes(
+            b"<RECIPES><RECIPE><NAME>First recipe</NAME><BOIL_SIZE>26.4978702</BOIL_SIZE><MASH><MASH_STEPS>"
+            b"<MASH_STEP><NAME>Saccharification</NAME><INFUSE_AMOUNT>15.1</INFUSE_AMOUNT></MASH_STEP>"
+            b"<MASH_STEP><NAME>Batch sparge</NAME><INFUSE_AMOUNT>18.9270589</INFUSE_AMOUNT></MASH_STEP>"
+            b"</MASH_STEPS></MASH></RECIPE></RECIPES>")
+        self.assertEqual(plan(), {"og": None, "top_up": False, "mash_ph": None, "boil_litres": 26.4978702,
+                                  "sparge_litres": 18.9270589})
         self.upload.write_bytes(recipe("Second recipe", "1.050", "0", "5.2"))
         self.assertIsNone(plan())
         self.upload.unlink()
@@ -860,7 +870,7 @@ class RecipeSnapshotTests(unittest.TestCase):
         day = self.start()
         self.store.observe_recipe({"name": "Kolsch", "steps": []})
         self.assertEqual(service.handle("GET", f"/api/days/{day.day_id}")[1]["recipe_plan"],
-                         {"og": 1.048, "top_up": False, "mash_ph": 5.3})
+                         {"og": 1.048, "top_up": False, "mash_ph": 5.3, "boil_litres": None, "sparge_litres": None})
         self.summaries.finish_day(day.day_id, "manual")
         with zipfile.ZipFile(self.summaries.download(day.day_id).path) as bundle:
             page = bundle.read("summary.html").decode()

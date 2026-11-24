@@ -11,14 +11,18 @@ from dataclasses import asdict
 from urllib.parse import parse_qs, urlsplit
 from typing import Optional, Union
 
-from .clocks import validate_clock_context
+from .clocks import normalize_instant, validate_clock_context
 from .assets import Asset, read_asset
 from .host import vessel_list, reminder_status
 from .recipes import recipe_definition, recipe_state
 from .reminder_readings import (
-    READINGS, READING_REMINDERS, log_recipe, reading_context, reading_data, reading_receipt, reminder_answer,
+    GRAVITY_CHOICES, NAMES, READING_REMINDERS, VOLUME_UNITS, entry_fields, gravity_choice, joined, level_receipt,
+    log_recipe, most_used_volume_unit, newest_reading, reading_context, reading_data, reading_receipt, readings_receipt,
+    refractometer_setup, reminder_answer,
 )
-from .store import BrewDayStore, ConflictError, Entry, NotFoundError, NotOpenError, _identifier, _same_json
+from .store import (
+    BrewDayStore, ConflictError, Entry, NotFoundError, NotOpenError, SPARGE_WATER, _identifier, _same_json,
+)
 from .summary import Download, SummaryError, SummaryManager
 from .time_of_day import read_clock_format
 
@@ -148,7 +152,7 @@ def validate_manual_data(kind, data):
         _object(
             data,
             {"vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "value", "unit", "temperature", "temperature_unit", "basis",
-             "level_before", "level_after"} | correction,
+             "level_before", "level_after", "level_before_at"} | correction,
             {"vessel", "value", "unit"},
         )
         _text(data["vessel"], "Vessel")
@@ -269,8 +273,11 @@ def validate_manual_data(kind, data):
 
 def _sparge_levels(data):
     """A Sparge water volume worked out from the HLT's levels keeps both, in the reading's unit, and its value is the
-    level before the sparge less the level after: the water that went into the mash tun, never what the HLT held."""
+    level before the sparge less the level after: the water that went into the mash tun, never what the HLT held. When
+    the level before was kept for the level after, level_before_at is when it was given."""
     if "level_before" not in data and "level_after" not in data:
+        if "level_before_at" in data:
+            raise ValueError("When the HLT's level before the sparge was given goes only with both levels")
         return
     if "level_before" not in data or "level_after" not in data:
         raise ValueError("The HLT's levels before and after the sparge go together: send both, or neither")
@@ -285,6 +292,11 @@ def _sparge_levels(data):
     # The page rounds the difference to the decimals typed, so only floating-point rounding may separate the two.
     if abs(float(data["value"]) - (before - after)) > SPARGE_TOLERANCE * max(1.0, before):
         raise ValueError("The sparge water must be the HLT's level before the sparge less its level after")
+    if "level_before_at" in data:
+        try:
+            normalize_instant(data["level_before_at"])
+        except (ValueError, TypeError):
+            raise ValueError("When the HLT's level before the sparge was given must be a time with its time zone") from None
 
 
 def _temperature(data):
@@ -308,7 +320,8 @@ def _uuid(value, field):
 
 
 def _brew_day_reading(body) -> dict:
-    """A reading Brew Day sends from a reminder's pop-up, checked, with its IDs written as BrewScribe writes them."""
+    """A reading Brew Day sends on its own from a reminder's pop-up, checked, with its IDs written as BrewScribe writes
+    them. Only a pH is sent this way; other readings come in the body with readings."""
     if not isinstance(body, dict):
         raise ValueError("Send the reading as a JSON object")
     unknown = sorted(set(body) - {"entry_id", "day_id", "title", "kind", "value", "temperature", "temperature_unit"})
@@ -318,17 +331,115 @@ def _brew_day_reading(body) -> dict:
     if missing:
         raise ValueError(f"The reading is missing {', '.join(missing)}")
     reading = {**body, "entry_id": _uuid(body["entry_id"], "entry_id"), "day_id": _uuid(body["day_id"], "day_id")}
-    reminder = READING_REMINDERS.get(body["title"]) if isinstance(body["title"], str) else None
+    kinds = _reminder_kinds(body["title"])
+    if body["kind"] not in kinds:
+        raise ValueError(f"BrewScribe saves only {joined(NAMES[kind] for kind in kinds)} for that reminder")
+    if body["kind"] != "ph":
+        raise ValueError("Only a pH can be sent on its own. Send the other readings in readings.")
+    _check_reading_values(reading)
+    return reading
+
+
+def _reminder_kinds(title) -> list:
+    """The kinds of reading a reminder takes, by the title CraftBeerPi shows, in the order Brew Day asks for them."""
+    reminder = READING_REMINDERS.get(title) if isinstance(title, str) else None
     if reminder is None:
         raise ValueError("BrewScribe takes no readings for that reminder")
-    if body["kind"] not in reminder["readings"]:
-        labels = " and ".join(READINGS[kind]["label"] for kind in reminder["readings"])
-        raise ValueError(f"BrewScribe saves only {labels} for that reminder")
-    accepted = READINGS[body["kind"]]
-    if not accepted["min"] <= _finite(body["value"], accepted["label"]) <= accepted["max"]:
-        raise ValueError(f"{accepted['label']} must be between {accepted['min']} and {accepted['max']}")
-    _temperature({key: body[key] for key in ("temperature", "temperature_unit") if key in body})
-    return reading
+    return [item["kind"] for item in reminder["readings"]]
+
+
+# What each kind of reading from Brew Day sends: the fields it needs, and those it may add.
+_READING_FIELDS = {
+    "ph": ({"value"}, {"temperature", "temperature_unit"}),
+    "gravity": ({"value", "instrument", "scale"}, {"temperature", "temperature_unit"}),
+    "volume": ({"value", "unit"}, set()),
+    "level": ({"value", "unit"}, set()),
+    "sparge_water": ({"unit"}, {"value", "level_before", "level_after"}),
+}
+
+
+def _brew_day_readings(body) -> dict:
+    """Readings Brew Day sends together from one reminder's pop-up, checked, with their IDs written as BrewScribe writes
+    them. What depends on the brew log, such as the level kept before the sparge, is checked as they're saved."""
+    if not isinstance(body, dict):
+        raise ValueError("Send the readings as a JSON object")
+    unknown = sorted(set(body) - {"day_id", "title", "readings"})
+    if unknown:
+        raise ValueError(f"BrewScribe doesn't take {', '.join(unknown)} with readings")
+    missing = [field for field in ("day_id", "title", "readings") if field not in body]
+    if missing:
+        raise ValueError(f"The readings are missing {', '.join(missing)}")
+    day_id = _uuid(body["day_id"], "day_id")
+    kinds = _reminder_kinds(body["title"])
+    if not isinstance(body["readings"], list) or not body["readings"]:
+        raise ValueError("Send one or more readings in readings")
+    readings = []
+    for sent in body["readings"]:
+        if not isinstance(sent, dict):
+            raise ValueError("Send each reading as a JSON object")
+        kind = sent.get("kind")
+        if kind not in kinds:
+            raise ValueError(f"BrewScribe saves only {joined(NAMES[item] for item in kinds)} for that reminder")
+        if any(reading["kind"] == kind for reading in readings):
+            raise ValueError(f"Send {NAMES[kind]} once")
+        needed, optional = _READING_FIELDS[kind]
+        unknown = sorted(set(sent) - needed - optional - {"entry_id", "kind"})
+        if unknown:
+            raise ValueError(f"BrewScribe doesn't take {', '.join(unknown)} with {NAMES[kind]}")
+        missing = sorted((needed | {"entry_id"}) - set(sent))
+        if missing:
+            raise ValueError(f"The {NAMES[kind]} reading is missing {', '.join(missing)}")
+        reading = {**sent, "entry_id": _uuid(sent["entry_id"], "entry_id")}
+        if any(item["entry_id"] == reading["entry_id"] for item in readings):
+            raise ValueError("Give each reading its own entry_id")
+        _check_reading_values(reading)
+        readings.append(reading)
+    return {"day_id": day_id, "title": body["title"], "readings": readings}
+
+
+def _check_reading_values(reading):
+    """A reading's numbers, units and scale, checked as BrewScribe checks the same reading from its page, in sentences
+    for the brewer."""
+    kind = reading["kind"]
+    if kind == "ph":
+        if not 0 <= _finite(reading["value"], "pH") <= 14:
+            raise ValueError("pH must be between 0 and 14")
+    elif kind == "gravity":
+        choice = next((item for item in GRAVITY_CHOICES if (item["instrument"], item["scale"]) ==
+                       (reading["instrument"], reading["scale"])), None)
+        if choice is None:
+            raise ValueError("Choose SG, °Bx or °P.")
+        if not choice["min"] <= _finite(reading["value"], choice["label"]) <= choice["max"]:
+            raise ValueError(f"{choice['label']} must be between {choice['min']} and {choice['max']}")
+    else:
+        if reading["unit"] not in VOLUME_UNITS:
+            raise ValueError("Send volumes in us_gal or l")
+        if kind == "sparge_water":
+            levels = [field for field in ("level_before", "level_after") if field in reading]
+            if "value" in reading and levels:
+                raise ValueError("Send the HLT's level after the sparge or the sparge volume, not both.")
+            if "value" not in reading and "level_after" not in reading:
+                raise ValueError("Give the HLT's level after the sparge too." if levels
+                                 else "Send the HLT's level after the sparge, or the sparge volume.")
+            for field in levels:
+                if _finite(reading[field], "The HLT's level") < 0:
+                    raise ValueError("The HLT's level can't be negative")
+            if len(levels) == 2 and reading["level_after"] >= reading["level_before"]:
+                raise ValueError("The HLT's level after the sparge should be lower than before it.")
+        if "value" in reading:
+            label, negative = _AMOUNTS[kind]
+            if _finite(reading["value"], label) < 0:
+                raise ValueError(negative)
+    if kind in ("ph", "gravity"):
+        _temperature({key: reading[key] for key in ("temperature", "temperature_unit") if key in reading})
+
+
+# What a volume, a level and a sparge water are called when one isn't a number, and when one is negative.
+_AMOUNTS = {
+    "volume": ("Volume", "A volume can't be negative"),
+    "level": ("The HLT's level", "The HLT's level can't be negative"),
+    "sparge_water": ("Sparge water", "Sparge water can't be negative"),
+}
 
 
 def _not_open(open_day_id) -> APIError:
@@ -336,6 +447,33 @@ def _not_open(open_day_id) -> APIError:
     if open_day_id is None:
         return APIError(409, NO_OPEN_LOG, "no_open_log")
     return APIError(409, LOG_CHANGED, "log_changed")
+
+
+# What Brew Day sent of each kind of reading, as a saved entry has it: present or absent alike, and equal. The temperature
+# unit, a sparge water's level before and its typed volume are compared only when sent, as BrewScribe may add them.
+_SENT = {"ph": ("value", "temperature"), "gravity": ("value", "instrument", "scale", "temperature"),
+         "volume": ("value", "unit"), "sparge_water": ("unit", "level_after")}
+
+
+def _same_reading(entry, reading, day_id, stage) -> bool:
+    """Whether a saved entry is this reading from Brew Day, sent again: the same brew log, stage and kind, from Brew Day,
+    with the same numbers, units and scale. What BrewScribe added itself, such as the level it kept, isn't compared."""
+    kind = "volume" if reading["kind"] == SPARGE_WATER else reading["kind"]
+    if (entry.day_id != day_id or entry.kind != kind or entry.source_id != BREW_DAY_SOURCE
+            or entry.data.get("measurement_stage") != stage):
+        return False
+    data, compared = entry.data, _SENT[reading["kind"]]
+    if any((key in data) != (key in reading) or key in reading and not _same_json(data[key], reading[key])
+           for key in compared):
+        return False
+    return all(_same_json(data.get(key), reading[key]) for key in ("temperature_unit", "level_before", "value")
+               if key in reading and key not in compared)
+
+
+def _same_level(level, reading) -> bool:
+    """Whether the level BrewScribe kept is this level from Brew Day, sent again."""
+    return (level.get("source_id") == BREW_DAY_SOURCE and _same_json(level["value"], reading["value"])
+            and level["unit"] == reading["unit"])
 
 
 class BrewDayService:
@@ -474,8 +612,7 @@ class BrewDayService:
                 logger.exception("Could not read CraftBeerPi's kettles or recipe for a reading from Brew Day")
         link = snapshot["recipe_link"]
         contexts = {}
-        for reminder in READING_REMINDERS.values():
-            stage = reminder["stage"]
+        for stage in dict.fromkeys(reminder["stage"] for reminder in READING_REMINDERS.values()):
             contexts[stage] = (
                 reading_context(stage, *host, link, snapshot["recipe_prompts"]) if host
                 else {"recipe_link_id": None, "recipe_prompt_id": None, "vessel": None,
@@ -483,26 +620,57 @@ class BrewDayService:
             )
         return contexts
 
+    def _other_brews(self, day_id):
+        """Every other brew log's entries, the newest brew first by its recorded start, read one brew at a time."""
+        days = sorted((day for day in self.store.list_days(1000) if day.day_id != day_id),
+                      key=lambda day: day.started_at, reverse=True)
+        for day in days:
+            yield self.store.entries(day.day_id)
+
+    def _brew_day_facts(self, day_id, entries) -> dict:
+        """What every reminder's readings share in the answer to Brew Day: the temperature unit; the volume unit, as the
+        report takes it, from the open log's volume readings, else the newest brew's with any, else CraftBeerPi's
+        temperature unit; the open brew's plan from its recipe file; the gravity choice to start in, from the newest
+        gravity reading in this log or the newest brew with one; the brewer's refractometer setup; and the level kept
+        before the sparge."""
+        temperature_unit = self._temperature_unit()
+        volume_unit = most_used_volume_unit(entries) or next(
+            (unit for unit in map(most_used_volume_unit, self._other_brews(day_id)) if unit),
+            {"f": "us_gal", "c": "l"}.get(temperature_unit))
+        newest = newest_reading(entries, "gravity") or next(
+            (entry for entry in (newest_reading(others, "gravity") for others in self._other_brews(day_id)) if entry),
+            None)
+        return {
+            "temperature_unit": temperature_unit, "volume_unit": volume_unit,
+            "plan": self._recipe_plan(day_id) if day_id else None, "chosen": gravity_choice(newest),
+            "refractometer": refractometer_setup(self.store.newest_refractometer_reading()),
+            "kept": self.store.kept_level(day_id) if day_id else None,
+        }
+
     def _brew_day_readings(self, raw_recipe):
         """What Brew Day can save from its reminders now, and what BrewScribe would save each reading as."""
-        unit = self._temperature_unit()
         day = self.store.open_day()
+        snapshot = self.store.snapshot(day.day_id) if day is not None else None
+        entries = snapshot["entries"] if snapshot is not None else []
+        facts = self._brew_day_facts(day.day_id if day is not None else None, entries)
+        units = {"temperature_unit": facts["temperature_unit"], "volume_unit": facts["volume_unit"],
+                 "volume_label": VOLUME_UNITS[facts["volume_unit"]]["label"] if facts["volume_unit"] else None}
         if day is None:
-            return 200, {"log": None, "why_not": NO_OPEN_LOG, "temperature_unit": unit,
-                         "reminders": [reminder_answer(title, unit) for title in READING_REMINDERS]}
-        snapshot = self.store.snapshot(day.day_id)
+            return 200, {"log": None, "why_not": NO_OPEN_LOG, **units,
+                         "reminders": [reminder_answer(title, facts) for title in READING_REMINDERS]}
         contexts = self._reading_contexts(snapshot, raw_recipe)
-        plan = self._recipe_plan(day.day_id)
         return 200, {
-            "log": {"day_id": snapshot["day"].day_id, "name": snapshot["day"].name}, "why_not": None,
-            "temperature_unit": unit,
-            "reminders": [reminder_answer(title, unit, contexts[reminder["stage"]], snapshot["entries"], plan)
+            "log": {"day_id": snapshot["day"].day_id, "name": snapshot["day"].name}, "why_not": None, **units,
+            "reminders": [reminder_answer(title, facts, contexts[reminder["stage"]], entries)
                           for title, reminder in READING_REMINDERS.items()],
         }
 
     def _save_brew_day_reading(self, body, raw_recipe):
         """A reading from Brew Day's reminder pop-up, saved in the open log as BrewScribe's page would save it after
-        RECORD on the same reminder, and through the same checks as the page's own entries."""
+        RECORD on the same reminder, and through the same checks as the page's own entries. A body with readings holds
+        several from one reminder; one without is a pH sent on its own."""
+        if isinstance(body, dict) and "readings" in body:
+            return self._save_brew_day_readings(body, raw_recipe)
         reading = _brew_day_reading(body)
         previous = self.store.entry(reading["entry_id"])
         if previous is not None:
@@ -514,7 +682,7 @@ class BrewDayService:
         context = self._reading_contexts(self.store.snapshot(day.day_id), raw_recipe)[stage]
         if context["vessel"] is None:
             raise APIError(409, f"{context['vessel_problem']} {VESSEL_UNKNOWN}", "vessel_unknown")
-        data = reading_data(stage, reading, context)
+        data = reading_data(stage, entry_fields(reading), context)
         validate_manual_data(reading["kind"], data)
         self._check_recipe_prompts(day.day_id, [data])
         try:
@@ -528,15 +696,108 @@ class BrewDayService:
     @staticmethod
     def _brew_day_reading_again(entry, reading):
         """A reading sent again with an entry ID already saved: the same answer if it's the same reading, else 409."""
-        fields = ("value", "temperature", "temperature_unit")
-        if (
-            entry.day_id != reading["day_id"] or entry.kind != reading["kind"] or entry.source_id != BREW_DAY_SOURCE
-            or entry.data.get("measurement_stage") != READING_REMINDERS[reading["title"]]["stage"]
-            or not _same_json({key: entry.data[key] for key in fields if key in entry.data},
-                              {key: reading[key] for key in fields if key in reading})
-        ):
+        if not _same_reading(entry, reading, reading["day_id"], READING_REMINDERS[reading["title"]]["stage"]):
             raise APIError(409, ENTRY_ID_REUSED, "entry_id_reused")
         return 200, reading_receipt(entry)
+
+    def _save_brew_day_readings(self, body, raw_recipe):
+        """Readings from one reminder in Brew Day's pop-up, saved in the open log together, all or none, as BrewScribe's
+        page saves them at that stage. Each entry ID is saved once: readings already saved are answered as saved. The
+        HLT's level before the sparge is kept, not saved."""
+        request = _brew_day_readings(body)
+        day_id, readings = request["day_id"], request["readings"]
+        stage = READING_REMINDERS[request["title"]]["stage"]
+        kinds = [reading["kind"] for reading in readings]
+        if kinds == ["level"]:
+            return self._keep_brew_day_level(day_id, readings[0], raw_recipe)
+        previous = [self.store.entry(reading["entry_id"]) for reading in readings]
+        if any(entry is not None and not _same_reading(entry, reading, day_id, stage)
+               for entry, reading in zip(previous, readings)):
+            raise APIError(409, ENTRY_ID_REUSED, "entry_id_reused")
+        if all(entry is not None for entry in previous):
+            return 200, readings_receipt(previous, kinds)
+        day = self.store.open_day()
+        if day is None or day.day_id != day_id:
+            raise _not_open(None if day is None else day.day_id)
+        context = self._reading_contexts(self.store.snapshot(day_id), raw_recipe)[stage]
+        if context["vessel"] is None:
+            raise APIError(409, f"{context['vessel_problem']} {VESSEL_UNKNOWN}", "vessel_unknown")
+        kept = self.store.kept_level(day_id)
+        refractometer = refractometer_setup(self.store.newest_refractometer_reading())
+        temperature_unit = self._temperature_unit()
+        items = []
+        for reading, entry in zip(readings, previous):
+            kind = "volume" if reading["kind"] == SPARGE_WATER else reading["kind"]
+            if entry is not None:
+                items.append((reading["entry_id"], kind, entry.data))
+                continue
+            if reading["kind"] == SPARGE_WATER and "level_after" in reading and "level_before" not in reading:
+                # The level after alone takes the level BrewScribe is keeping, when it's in the same unit.
+                if kept is None or kept["unit"] != reading["unit"]:
+                    raise ValueError("Give the HLT's level before the sparge too.")
+                if reading["level_after"] >= kept["value"]:
+                    raise ValueError("The HLT's level after the sparge should be lower than before it.")
+            data = reading_data(stage, entry_fields(reading, refractometer, temperature_unit, kept), context)
+            validate_manual_data(kind, data)
+            items.append((reading["entry_id"], kind, data))
+        self._check_recipe_prompts(day_id, [data for _, _, data in items])
+        try:
+            entries, new = self.store.append_readings_on_receipt(
+                day_id, BREW_DAY_SOURCE, items,
+                lambda entry, index: _same_reading(entry, readings[index], day_id, stage),
+            )
+        except NotOpenError as error:
+            raise _not_open(error.open_day_id) from error
+        except ConflictError as error:
+            raise APIError(409, ENTRY_ID_REUSED, "entry_id_reused") from error
+        return (201 if new else 200), readings_receipt(entries, kinds)
+
+    def _keep_brew_day_level(self, day_id, reading, raw_recipe):
+        """The HLT's level before the sparge from Brew Day, kept for the open log until the level after, in the HLT the
+        page would choose. It's never an entry. The same level sent again gets the same answer, even once it's gone."""
+        given = self.store.kept_level(day_id, ended=True)
+        if given is not None and given["entry_id"] == reading["entry_id"]:
+            if not _same_level(given, reading):
+                raise APIError(409, ENTRY_ID_REUSED, "entry_id_reused")
+            return 200, level_receipt(day_id, given)
+        day = self.store.open_day()
+        if day is None or day.day_id != day_id:
+            raise _not_open(None if day is None else day.day_id)
+        context = self._reading_contexts(self.store.snapshot(day_id), raw_recipe)[SPARGE_WATER]
+        if context["vessel"] is None:
+            raise APIError(409, f"{context['vessel_problem']} {VESSEL_UNKNOWN}", "vessel_unknown")
+        level = {"entry_id": reading["entry_id"], "value": reading["value"], "unit": reading["unit"],
+                 "vessel": context["vessel"]["name"], "vessel_id": context["vessel"]["id"],
+                 "source_id": BREW_DAY_SOURCE}
+        try:
+            kept, new = self.store.keep_level(day_id, level)
+        except NotOpenError as error:
+            raise _not_open(error.open_day_id) from error
+        except ConflictError as error:
+            raise APIError(409, ENTRY_ID_REUSED, "entry_id_reused") from error
+        if not new and not _same_level(kept, reading):
+            raise APIError(409, ENTRY_ID_REUSED, "entry_id_reused")
+        return (201 if new else 200), level_receipt(day_id, kept)
+
+    def _keep_page_level(self, day_id, body):
+        """The HLT's level before the sparge from BrewScribe's page, kept for the open log as one from Brew Day is, in
+        the vessel the page chose."""
+        _object(body, {"entry_id", "value", "unit", "vessel", "vessel_id", "source_id"},
+                {"entry_id", "value", "unit", "vessel", "vessel_id", "source_id"})
+        level = {"entry_id": _uuid(body["entry_id"], "entry_id"), "value": body["value"], "unit": body["unit"],
+                 "vessel": _text(body["vessel"], "Vessel"), "vessel_id": _text(body["vessel_id"], "Vessel ID"),
+                 "source_id": _text(body["source_id"], "Source ID")}
+        if _finite(level["value"], "The HLT's level") < 0:
+            raise ValueError("The HLT's level can't be negative")
+        if level["unit"] not in VOLUME_UNITS:
+            raise ValueError("Volume unit must be us_gal or l")
+        try:
+            kept, new = self.store.keep_level(day_id, level)
+        except NotOpenError as error:
+            raise APIError(409, "Only the open brew log keeps the HLT's level before the sparge.") from error
+        if not new and any(not _same_json(kept.get(key), level[key]) for key in ("value", "unit", "vessel_id", "source_id")):
+            raise APIError(409, "An entry ID was reused with different content")
+        return 200, {"kept_level": kept}
 
     def handle(
         self, method: str, target: str, body=None, *,
@@ -687,6 +948,8 @@ class BrewDayService:
                 "recipe_prompts": snapshot["recipe_prompts"],
                 "recipe_link": snapshot["recipe_link"],
                 "recipe_plan": None if snapshot["day"].status == "finished" else self._recipe_plan(day_id),
+                # The HLT's level before the sparge, kept for the level after: never an entry, so it's beside them.
+                "kept_level": self.store.kept_level(day_id),
             }
         action = parts[3]
         if action == "recipe-link":
@@ -715,6 +978,10 @@ class BrewDayService:
                 raise ValueError("The reason must be text")
             entry = self.store.append_history(day_id, entry_id, body["action"], body.get("reason"))
             return 200, {"entry": asdict(entry), "history": self._history()}
+        if action == "kept-level":
+            if method != "POST":
+                raise APIError(405, "Method not allowed")
+            return self._keep_page_level(day_id, body)
         if action not in {"entries", "finish", "resume"}:
             raise APIError(404, "Unknown API route")
         if method != "POST":

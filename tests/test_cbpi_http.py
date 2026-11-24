@@ -319,15 +319,26 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
 
         cbpi, store = self.extension.cbpi, self.extension.bridge.service.store
         cbpi.kettle.data.append(SimpleNamespace(id="copper-id", name="Copper"))
+        cbpi.kettle.data.append(SimpleNamespace(id="hlt-id", name="HLT"))
         cbpi.step.profile = [Step("rest", "Rest", type="MashStep", status=StepState.ACTIVE,
                                   props=Props({"Kettle": "copper-id"}))]
         day = store.start_day()
         response = await self.client.get("/brewscribe/api/brew-day/readings")
         self.assertEqual(response.status, 200)
         answer = await response.json()
-        self.assertEqual((answer["log"]["day_id"], answer["temperature_unit"]), (day.day_id, "f"))
+        self.assertEqual((answer["log"]["day_id"], answer["temperature_unit"], answer["volume_unit"]),
+                         (day.day_id, "f", "us_gal"))
+        # Each reminder's link opens its stage on BrewScribe's page inside CraftBeerPi, at its first reading.
+        hlt, boil = "HLT", "Boil Kettle"
         self.assertEqual([(item["vessel"], item["page"]) for item in answer["reminders"]], [
-            ("Copper", "/brewscribe/#stage=mash_start&focus=ph"), ("Copper", "/brewscribe/#stage=mash_end&focus=ph")])
+            ("Copper", "/brewscribe/#stage=mash_start&focus=ph"), ("Copper", "/brewscribe/#stage=mash_end&focus=ph"),
+            (hlt, "/brewscribe/#stage=strike_water&focus=volume"),
+            (hlt, "/brewscribe/#stage=sparge_water&focus=level-before"),
+            (boil, "/brewscribe/#stage=first_runnings&focus=gravity"),
+            (boil, "/brewscribe/#stage=last_runnings&focus=gravity"),
+            (hlt, "/brewscribe/#stage=sparge_water&focus=level-after"),
+            (boil, "/brewscribe/#stage=pre_boil&focus=volume"), (boil, "/brewscribe/#stage=post_boil&focus=volume"),
+            (boil, "/brewscribe/#stage=transfer&focus=volume"), (boil, "/brewscribe/#stage=transfer&focus=volume")])
         reading = {"entry_id": str(uuid4()), "day_id": day.day_id, "title": "Check mash pH", "kind": "ph", "value": 5.42}
         for headers in ({"Origin": "https://unrelated.invalid"}, {"Sec-Fetch-Site": "cross-site"}):
             response = await self.client.post("/brewscribe/api/brew-day/readings", json=reading, headers=headers)
@@ -338,6 +349,22 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.entry(reading["entry_id"]).data["vessel_id"], "copper-id")
         response = await self.client.post("/brewscribe/api/brew-day/readings", json={**reading, "value": 5.5})
         self.assertEqual((response.status, (await response.json())["reason"]), (409, "entry_id_reused"))
+        # Readings from one reminder, sent together: the HLT's level before the sparge is kept, and the level after
+        # saves the sparge water from it.
+        level = {"day_id": day.day_id, "title": "BrewScribe: HLT level before the sparge",
+                 "readings": [{"entry_id": str(uuid4()), "kind": "level", "value": 10.0, "unit": "us_gal"}]}
+        response = await self.client.post("/brewscribe/api/brew-day/readings", json=level)
+        self.assertEqual((response.status, (await response.json())["text"]), (201, (
+            "HLT 10.00 gal before the sparge kept in BrewScribe until the level after (Sparge water, HLT)")))
+        water = {"entry_id": str(uuid4()), "kind": "sparge_water", "level_after": 4.6, "unit": "us_gal"}
+        response = await self.client.post("/brewscribe/api/brew-day/readings", json={
+            "day_id": day.day_id, "title": "BrewScribe: HLT level after the sparge", "readings": [water]})
+        self.assertEqual((response.status, (await response.json())["text"]), (201, (
+            "Sparge water 5.40 gal (HLT 10.00 → 4.60) saved in BrewScribe (Sparge water, HLT)")))
+        data = store.entry(water["entry_id"]).data
+        self.assertEqual((data["value"], data["level_before"], data["level_after"], data["vessel_id"]),
+                         (5.4, 10.0, 4.6, "hlt-id"))
+        self.assertIsNone(store.kept_level(day.day_id))
 
     async def test_duplicate_json_keys_and_oversized_uploads_are_rejected(self):
         response = await self.client.post(

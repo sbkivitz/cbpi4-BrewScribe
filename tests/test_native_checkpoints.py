@@ -134,16 +134,56 @@ class PlanTests(unittest.TestCase):
         mash_in = snapshot("in")
         mash_in["steps"][0]["status"] = "A"
         mash_in["steps"][1]["status"] = "I"
+        # The boil starting once the sparge is done: the HLT's level after the sparge, then before-boil readings.
+        sparged = snapshot("boil")
+        sparged["steps"][2]["status"] = "D"
         titles = set()
-        for value in (held, sparge, cool, done, mash_in):
+        for value in (held, sparge, cool, done, mash_in, sparged):
             now, later = checkpoint_plan(value)
             titles.update(title for _, title, _ in now)
             titles.update(reminder[1] for *_, reminder in later)
         page = (Path(__file__).parents[1] / "cbpi4_BrewScribe" / "web" / "alarms.js").read_text(encoding="utf-8")
         table = page.split("export const REMINDER_TARGETS", 1)[1].split("});", 1)[0]
         on_page = set(re.findall(r'^\s*"([^"]+)": Object\.freeze', table, re.M))
-        self.assertEqual(len(titles), 7)
+        self.assertEqual(len(titles), 9)
         self.assertLessEqual({"BrewScribe: " + title for title in titles}, on_page)
+
+    def test_the_hlt_is_read_as_the_first_sparge_starts_and_once_the_last_is_done(self):
+        """The sparge water's two reminders, word for word as Brew Day shows them: the level before goes up with the
+        sparge, before first runnings; the level after once the sparge is done, before the before-boil readings."""
+        now = checkpoint_plan(snapshot("out"))[0]
+        self.assertEqual([item[0] for item in now], ["mash_ph_end", "sparge_level_before:out", "first_runnings:out"])
+        self.assertEqual(now[1][1:], (
+            "HLT level before the sparge", "Read the HLT's level before the sparge pump starts. BrewScribe keeps it "
+            "until the level after the sparge, then saves the difference as the sparge water."))
+        boil = snapshot("boil")
+        boil["steps"][2]["status"] = "D"
+        now = checkpoint_plan(boil)[0]
+        self.assertEqual([item[0] for item in now], ["sparge_level_after:out", "before_boil:boil"])
+        self.assertEqual(now[0][1:], (
+            "HLT level after the sparge", "Read the HLT's level now the sparge is done. BrewScribe saves the sparge "
+            "water: the level before the sparge less this one."))
+        # Not before the sparge is done.
+        self.assertEqual([item[0] for item in checkpoint_plan(snapshot("boil"))[0]], ["before_boil:boil"])
+        # Two sparge steps: the level before with the first, the level after once the second is done.
+        two = snapshot("out")
+        two["steps"].insert(3, {"id": "out2", "name": "Second collection", "type": "BatchSpargeStep", "status": "I",
+                                "props": {}, "timer": None})
+        self.assertIn("sparge_level_before:out", [item[0] for item in checkpoint_plan(two)[0]])
+        two["steps"][2]["status"], two["steps"][3]["status"] = "D", "A"
+        two.update(active_id="out2", step_id="out2")
+        keys = [item[0] for item in checkpoint_plan(two)[0]]
+        self.assertEqual([key for key in keys if key.startswith("sparge_level")], [])
+        two["steps"][3]["status"], two["steps"][4]["status"] = "D", "A"
+        two.update(active_id="boil", step_id="boil")
+        self.assertEqual([item[0] for item in checkpoint_plan(two)[0]], ["sparge_level_after:out2", "before_boil:boil"])
+        # A recipe that ends with its sparge asks for the level after before the final volume and OG.
+        ending = snapshot("out")
+        del ending["steps"][3:]
+        for item in ending["steps"]:
+            item["status"] = "D"
+        ending["active_id"] = None
+        self.assertEqual([item[0] for item in checkpoint_plan(ending)[0]], ["sparge_level_after:out", "finish"])
 
 
 class VirtualClock:
@@ -361,7 +401,8 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
         boil["steps"][2]["status"] = "D"
         self.steps.value = boil
         self.steps.emit("step_started")
-        self.assertEqual([item["title"] for item in self.open.values()], ["BrewScribe: Record before-boil readings"])
+        self.assertEqual([item["title"] for item in self.open.values()],
+                         ["BrewScribe: HLT level after the sparge", "BrewScribe: Record before-boil readings"])
 
     async def test_initial_finished_recipe_is_not_replayed_as_new_work(self):
         await self.native.stop()
@@ -409,7 +450,8 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_ack_survives_plugin_restart_and_reset_allows_a_new_brew(self):
         self.steps.value = snapshot("out")
         self.steps.emit("step_started")
-        self.assertEqual(len(self.open), 2)
+        # Check mash pH before mash-out, missed; the HLT's level before the sparge; first runnings.
+        self.assertEqual(len(self.open), 3)
         for question in list(self.open.values()):
             await question["action"][0].method()
         if self.native.writer:
@@ -421,7 +463,7 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.open, {})
         self.steps.emit("reset")
         self.steps.emit("step_started")
-        self.assertEqual(len(self.open), 2)
+        self.assertEqual(len(self.open), 3)
 
     async def test_saved_remaining_time_is_used_after_restart_not_the_full_rest(self):
         self.steps.value = snapshot(end=1500)
@@ -525,7 +567,7 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
                 await self.native.writer
         self.assertIsNotNone(self.native.error)
         self.assertTrue(any("could not be saved" in message["message"] for message in self.messages))
-        self.assertEqual(len(self.open), 2)
+        self.assertEqual(len(self.open), 3)
         self.steps.value["steps"][2]["status"] = "S"
         self.steps.emit("stopped")
         if self.native.writer:

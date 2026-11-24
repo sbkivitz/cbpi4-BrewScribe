@@ -431,14 +431,49 @@ result.
 A live line under the levels, in the calculation style, works out the sparge
 water as it's typed: "Sparge water 5.4 US gal: 10.0 before the sparge less 4.6
 after." The levels show as typed, and the result has as many decimals as the
-more precise of them. With only the level before, the line says it stays in
-this tab until it's saved, and to add the level after the sparge, then save.
-Save then saves the stage's other readings and keeps that level; with nothing
-else typed, it asks for the level after at its box. A level after that isn't
-lower is said at its box once a level box is left (or at Save), never while
-it's still being typed, and it goes as soon as the levels are put right: "The
-level after the sparge should be lower than before it. If water went into the
-HLT during the sparge, type the sparge volume instead."
+more precise of them. A level after that isn't lower is said at its box once a
+level box is left (or at Save), never while it's still being typed, and it
+goes as soon as the levels are put right: "The level after the sparge should
+be lower than before it. If water went into the HLT during the sparge, type
+the sparge volume instead."
+
+The two levels come at different moments, so the level before can be given on
+its own, here or in Brew Day's box on the "HLT level before the sparge"
+reminder, and BrewScribe's server keeps it until the level after:
+
+- With only the level before typed, the line says what Save does: "Save now and
+  BrewScribe keeps this level until the sparge ends. Then add the level after
+  the sparge here or in Brew Day." Save keeps it and saves the stage's other
+  readings; the receipt beside Save reads "✓ Kept · HLT 10.0 US gal before the
+  sparge · Sparge water · 12:40 PM · on the server", short enough for a
+  phone's two lines, with no Undo, as a new level replaces it.
+- A kept level shows in the Before box, in its own unit, whenever nothing is
+  typed there, on every device. It's drawn in as the page is drawn, and a new
+  kept level replaces the one shown, but never one the brewer has emptied
+  while the cursor is still in the box. It isn't an unsaved field, so it never
+  holds the page at Sparge water or appears in the unsaved lists. The line
+  under the levels says "BrewScribe kept this level at 12:40 PM. Add the level
+  after the sparge here or in Brew Day when the sparge ends." Typing over it
+  gives a new level; emptying it brings it back as the box is left.
+- In another unit the box stays empty, and the line says how to use it:
+  "BrewScribe is keeping a level before the sparge of 10 L. Choose Liters as
+  the volume unit to use it here."
+- Save with the kept level and nothing after it saves nothing, and says at the
+  After box, where the cursor goes: "BrewScribe is already keeping the level
+  before the sparge. Add the level after the sparge, then save."
+- Without the server, the level before stays in this tab as an unsaved field,
+  as any reading does, and the line says so: "BrewScribe's server can't be
+  reached, so this level stays in this tab until you save. Add the level after
+  the sparge, then save." Save with only that level says why it wasn't kept at
+  the After box.
+- **Finish brew day…** adds a notice when a level is kept but the sparge water
+  isn't saved: "The sparge water isn't saved: BrewScribe has the HLT's level
+  before the sparge (10 US gal, 12:40 PM) but not the level after. Finishing
+  won't save it."
+- The reminder line's "HLT level before the sparge" says "✓ HLT 10 US gal kept
+  12:40 PM" once a level is kept, and both sparge reminders' **Record** open
+  Sparge water at their level, showing the levels if the sparge volume was
+  being typed.
 
 Under the levels, a quiet "Type the sparge volume instead" swaps them for one
 box, "Sparge water into the mash tun", with a quiet "Work it out from the

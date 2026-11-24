@@ -166,7 +166,7 @@ class RecipeLinkTests(unittest.TestCase):
             self.assertEqual(snapshot["day"]["recipe"], self.day.recipe)
         self.assertEqual(self.store.snapshot(self.day.day_id)["recipe_link"], receipt)
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
 
     def test_recipe_link_route_rejects_non_post_and_unknown_day(self):
         with self.assertRaises(APIError) as caught:

@@ -238,11 +238,12 @@ class PowerLossClockTests(unittest.TestCase):
                 db.execute("DROP TABLE temperature_boundaries")
                 db.execute("DROP TABLE recipe_prompts")
                 db.execute("DROP TABLE recipe_tracking")
+                db.execute("DROP TABLE kept_levels")
                 db.execute("PRAGMA user_version=1")
         upgraded = BrewDayStore(self.path, time_source=self.clock.source)
         self.assertTrue(all(entry.timing is None for entry in upgraded.entries(self.day.day_id)))
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
             self.assertEqual(before, db.execute("SELECT * FROM entries ORDER BY sequence").fetchall())
         upgraded.append_server(self.day.day_id, "equipment", {"state": "on"})
         self.assertIsNotNone(upgraded.entries(self.day.day_id)[-1].timing)

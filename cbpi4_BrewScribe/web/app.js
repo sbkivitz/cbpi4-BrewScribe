@@ -2,7 +2,7 @@ import {
   openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay, initializeBrewDayNavigation,
   acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
   rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, cacheTemperatureUnit, cacheClockFormat, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
-  confirmRecipeLink,
+  confirmRecipeLink, keepLevel,
   rememberIngredientShortcut, resetIngredientShortcuts, supersededEntries,
 } from "./storage.js";
 import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
@@ -57,6 +57,11 @@ let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
 // Each open brew's plan from its recipe file, as the server last sent it: {og, top_up, mash_ph} or null, by brew.
 let recipePlans = {};
+/* The HLT's level before the sparge that BrewScribe's server keeps for each brew until the level after, given here or in
+   Brew Day, as the server last sent it: {entry_id, value, unit, vessel, vessel_id, source_id, given_at} or null. */
+let keptLevels = {};
+// The open brew's kept level, for its reminders.
+let openKeptLevel = null;
 /* Counts stage choices (and pauses or unlinks of recipe following), each counted as its storage write starts. A redraw
    notes it as its storage read starts, and the browser applies the two in that order, so a redraw that read before a
    choice knows its copy is old and leaves the stage alone. Otherwise a refresh landing between a choice and its write
@@ -224,6 +229,43 @@ function usingLevels() {
 // The box a volume goes in: the HLT's level before the sparge at Sparge water, else the volume's own.
 function readingBox(id) {
   return id === "volume" && usingLevels() ? "level-before" : id;
+}
+// A level the server says it keeps, or null for anything that isn't one.
+function validKeptLevel(level) {
+  return level && typeof level.value === "number" && Number.isFinite(level.value) && ["us_gal", "l"].includes(level.unit) &&
+    typeof level.given_at === "string" ? level : null;
+}
+// The HLT's level before the sparge that BrewScribe's server keeps for this open brew, given here or in Brew Day, or null.
+function keptLevel() {
+  return canRecord ? validKeptLevel(keptLevels[selected]) : null;
+}
+// Whether the Before box shows the kept level, untouched: it's BrewScribe's, not something typed in this tab.
+function keptLevelShown() {
+  const box = $("level-before");
+  return box.dataset.kept !== undefined && box.value === box.dataset.kept;
+}
+// What's typed in a box in this tab: the Before box showing the kept level holds nothing typed.
+function typedValue(id) {
+  return id === "level-before" && keptLevelShown() ? "" : $(id).value;
+}
+/* The kept level in the Before box at Sparge water while nothing is typed there, and gone from it once nothing is kept.
+   It shows only in its own unit, as BrewScribe never converts a level: in another one the line under the levels says
+   how to use it. A new kept level replaces the one shown, but none is put in a box the brewer has emptied while the
+   cursor is still there. Called as the page is drawn and when the unit changes, never as a box is typed in. */
+function showKeptLevel() {
+  const box = $("level-before"), kept = atSpargeWater() ? keptLevel() : null, shown = keptLevelShown();
+  const fits = !!kept && kept.unit === $("volume-unit").value;
+  if (shown) {
+    if (fits && Number(box.value) === kept.value) return;
+    box.value = "";
+  }
+  delete box.dataset.kept;
+  if (!fits || box.value || box.validity.badInput || !shown && document.activeElement === box) return;
+  box.value = box.dataset.kept = String(kept.value);
+  // In the box's own unit, so it never reads as a number typed before the unit changed.
+  const control = readingControls.get("level-before");
+  control.unit = control.originUnit = readingRange("level-before").label;
+  control.unitChanged = false;
 }
 function waterTreatmentPhase() {
   const stage = recordingPrompt?.measurement_stage || manualStage?.id;
@@ -430,7 +472,7 @@ function stashDraft(validate = true) {
     dayId: selected, label: contextLabel(), promptId: recordingPrompt?.prompt_id,
     stage: recordingPrompt?.measurement_stage || manualStage?.id || "", general: contextId() === "general",
     badInput: !!invalid, recipeLinkId: contextRecipeLinkId,
-    values: Object.fromEntries([...draftFields, ...draftPreferences].map(id => [id, $(id).value])),
+    values: Object.fromEntries([...draftFields, ...draftPreferences].map(id => [id, typedValue(id)])),
     atcRange: $("atc-range").checked, setup: JSON.stringify(instrumentSetup),
     gravityOrigin: gravityOrigin ? {...gravityOrigin} : undefined,
     waterUnit: waterUnitDefault, quantityGuard, quantityOriginUnit, quantityExplicitUnits: {...quantityExplicitUnits}, presetOnlyName, customUnit: $("custom-unit").checked,
@@ -450,6 +492,8 @@ function restoreDraft() {
     : activeRecipeLink?.recipe && recipeIdentity(activeRecipeLink.recipe) === recipeIdentity(recipeForFollowing)
       ? activeRecipeLink.entry_id : "";
   for (const id of draftFields) $(id).value = draft?.values[id] || "";
+  // The kept level, if any, goes back in the Before box as the page is drawn.
+  delete $("level-before").dataset.kept;
   spargeMode = draft?.spargeMode || "levels";
   levelsLeft = false;
   gravityOrigin = draft?.gravityOrigin ? {...draft.gravityOrigin} : undefined;
@@ -713,6 +757,13 @@ function askToFinish(unsaved) {
   setText("finish-unsaved", places.length
     ? `Typed in this tab but not saved: ${places.join("; ")}. Finishing won't save ${count > 1 ? "them" : "it"}.` : "");
   $("finish-unsaved").hidden = !places.length;
+  // The level BrewScribe keeps before the sparge isn't an entry: it waits for the level after, which finishing stops.
+  const kept = keptLevel(), spargeSaved = at(SPARGE_WATER, "volume").length > 0;
+  const level = kept && `the ${kept.vessel || "HLT"}'s level before the sparge (${kept.value} ${unit(kept.unit)}, ${clockTime(kept.given_at)})`;
+  setText("finish-kept", !kept ? "" : spargeSaved
+    ? `BrewScribe also has ${level}, with no level after it. Finishing won't use it.`
+    : `The sparge water isn't saved: BrewScribe has ${level} but not the level after. Finishing won't save it.`);
+  $("finish-kept").hidden = !kept;
   // The temperature-log status the page shows for this brew; unknown when it was fetched for another brew or not at all.
   const capture = temperatureCaptureFor === selected ? temperatureCapture : undefined;
   const logs = capture?.state === "not_configured" ? ""
@@ -730,9 +781,9 @@ function askToFinish(unsaved) {
   cancel.textContent = missing.length ? "Cancel" : "Keep recording";
   cancel.className = missing.length ? "quiet" : "secondary";
   const dialog = $("finish-dialog");
-  // Read after the heading: what's missing or saved, what's typed but not saved, and that finishing closes the log.
+  // Read after the heading: what's missing or saved, what's typed or kept but not saved, and that finishing closes the log.
   dialog.setAttribute("aria-describedby",
-    ["finish-missing", "finish-saved", "finish-unsaved", "finish-closes"].filter(id => !$(id).hidden).join(" "));
+    ["finish-missing", "finish-saved", "finish-unsaved", "finish-kept", "finish-closes"].filter(id => !$(id).hidden).join(" "));
   dialog.returnValue = "";
   return new Promise(resolve => {
     dialog.addEventListener("close", () => resolve({action: dialog.returnValue, focus: gravity ? "volume" : "gravity"}), {once: true});
@@ -924,7 +975,11 @@ async function openStage({stage: id, known, focus, hop = ""}) {
     await goToStage(stage, true);
   }
   if (hop) focusRecipeHop(hop);
-  else if (focus && $(focus)) focusReading($(readingBox(focus)));
+  else if (focus && $(focus)) {
+    // A link to one of the HLT's levels shows them, if the sparge volume was being typed instead.
+    if (levelIds.includes(focus) && atSpargeWater() && spargeMode !== "levels") setSpargeMode("levels");
+    focusReading($(readingBox(focus)));
+  }
 }
 // A hop alert's RECORD lands on that hop's one-click recipe button, or on Hops → Other without a recipe for it.
 function focusRecipeHop(hop) {
@@ -1089,7 +1144,7 @@ function clearAllFormFeedback() {
   for (const id of Object.keys(formStatus)) clearFormFeedback($(id));
 }
 function currentHasDraft() {
-  return draftHasValues({values: Object.fromEntries(draftFields.map(id => [id, $(id).value])),
+  return draftHasValues({values: Object.fromEntries(draftFields.map(id => [id, typedValue(id)])),
     atcRange: $("atc-range").checked, presetOnlyName,
     badInput: [...$("recording-fields").querySelectorAll('input[type="number"]')].some(input => input.validity.badInput)});
 }
@@ -1819,9 +1874,7 @@ function renderSpargeForm() {
   const water = levels && !unitChanged ? spargeWater(before.value, after.value) : null;
   const line = water
     ? `Sparge water ${water.value.toFixed(water.places)} ${word}: ${before.value.trim()} before the sparge less ${after.value.trim()} after.`
-    : !levels || unitChanged || notLower ? ""
-      : level(before) && !typed(after) ? "The level before stays in this tab until you save. Add the level after the sparge, then save."
-        : level(after) && !typed(before) ? "Add the HLT's level before the sparge too, then save." : "";
+    : !levels || unitChanged || notLower ? "" : levelLine(level(before), typed(before), level(after), typed(after));
   setText("sparge-line", line);
   $("sparge-line").hidden = !line;
   // Said at the level after once a level box is left with the levels not going down, and gone as soon as they're put
@@ -1843,6 +1896,25 @@ function renderSpargeForm() {
   else described.add(problem.id);
   if (described.size) after.setAttribute("aria-describedby", [...described].join(" "));
   else after.removeAttribute("aria-describedby");
+}
+/* The line under the HLT's levels while they don't give the sparge water yet. The level before alone is kept by
+   BrewScribe once saved, until the level after comes, here or in Brew Day; a level kept in another unit waits for
+   that unit. */
+function levelLine(beforeLevel, beforeTyped, afterLevel, afterTyped) {
+  const kept = keptLevel();
+  if (kept && keptLevelShown() && !afterTyped) {
+    return `BrewScribe kept this level at ${clockTime(kept.given_at)}. Add the level after the sparge here or in Brew Day when the sparge ends.`;
+  }
+  if (beforeLevel && !afterTyped) {
+    return connectionUnavailable
+      ? "BrewScribe's server can't be reached, so this level stays in this tab until you save. Add the level after the sparge, then save."
+      : "Save now and BrewScribe keeps this level until the sparge ends. Then add the level after the sparge here or in Brew Day.";
+  }
+  if (!beforeTyped && kept && kept.unit !== $("volume-unit").value) {
+    const name = $("volume-unit").querySelector(`option[value="${kept.unit}"]`)?.textContent || unit(kept.unit);
+    return `BrewScribe is keeping a level before the sparge of ${kept.value} ${unit(kept.unit)}. Choose ${name} as the volume unit to use it here.`;
+  }
+  return afterLevel && !beforeTyped ? "Add the HLT's level before the sparge too, then save." : "";
 }
 // Which way Sparge water takes its volume. It stays with the stage's unsaved fields, and nothing typed is lost.
 function setSpargeMode(mode) {
@@ -2346,6 +2418,10 @@ async function render() {
   const day = state.days.find(item => item.day_id === selected);
   activeRecipeLink = state.recipeLinks[selected] || null;
   recipePlans = state.recipePlans;
+  // A sparge water saved on this device and not sent yet uses up the kept level, as it will on the server once sent.
+  const spargeWaiting = new Set(state.entries.filter(entry => entry.pending && entry.kind === "volume" &&
+    entry.data?.measurement_stage === SPARGE_WATER).map(entry => entry.day_id));
+  keptLevels = Object.fromEntries(Object.entries(state.keptLevels).filter(([dayId]) => !spargeWaiting.has(dayId)));
   recipeForFollowing = state.recipe || activeRecipeLink?.recipe;
   preferredTemperatureUnit = state.hostTemperatureUnit || "";
   clockFormat = readClockFormat(state.hostClockFormat);
@@ -2416,6 +2492,7 @@ async function render() {
   // A reminder whose reading this brew already has says so, rather than offering Record again.
   const openEntries = state.entries.filter(entry => entry.day_id === openDay?.day_id), openGone = supersededEntries(openEntries);
   openBrewEntries = openEntries.filter(entry => entry.kind !== "withdrawal" && !openGone.has(entry.entry_id));
+  openKeptLevel = validKeptLevel(keptLevels[openDay?.day_id]);
   renderAlarms();
   document.body.dataset.view = browsingBrewDays ? "history" : day?.status === "finished" ? "review" : "current";
   $("start-panel").hidden = browsingBrewDays || day?.status === "finished" || !!openDay;
@@ -2504,9 +2581,20 @@ async function render() {
   const correctable = !!day && day.status !== "finished";
   for (const status of Object.values(formStatus)) {
     const receipt = saveReceipts.get(status), brief = $(`${status}-brief`);
-    if (!receipt || receipt.dayId !== selected || receipt.worksheet !== worksheetKey()) {
+    // A level kept for the level after isn't an entry: its receipt goes once BrewScribe stops keeping it, as the
+    // sparge water is saved or a new level replaces it.
+    if (!receipt || receipt.dayId !== selected || receipt.worksheet !== worksheetKey() ||
+        receipt.kept && keptLevel()?.entry_id !== receipt.kept) {
       setText(status, ""); setText(`${status}-brief`, "");
       delete brief.dataset.state;
+      $(`${status}-undo`).hidden = $(`${status}-correct`).hidden = true;
+      continue;
+    }
+    if (receipt.kept) {
+      // Nothing to undo or correct: a new level replaces it.
+      setText(status, "");
+      brief.dataset.state = "synced";
+      setText(`${status}-brief`, `\u2713 Kept · ${receipt.names} · ${receipt.stage} · ${clockTime(receipt.at)} · on the server`);
       $(`${status}-undo`).hidden = $(`${status}-correct`).hidden = true;
       continue;
     }
@@ -2624,6 +2712,7 @@ async function render() {
   volumeReadings = standing.filter(entry => entry.kind === "volume").reverse();
   renderIngredientShortcuts(state);
   renderRecipeAdditions(standing);
+  showKeptLevel();
   updateFields();
   updateDraftNotice();
   $("composer").dataset.context = contextId();
@@ -3073,12 +3162,65 @@ function levelData() {
     if (level < 0) throw fieldError(id, "The HLT's level can't be negative.");
   }
   if (after >= before) throw fieldError(afterId, LEVEL_NOT_LOWER);
-  return {value: spargeWater($(beforeId).value, $(afterId).value).value, level_before: before, level_after: after};
+  const data = {value: spargeWater($(beforeId).value, $(afterId).value).value, level_before: before, level_after: after};
+  // The kept level brings the time it was given, here or in Brew Day.
+  const kept = keptLevelShown() && keptLevel();
+  if (kept) data.level_before_at = kept.given_at;
+  return data;
 }
-// A level typed on its own at Sparge water, which waits there for the other while the stage's other readings save.
-function loneLevel() {
-  if (!usingLevels() || levelIds.some(id => $(id).validity.badInput)) return false;
-  return levelIds.filter(id => $(id).value.trim()).length === 1;
+// The level before the sparge typed on its own at Sparge water: Save keeps it in BrewScribe until the level after.
+function levelToKeep() {
+  return usingLevels() && !keptLevelShown() && !!$("level-before").value.trim() && !$("level-before").validity.badInput &&
+    !$("level-after").value.trim() && !$("level-after").validity.badInput;
+}
+// The kept level in the Before box with nothing after it: no sparge water to save yet.
+function keptLevelAlone() {
+  return usingLevels() && keptLevelShown() && !$("level-after").value.trim() && !$("level-after").validity.badInput;
+}
+// The level after the sparge typed with no level before: it waits in its box for that.
+function afterAlone() {
+  return usingLevels() && !!$("level-after").value.trim() && !$("level-after").validity.badInput &&
+    !$("level-before").value.trim() && !$("level-before").validity.badInput;
+}
+/* Keeps the level before the sparge, typed on its own at Sparge water, in BrewScribe's server until the level after,
+   given here or in Brew Day. It isn't an entry: a new level replaces it, and a sparge water saved from either screen
+   uses it up. False when the server can't be reached: the level then stays typed in this tab. */
+async function keepLevelBefore() {
+  const vesselId = $("vessel").value, vessel = vessels.find(item => item.id === vesselId);
+  if (!vessel) throw fieldError("vessel", "Choose the actual configured vessel before saving readings or additions. Notes do not require a vessel.");
+  requireReadingMeaning("level-before");
+  const level = value("level-before");
+  if (level < 0) throw fieldError("level-before", "The HLT's level can't be negative.");
+  const dayId = selected, worksheet = worksheetKey(), typed = $("level-before").value, volumeUnit = $("volume-unit").value;
+  saving = true;
+  $("recording-fields").disabled = true;
+  updateFields();
+  try {
+    let kept;
+    try {
+      ({kept_level: kept} = await api(`api/days/${encodeURIComponent(dayId)}/kept-level`, {entry_id: uuid(), value: level,
+        unit: volumeUnit, vessel: vessel.name, vessel_id: vesselId, source_id: device}));
+    } catch (error) {
+      if (!error.transport) throw error;
+      // As a failed sync would say: the page is offline until the server answers again.
+      connectionUnavailable = true;
+      connection = offlineMessage;
+      return false;
+    }
+    if (!validKeptLevel(kept)) throw new Error("BrewScribe's server didn't say it kept the level. Nothing was saved; try again.");
+    await keepLevel(db, dayId, kept);
+    // The box now shows the kept level, as it was typed.
+    if (selected === dayId && worksheetKey() === worksheet && $("level-before").value === typed) {
+      $("level-before").dataset.kept = typed;
+    }
+    stashDraft(false);
+    saveReceipts.set("save-status", {dayId, worksheet, at: kept.given_at, kept: kept.entry_id, ids: [],
+      names: `${vessel.name} ${typed.trim()} ${unit(volumeUnit)} before the sparge`, stage: contextLabel(), savedAt: Date.now()});
+    return true;
+  } finally {
+    saving = false;
+    await render();
+  }
 }
 // Whether there's a volume to save: at Sparge water the HLT's levels, unless the sparge volume is typed instead.
 function volumeTyped() {
@@ -3196,6 +3338,11 @@ async function saveEntries(kinds, recipeAddition) {
     updateFields();
     try {
       await addEntries(db, selected, entries);
+      // A sparge water uses up the level kept before the sparge, as the server does once it's sent.
+      if (entries.some(entry => entry.kind === "volume" && entry.data.measurement_stage === SPARGE_WATER)) {
+        await keepLevel(db, selected, null);
+        delete $("level-before").dataset.kept;
+      }
       const fields = {
         // A saved Sparge water volume empties both ways of giving it: the HLT's levels and the typed volume.
         volume: ["volume", ...levelIds], gravity: ["gravity", ...gravityEquivalentIds, "gravity-temperature"], ph: ["ph", "ph-temperature"],
@@ -3244,11 +3391,26 @@ async function saveEntries(kinds, recipeAddition) {
 }
 $("entry-form").addEventListener("submit", event => {
   event.preventDefault();
-  run(() => {
+  run(async () => {
+    if (saving) return;
     const kinds = ["volume", "gravity", "ph"].filter(id => id === "gravity" ? hasGravityReading()
       : id === "volume" ? volumeTyped() : $(id).value.trim() || $(id).validity.badInput);
-    // The HLT's level before the sparge, typed on its own, stays for the level after while the rest saves.
-    if (loneLevel() && kinds.length > 1) kinds.splice(kinds.indexOf("volume"), 1);
+    const others = kinds.filter(kind => kind !== "volume");
+    // The level before the sparge on its own is kept by BrewScribe for the level after, and the rest saves.
+    if (levelToKeep()) {
+      if (!await keepLevelBefore() && !others.length) {
+        throw fieldError("level-after", "BrewScribe's server can't be reached, so it can't keep this level yet. It stays in this tab: add the level after the sparge and save, or save again once connected.");
+      }
+      if (others.length) await saveEntries(others);
+      return;
+    }
+    // The level before, already kept, or the level after on its own waits for the other while the rest saves.
+    if (keptLevelAlone() || afterAlone()) {
+      if (others.length) return saveEntries(others);
+      if (keptLevelAlone()) {
+        throw fieldError("level-after", "BrewScribe is already keeping the level before the sparge. Add the level after the sparge, then save.");
+      }
+    }
     return saveEntries(kinds);
   }, $("entry-form"));
 });
@@ -3282,8 +3444,9 @@ function readingSnapshot(ids) {
 // Back in the boxes, unless something new has been typed there since. True if it was put back.
 function restoreReadings(snapshot) {
   const values = Object.entries(snapshot?.values || {}).filter(([, value]) => value);
-  if (!values.length || values.some(([id]) => $(id).value)) return false;
+  if (!values.length || values.some(([id]) => typedValue(id))) return false;
   for (const [id, value] of values) $(id).value = value;
+  if (snapshot.values["level-before"]) delete $("level-before").dataset.kept;
   for (const [id, value] of Object.entries(snapshot.units || {})) if (value) $(id).value = value;
   if (snapshot.atcRange) $("atc-range").checked = true;
   if (snapshot.gravityOrigin) gravityOrigin = {...snapshot.gravityOrigin};
@@ -3301,7 +3464,7 @@ function withdrawal(ids) {
 }
 async function undoSave(status) {
   const receipt = saveReceipts.get(status);
-  if (!receipt || receipt.undone || saving) return;
+  if (!receipt || receipt.undone || receipt.kept || saving) return;
   if (receipt.dayId !== selected) throw new Error("That save belongs to another brew log. Nothing changed.");
   saving = true;
   try {
@@ -3518,11 +3681,13 @@ function offerUndoClear(snapshot) {
   if (hadFocus) $(snapshot ? "undo-clear" : "clear-readings").focus({preventScroll: true});
 }
 $("clear-readings").addEventListener("click", () => {
-  const snapshot = readingSnapshot(readingFields);
+  // The level BrewScribe keeps before the sparge isn't typed in this tab, so it stays in the Before box.
+  const kept = keptLevelShown(), typed = readingFields.filter(id => !(kept && id === "level-before"));
+  const snapshot = readingSnapshot(typed);
   const cleared = Object.values(snapshot.values).some(Boolean) ? {...snapshot, worksheet: worksheetKey()} : undefined;
   gravityOrigin = undefined;
   clearFormFeedback($("entry-form"));
-  for (const id of readingFields) $(id).value = "";
+  for (const id of typed) $(id).value = "";
   $("gravity-temperature-unit").value = $("ph-temperature-unit").value = preferredTemperatureUnit;
   $("atc-range").checked = false;
   stashDraft(false);
@@ -4125,6 +4290,8 @@ for (const id of ["instrument", "scale"]) $(id).addEventListener("change", () =>
   preferredGravity = choice;
 }));
 $("volume-unit").addEventListener("change", () => {
+  // The kept level is in its own unit: it leaves the Before box for another unit, and comes back with its own.
+  showKeptLevel();
   syncReadingControls(); updateFields();
   run(async () => {
     await savePreferredVolumeUnit(db, $("volume-unit").value);
@@ -4133,6 +4300,13 @@ $("volume-unit").addEventListener("change", () => {
 });
 $("sparge-type-volume").addEventListener("click", () => setSpargeMode("typed"));
 $("sparge-use-levels").addEventListener("click", () => setSpargeMode("levels"));
+// Left empty, the Before box shows the level BrewScribe keeps again: emptying it doesn't stop BrewScribe keeping it.
+$("level-before").addEventListener("blur", () => {
+  if ($("level-before").value || $("level-before").validity.badInput || !keptLevel()) return;
+  showKeptLevel();
+  syncReadingControls();
+  renderSpargeForm();
+});
 for (const id of ["ph-temperature-unit", "gravity-temperature-unit"]) $(id).addEventListener("change", syncReadingControls);
 for (const id of gravityEquivalentIds) $(id).addEventListener("input", () => enterEquivalentGravity($(id)));
 for (const event of ["input", "change"]) {
@@ -4501,6 +4675,9 @@ function alarmIcon(tone) {
 function alarmDone(item) {
   const found = reminderRecorded(item.target, openBrewEntries);
   const entries = Array.isArray(found) ? found : found ? [found] : [];
+  // The level before the sparge isn't an entry: BrewScribe keeps it for the level after.
+  const kept = !entries.length && item.target?.focus === "level-before" ? openKeptLevel : null;
+  if (kept) return `\u2713 ${kept.vessel || "HLT"} ${kept.value} ${unit(kept.unit)} kept ${clockTime(kept.given_at)}`;
   if (!entries.length) return "";
   const latest = entries.reduce((a, b) => Date.parse(b.occurred_at) >= Date.parse(a.occurred_at) ? b : a);
   return `\u2713 ${entries.map(entry => entryValue(entry)).join(" · ")} recorded ${clockTime(latest.occurred_at)}`;

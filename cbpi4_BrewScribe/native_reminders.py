@@ -17,6 +17,12 @@ SOURCE_ERROR = "BrewScribe could not interpret this recipe checkpoint safely. Us
 SCHEDULED_ERROR = "A scheduled BrewScribe checkpoint could not be shown. Check the recording page manually."
 FINISH_KEY = "finish"
 FINISH_TITLE = "Record final volume and OG"
+# The sparge water's two reminders, word for word as Brew Day's mockup shows them: the HLT's level as the first sparge
+# step starts, which BrewScribe keeps, and its level once the last one is done, which saves the sparge water.
+SPARGE_BEFORE = ("HLT level before the sparge", "Read the HLT's level before the sparge pump starts. BrewScribe keeps "
+                 "it until the level after the sparge, then saves the difference as the sparge water.")
+SPARGE_AFTER = ("HLT level after the sparge", "Read the HLT's level now the sparge is done. BrewScribe saves the sparge "
+                "water: the level before the sparge less this one.")
 
 
 def finish_message(plan=None):
@@ -56,8 +62,14 @@ def _checkpoints(snapshot, plan=None):
         return [], [], set()
     now = []
     later = []
+    # The sparge steps, before any boil: the HLT is read as the first starts and once the last is done.
+    boil_at = next((index for index, step in enumerate(steps) if step["type"] == "BoilStep"), len(steps))
+    sparges = [index for index, step in enumerate(steps[:boil_at]) if step_phase(step) == "sparge"]
+    sparge_after = ("sparge_level_after:" + steps[sparges[-1]]["id"], *SPARGE_AFTER) if sparges else None
     if all(step.get("status") == "D" for step in steps):
-        return [(FINISH_KEY, FINISH_TITLE, finish_message(plan))], [], set()
+        # A recipe that ends with its sparge asks for the HLT's level after it before the final volume and OG.
+        done_sparge = [sparge_after] if sparges and sparges[-1] == len(steps) - 1 else []
+        return [*done_sparge, (FINISH_KEY, FINISH_TITLE, finish_message(plan))], [], set()
     current = active[0] if active else next((step for step in steps if step["id"] == snapshot.get("held_id")), None)
     if current is None:
         return [], [], set()
@@ -73,7 +85,11 @@ def _checkpoints(snapshot, plan=None):
             and any(step["status"] == "D" for step in rests)):
         now.append((mash_end[0], mash_end[1],
                     mash_end[2] + " If that stage has already begun, record the actual sampling time; no earlier measurement is assumed."))
+    if sparges and position == sparges[-1] + 1 and steps[sparges[-1]]["status"] == "D":
+        now.append(sparge_after)
     if phase == "sparge":
+        if sparges and position == sparges[0]:
+            now.append(("sparge_level_before:" + current["id"], *SPARGE_BEFORE))
         now.append(("first_runnings:" + current["id"], "Check first runnings",
                     "Once wort is flowing into the boil kettle, sample the incoming stream for first runnings. Check last runnings before collection ends. A timed later alert needs a running sparge timer."))
     elif current["type"] in {"MashInStep", "HeatStep"} and not any(step["type"] == "MashStep" for step in before):
