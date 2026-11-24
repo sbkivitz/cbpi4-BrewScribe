@@ -272,6 +272,9 @@ class RecipeLinkTests(unittest.TestCase):
             lambda value: value["reference_values"].update(mash_ph_target=5.4),
             lambda value: value.update(reference_input=[]),
             lambda value: value["steps"][0]["props"].update(Description="x" * (1024 * 1024)),
+            # A recipe file path CraftBeerPi never writes, or one of the pair without the other
+            lambda value: value.update(source_xml="../step_data.json", source_xml_recipe="Current recipe"),
+            lambda value: value.update(source_xml="recipes/current-id.xml"),
         ):
             recipe = copy.deepcopy(body["recipe"])
             change(recipe)
@@ -288,6 +291,15 @@ class RecipeLinkTests(unittest.TestCase):
             receipt = self.confirm()["recipe_link"]
             self.assertEqual(receipt["recipe"], recipe_state(self.raw))
             self.assertIn("warnings", receipt["recipe"]["reference_values"])
+
+    def test_a_recipe_from_the_recipe_book_links_with_the_file_it_came_from(self):
+        own = {"source_xml": "recipes/current-id.xml", "source_xml_recipe": "Current recipe"}
+        self.raw["basic"].update(own)
+        receipt = self.confirm()["recipe_link"]
+        self.assertEqual({key: receipt["recipe"][key] for key in own}, own)
+        # A page that sent the recipe as it was before CraftBeerPi named its file confirms the same recipe
+        earlier = {key: value for key, value in recipe_state(self.raw).items() if key not in own}
+        self.assertEqual(self.confirm(self.intent(earlier))["recipe_link"]["recipe"], recipe_state(self.raw))
 
     def test_browser_json_number_round_trip_preserves_definition_and_retry_identity(self):
         self.raw["steps"][0]["props"]["Temp"] = 67.0

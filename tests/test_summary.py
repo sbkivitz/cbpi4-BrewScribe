@@ -1,3 +1,4 @@
+import copy
 import csv
 import html
 import io
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 from cbpi4_BrewScribe import __version__
 from cbpi4_BrewScribe.assets import Asset
 from cbpi4_BrewScribe.report import display_zone
+from cbpi4_BrewScribe.report_data import build, observed_recipe_names
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore
 from cbpi4_BrewScribe.summary import SummaryError, SummaryManager, download_disposition, _download_filename
@@ -759,6 +761,9 @@ class SummaryTests(unittest.TestCase):
 
 
 class RecipeSnapshotTests(unittest.TestCase):
+    """Each brew keeps a copy of its recipe file when its log opens: the recipe's own BeerXML file from CraftBeerPi's
+    Recipe Book, which the brew steps name after LOAD (source_xml), else beer.xml when it holds the brew's recipe."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -767,44 +772,88 @@ class RecipeSnapshotTests(unittest.TestCase):
         self.upload.parent.mkdir()
         self.upload.write_bytes(b"<RECIPES><RECIPE><NAME>First recipe</NAME><IBU>30.0 IBUs</IBU></RECIPE></RECIPES>")
         self.store = BrewDayStore(self.root / "brewday.sqlite3")
-        self.summaries = SummaryManager(self.store, self.root / "archives", recipe_file=self.upload)
+        # The temporary folder stands in for CraftBeerPi's config folder too, with its recipes folder.
+        self.summaries = SummaryManager(self.store, self.root / "archives", recipe_file=self.upload,
+                                        config_folder=self.root)
 
     def kept(self, day_id):
         return self.root / "archives" / day_id / "recipe.xml"
 
-    def start(self):
-        return self.summaries.start_day(day_id=str(uuid4()), started_at="2026-10-25T19:00:00Z")
+    def record(self, day_id):
+        return json.loads((self.root / "archives" / day_id / "recipe.json").read_text(encoding="utf-8"))
+
+    def start(self, current=None):
+        """A brew whose log opens while CraftBeerPi's brew steps are current, as recipe_state gives them."""
+        return self.summaries.start_day(day_id=str(uuid4()), started_at="2026-10-25T19:00:00Z", current_recipe=current)
+
+    def own_file(self, file_id, name, og="1.048", path=None):
+        """A Recipe Book recipe's own BeerXML file as CraftBeerPi writes it: UTF-8, under a UTF-8 declaration, with
+        the one recipe imported."""
+        path = path or self.root / "recipes" / f"{file_id}.xml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(f'<?xml version="1.0" encoding="UTF-8"?>\n<RECIPES>\n<RECIPE><NAME>{name}</NAME><EST_OG>{og}'
+                         "</EST_OG></RECIPE>\n</RECIPES>".encode("utf-8"))
+        return path
+
+    @staticmethod
+    def loaded(name, file_id=None, file_name=None):
+        """The brew steps' basic data after LOAD from the Recipe Book: with the recipe's own file when file_id is
+        given, whose recipe is file_name, the name the recipe had when it was imported."""
+        basic = {"name": name}
+        if file_id is not None:
+            basic.update(source_xml=f"recipes/{file_id}.xml", source_xml_recipe=file_name or name)
+        return basic
+
+    def service(self, raw):
+        return BrewDayService(self.store, self.summaries, recipe=lambda: copy.deepcopy(raw))
+
+    def open_log(self, service):
+        return service.handle("POST", "/api/days", {"day_id": str(uuid4()), "started_at": "2026-10-25T19:00:00Z"})[1][
+            "day"]["day_id"]
+
+    def page(self, day_id):
+        """The finished brew's report as text."""
+        self.summaries.finish_day(day_id, "manual")
+        with zipfile.ZipFile(self.summaries.download(day_id).path) as bundle:
+            page = bundle.read("summary.html").decode()
+        return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page.split("<body>", 1)[-1])))
 
     def test_the_recipe_file_is_kept_once_when_the_brew_starts_and_its_report_uses_that_copy(self):
-        day = self.start()
+        # As on a CraftBeerPi before 4.7.7.post65: no brew steps name a recipe file of their own, so it's beer.xml
+        day = self.start(self.loaded("First recipe"))
         original = self.upload.read_bytes()
         self.assertEqual(self.kept(day.day_id).read_bytes(), original)
+        self.assertEqual(self.record(day.day_id), {"from": "beer.xml"})
         self.upload.write_bytes(b"<RECIPES><RECIPE><NAME>Second recipe</NAME></RECIPE></RECIPES>")
-        self.assertEqual(self.summaries.start_day(day_id=day.day_id, started_at="2026-10-25T19:00:00Z"), day)
+        self.assertEqual(self.summaries.start_day(day_id=day.day_id, started_at="2026-10-25T19:00:00Z",
+                                                  current_recipe=self.loaded("Second recipe")), day)
         self.assertEqual(self.kept(day.day_id).read_bytes(), original)
-        self.assertEqual([path.name for path in self.kept(day.day_id).parent.iterdir()], ["recipe.xml"])
+        self.assertEqual(sorted(path.name for path in self.kept(day.day_id).parent.iterdir()),
+                         ["recipe.json", "recipe.xml"])
         self.store.observe_recipe({"name": "First recipe", "steps": []})
         self.summaries.finish_day(day.day_id, "manual")
         with zipfile.ZipFile(self.summaries.download(day.day_id).path) as bundle:
             page = bundle.read("summary.html").decode()
             self.assertNotIn("recipe.xml", bundle.namelist())
-        self.assertIn("BrewScribe kept a copy of it when the brew started.", page)
+        self.assertIn("beer.xml, the last BeerXML file uploaded to CraftBeerPi. BrewScribe kept a copy of it for this "
+                      "brew.", page)
         self.assertIn('30.0<span class="u">IBU</span>', page)
 
     def test_a_missing_or_oversized_recipe_file_or_a_failed_copy_never_stops_a_start(self):
+        steps = self.loaded("First recipe")
         self.upload.unlink()
-        day = self.start()
+        day = self.start(steps)
         self.assertFalse(self.kept(day.day_id).exists())
         self.store.finish_day(day.day_id)
         self.upload.write_bytes(b"<RECIPES>" + b" " * (2 * 1024 * 1024) + b"</RECIPES>")
         with self.assertLogs("cbpi4_BrewScribe.summary", level="WARNING"):
-            day = self.start()
+            day = self.start(steps)
         self.assertFalse(self.kept(day.day_id).exists())
         self.store.finish_day(day.day_id)
-        self.upload.write_bytes(b"<RECIPES/>")
+        self.upload.write_bytes(b"<RECIPES><RECIPE><NAME>First recipe</NAME></RECIPE></RECIPES>")
         with patch("cbpi4_BrewScribe.summary.os.replace", side_effect=OSError("disk full")), \
                 self.assertLogs("cbpi4_BrewScribe.summary", level="ERROR"):
-            day = self.start()
+            day = self.start(steps)
         self.assertEqual(self.store.get_day(day.day_id).status, "active")
         self.assertFalse(self.kept(day.day_id).exists())
         self.assertEqual(list(self.kept(day.day_id).parent.iterdir()), [])
@@ -817,7 +866,7 @@ class RecipeSnapshotTests(unittest.TestCase):
 
         self.upload.write_bytes(recipe("First recipe", "1.022 SG", "0.0000000", "5.2000000"))
         service = BrewDayService(self.store, self.summaries)
-        day = self.start()
+        day = self.start(self.loaded("First recipe"))
 
         def plan():
             return service.handle("GET", f"/api/days/{day.day_id}")[1]["recipe_plan"]
@@ -827,7 +876,7 @@ class RecipeSnapshotTests(unittest.TestCase):
         self.store.observe_recipe({"name": "First recipe", "steps": []})
         no_volumes = {"boil_litres": None, "sparge_litres": None}
         self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2, **no_volumes})
-        # The copy kept when the brew started counts, as for the report's targets
+        # The copy kept for the brew counts, as for the report's targets
         self.upload.write_bytes(recipe("First recipe", "1.0500000", "7.5708672", "5.4"))
         self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2, **no_volumes})
         self.kept(day.day_id).unlink()
@@ -867,7 +916,7 @@ class RecipeSnapshotTests(unittest.TestCase):
                                 b"<EST_OG>1.048 SG</EST_OG><BOIL_TIME>60</BOIL_TIME><MASH><PH>5.3</PH></MASH>"
                                 b"</RECIPE></RECIPES>")
         service = BrewDayService(self.store, self.summaries)
-        day = self.start()
+        day = self.start(self.loaded("Kolsch"))
         self.store.observe_recipe({"name": "Kolsch", "steps": []})
         self.assertEqual(service.handle("GET", f"/api/days/{day.day_id}")[1]["recipe_plan"],
                          {"og": 1.048, "top_up": False, "mash_ph": 5.3, "boil_litres": None, "sparge_litres": None})
@@ -876,8 +925,173 @@ class RecipeSnapshotTests(unittest.TestCase):
             page = bundle.read("summary.html").decode()
         text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page.split("<body>", 1)[-1])))
         for planned in ("Recipe Kölsch", "Original gravity Planned 1.048", "Mash pH Planned 5.30", "Boil Planned 60 min",
-                        "BrewScribe kept a copy of it when the brew started."):
+                        "BrewScribe kept a copy of it for this brew."):
             self.assertIn(planned, text)
+
+    def test_a_brew_from_the_recipe_book_keeps_the_recipes_own_file_when_its_log_opens(self):
+        own = self.own_file("kolsch-id", "Kölsch")
+        day = self.start(self.loaded("Kölsch", "kolsch-id"))
+        self.assertEqual(self.kept(day.day_id).read_bytes(), own.read_bytes())
+        self.assertEqual(self.record(day.day_id), {"from": "source_xml", "source_xml": "recipes/kolsch-id.xml",
+                                                   "source_xml_recipe": "Kölsch"})
+        # The brewer deletes the recipe from the Recipe Book mid-brew, and CraftBeerPi its file: the brew has its copy
+        own.unlink()
+        self.store.observe_recipe({**self.loaded("Kölsch", "kolsch-id"), "steps": []})
+        self.assertEqual(self.summaries.recipe_plan(day.day_id)["og"], 1.048)
+        text = self.page(day.day_id)
+        for said in ("Recipe Kölsch", "Original gravity Planned 1.048",
+                     "Recipe file The recipe's own BeerXML file from CraftBeerPi's Recipe Book, "
+                     "config/recipes/kolsch-id.xml. BrewScribe kept a copy of it for this brew."):
+            self.assertIn(said, text)
+
+    def test_import_a_import_b_brew_a_from_the_book_gives_as_planned_values(self):
+        # Importing A, then B, leaves beer.xml holding B; the Recipe Book keeps each in a file of its own
+        self.upload.write_bytes(b'<?xml version="1.0" encoding="ISO-8859-1"?><RECIPES><RECIPE><NAME>B</NAME>'
+                                b"<EST_OG>1.060</EST_OG></RECIPE></RECIPES>")
+        a = self.own_file("a-id", "A", "1.048")
+        self.own_file("b-id", "B", "1.060")
+        # Brewing A, as imported and renamed in the recipe editor since: its file still calls it A
+        for name, names in (("A", ["A"]), ("Our A", ["A", "Our A"])):
+            with self.subTest(name=name):
+                service = self.service({"basic": self.loaded(name, "a-id", "A"), "steps": []})
+                day_id = self.open_log(service)
+                service.observe_recipe()
+                self.assertEqual(observed_recipe_names(self.store.entries(day_id)), names)
+                self.assertEqual((self.kept(day_id).read_bytes(), self.record(day_id)["source_xml"]),
+                                 (a.read_bytes(), "recipes/a-id.xml"))
+                self.assertEqual(service.handle("GET", f"/api/days/{day_id}")[1]["recipe_plan"]["og"], 1.048)
+                service.handle("POST", f"/api/days/{day_id}/finish", {})
+
+    def test_the_recipes_own_file_is_kept_only_from_the_recipes_folder_and_only_with_the_recipe(self):
+        # beer.xml holds the brew's recipe too, so a brew whose own file can't be kept keeps beer.xml
+        self.upload.write_bytes("<RECIPES><RECIPE><NAME>Kölsch</NAME></RECIPE></RECIPES>".encode("utf-8"))
+        outside = self.own_file(None, "Kölsch", path=self.root / "elsewhere" / "kolsch.xml")
+        self.own_file("kolsch-id", "Kölsch")
+        self.own_file("other-id", "Stout")
+        doctype = self.own_file("doctype-id", "Kölsch")
+        doctype.write_bytes(doctype.read_bytes().replace(b"<RECIPES>", b"<!DOCTYPE RECIPES><RECIPES>"))
+        with self.own_file("big-id", "Kölsch").open("ab") as output:
+            output.write(b" " * (2 * 1024 * 1024))
+        (self.root / "recipes" / "folder-id.xml").mkdir()
+        cases = [("deleted", "recipes/gone-id.xml"), ("a folder", "recipes/folder-id.xml"),
+                 ("for another recipe", "recipes/other-id.xml"), ("with a document type", "recipes/doctype-id.xml"),
+                 ("over 2 MB", "recipes/big-id.xml"),
+                 # Never in the brew steps CraftBeerPi writes, and so never taken from them
+                 ("outside the config folder", "../elsewhere/kolsch.xml"), ("absolute", str(outside)),
+                 ("in another folder", "elsewhere/kolsch.xml"), ("with a backslash", "recipes\\kolsch-id.xml")]
+        try:
+            (self.root / "recipes" / "link-id.xml").symlink_to(outside)
+            cases.append(("a link out of the recipes folder", "recipes/link-id.xml"))
+        except OSError:  # Windows lets only some accounts make links
+            pass
+        unconfigured = SummaryManager(self.store, self.root / "archives", recipe_file=self.upload)
+        cases.append(("BrewScribe not told CraftBeerPi's config folder", "recipes/kolsch-id.xml"))
+        for case, source_xml in cases:
+            with self.subTest(case=case):
+                summaries = unconfigured if case.startswith("BrewScribe not told") else self.summaries
+                steps = {"name": "Kölsch", "source_xml": source_xml, "source_xml_recipe": "Kölsch"}
+                day = summaries.start_day(day_id=str(uuid4()), current_recipe=steps)
+                self.assertEqual(self.record(day.day_id), {"from": "beer.xml"})
+                self.assertEqual(self.kept(day.day_id).read_bytes(), self.upload.read_bytes())
+                self.store.finish_day(day.day_id)
+
+    def test_without_its_own_file_a_brew_keeps_beer_xml_only_when_it_holds_the_recipe(self):
+        # The recipe was deleted from the Recipe Book before the log opened. Since it was imported, it may have been
+        # renamed: beer.xml is matched by the name it had in its own file, as the brew steps keep it.
+        for steps, uploaded, kept in (
+            (self.loaded("Kölsch", "gone-id"), "Kölsch", True),
+            (self.loaded("Kölsch", "gone-id"), "KOLSCH", True),
+            (self.loaded("Kölsch", "gone-id"), "Stout", False),
+            (self.loaded("Our Kölsch", "gone-id", "Kölsch"), "Kölsch", True),
+            (self.loaded("Our Kölsch", "gone-id", "Kölsch"), "Our Kölsch", False),
+        ):
+            with self.subTest(steps=steps["name"], uploaded=uploaded):
+                self.upload.write_bytes(f"<RECIPES><RECIPE><NAME>{uploaded}</NAME></RECIPE></RECIPES>".encode("utf-8"))
+                day = self.start(steps)
+                self.assertEqual(self.kept(day.day_id).exists(), kept)
+                if kept:
+                    self.assertEqual(self.record(day.day_id), {"from": "beer.xml"})
+                else:
+                    self.assertFalse(self.kept(day.day_id).parent.exists())
+                self.store.finish_day(day.day_id)
+
+    def test_a_log_opened_before_a_recipe_is_loaded_keeps_its_copy_when_it_first_sees_one(self):
+        own = self.own_file("kolsch-id", "Kölsch")
+        raw = {"basic": {}, "steps": []}
+        service = self.service(raw)
+        day_id = self.open_log(service)
+        service.observe_recipe()
+        self.assertFalse(self.kept(day_id).exists())
+        raw["basic"] = self.loaded("Kölsch", "kolsch-id")
+        service.observe_recipe()
+        self.assertEqual((self.kept(day_id).read_bytes(), self.record(day_id)["from"]),
+                         (own.read_bytes(), "source_xml"))
+        # The log sees the brew steps every second; it doesn't try again for the same recipe
+        with patch.object(SummaryManager, "_keep_recipe", side_effect=AssertionError("Tried again")):
+            service.observe_recipe()
+        service.handle("POST", f"/api/days/{day_id}/finish", {})
+        # A log that opened with the recipe loaded but couldn't keep its file then tries again when it first sees it
+        raw["basic"] = self.loaded("Kölsch", "later-id")
+        day_id = self.open_log(service)
+        self.assertFalse(self.kept(day_id).exists())
+        later = self.own_file("later-id", "Kölsch")
+        service.observe_recipe()
+        self.assertEqual(self.kept(day_id).read_bytes(), later.read_bytes())
+
+    def test_a_copy_of_the_recipes_own_file_is_never_replaced_and_a_copy_of_beer_xml_is_by_one(self):
+        a = self.own_file("a-id", "A")
+        self.own_file("b-id", "B", "1.060")
+        raw = {"basic": self.loaded("First recipe"), "steps": []}
+        service = self.service(raw)
+        day_id = self.open_log(service)
+        upload = self.upload.read_bytes()
+        self.assertEqual((self.kept(day_id).read_bytes(), self.record(day_id)), (upload, {"from": "beer.xml"}))
+        # Another recipe without a file of its own doesn't replace it, even with beer.xml holding it
+        self.upload.write_bytes(b"<RECIPES><RECIPE><NAME>Second recipe</NAME></RECIPE></RECIPES>")
+        raw["basic"] = self.loaded("Second recipe")
+        service.observe_recipe()
+        self.assertEqual((self.kept(day_id).read_bytes(), self.record(day_id)), (upload, {"from": "beer.xml"}))
+        # Brew steps that name the recipe's own file do, as after LOAD from the Recipe Book
+        raw["basic"] = self.loaded("A", "a-id")
+        service.observe_recipe()
+        self.assertEqual((self.kept(day_id).read_bytes(), self.record(day_id)["source_xml"]),
+                         (a.read_bytes(), "recipes/a-id.xml"))
+        # And that copy stays: through another book recipe loaded mid-brew, beer.xml's recipe and a start sent again
+        raw["basic"] = self.loaded("B", "b-id")
+        service.observe_recipe()
+        raw["basic"] = self.loaded("Second recipe")
+        service.observe_recipe()
+        self.summaries.start_day(day_id=day_id, started_at="2026-10-25T19:00:00Z",
+                                 current_recipe=self.loaded("B", "b-id"))
+        self.assertEqual((self.kept(day_id).read_bytes(), self.record(day_id)["source_xml"]),
+                         (a.read_bytes(), "recipes/a-id.xml"))
+
+    def test_without_a_copy_the_report_and_past_brews_use_the_recipes_own_file_as_it_is_now(self):
+        own = self.own_file("a-id", "A", "1.048")
+        # CraftBeerPi's brew steps couldn't be read as the log opened, and no copy was kept since
+        day = self.start()
+        self.store.observe_recipe({**self.loaded("A", "a-id"), "steps": []})
+        self.summaries.finish_day(day.day_id, "manual")
+        self.assertFalse(self.kept(day.day_id).exists())
+        with patch("cbpi4_BrewScribe.summary.build", wraps=build) as worked:
+            self.summaries.history()
+            self.summaries.history()
+            self.assertEqual(worked.call_count, 1)
+            # Past brews works the brew out again once its recipe file changes, and when it's gone
+            own.write_bytes(own.read_bytes().replace(b"1.048", b"1.050"))
+            self.summaries.history()
+            self.assertEqual(worked.call_count, 2)
+            with zipfile.ZipFile(self.summaries.download(day.day_id).path) as bundle:
+                page = bundle.read("summary.html").decode()
+            own.unlink()
+            self.summaries.history()
+            self.assertEqual(worked.call_count, 3)
+        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page.split("<body>", 1)[-1])))
+        for said in ("Original gravity Planned 1.050",
+                     "Recipe file The recipe's own BeerXML file from CraftBeerPi's Recipe Book, "
+                     "config/recipes/a-id.xml. BrewScribe kept no copy for this brew, so this is the file as it "
+                     "is now."):
+            self.assertIn(said, text)
 
 
 if __name__ == "__main__":

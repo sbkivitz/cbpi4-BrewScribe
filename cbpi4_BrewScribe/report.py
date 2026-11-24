@@ -338,7 +338,7 @@ class Page:
     def brewer_field(self) -> str:
         """BREWER, then the assistant in grey: "Example Brewer assisted by Example Assistant". The brewer comes from the
         file the report uses, as BeerSmith fills in the same brewer on every recipe; the assistant from the copy kept
-        when the brew started only, as a current file's may have helped with another brew of the recipe."""
+        for the brew only, as a current file's may have helped with another brew of the recipe."""
         sheet = self.sheet
         brewer = sheet.recipe["brewer"]
         assistant = sheet.recipe["assistant"] if sheet.recipe_origin == "snapshot" else ""
@@ -469,7 +469,7 @@ class Page:
                 '</span></div>')
 
     def measured_values(self) -> list[str]:
-        """BeerSmith's measured values, from the copy kept when the brew started only: a current file's may belong
+        """BeerSmith's measured values, from the copy kept for the brew only: a current file's may belong
         to any brew of the recipe."""
         sheet = self.sheet
         if sheet.recipe is None or sheet.recipe_origin != "snapshot":
@@ -1726,7 +1726,7 @@ class Page:
         return box("Notes", f'<div class="pad">{"".join(items)}</div>{beersmith}', cls="notes")
 
     def beersmith_notes(self) -> str:
-        """BeerSmith's recipe notes, taste notes and taste rating, from the copy kept when the brew started only:
+        """BeerSmith's recipe notes, taste notes and taste rating, from the copy kept for the brew only:
         BeerSmith saved them before this brew, so they're about the recipe and earlier brews, and a current file's may
         come from a later one."""
         sheet = self.sheet
@@ -1815,18 +1815,27 @@ class Page:
                 "every logged reading; where one screen column holds several, its first, lowest, highest and last are "
                 "drawn.")
 
+    def recipe_file(self, start=False) -> str:
+        """The recipe file the sheet was given, by name: the recipe's own BeerXML file, where it is in CraftBeerPi's
+        config folder, or beer.xml. start begins a sentence with it."""
+        source = self.sheet.recipe_source
+        if source is None:
+            return "beer.xml, the last BeerXML file uploaded to CraftBeerPi"
+        return (f"{'The' if start else 'the'} recipe's own BeerXML file from CraftBeerPi's Recipe Book, "
+                f"config/{esc(source['source_xml'])}")
+
     def recipe_file_source(self) -> str:
-        """Which recipe file the report used; or, with none, why. With CraftBeerPi's current file, the parts that may
-        come from another brew of the recipe, and so are left out, are named: the assistant brewer, and BeerSmith's
-        notes, tasting and measured values."""
+        """Which recipe file the report used, by name, and whether it's the copy BrewScribe kept or the file as it is
+        now; or, with none, why. With the file as it is now, the parts that may come from another brew of the recipe,
+        and so are left out, are named: the assistant brewer, and BeerSmith's notes, tasting and measured values."""
         sheet, recipe = self.sheet, self.sheet.recipe
         if recipe is not None:
             dated = f" (dated {esc(recipe['date'])})" if recipe["date"] else ""
-            words = f"beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from{dated}."
+            words = f"{self.recipe_file(start=True)}{dated}."
             if sheet.recipe_origin == "snapshot":
-                return f"{words} BrewScribe kept a copy of it when the brew started."
-            words += (" BrewScribe kept no copy when this brew started, so this is the recipe file CraftBeerPi has now; "
-                      "its recipe has the same name.")
+                return f"{words} BrewScribe kept a copy of it for this brew."
+            words += " BrewScribe kept no copy for this brew, so this is the file " + (
+                "as it is now." if sheet.recipe_source else "CraftBeerPi has now; its recipe has the same name.")
             beersmith = [label for label, present in (
                 ("recipe notes", recipe["notes"]), ("taste notes", recipe["taste_notes"]),
                 ("taste rating", self.taste_rating() is not None), ("measured values", self.beersmith_values()),
@@ -1841,12 +1850,13 @@ class Page:
         if not sheet.recipe_names:
             return "None: this brew didn't follow a CraftBeerPi recipe."
         if sheet.recipe_origin == "snapshot":
-            return ("None: the copy of beer.xml BrewScribe kept when the brew started " +
+            return (f"None: BrewScribe kept a copy of {self.recipe_file()}, for this brew, but it " +
                     ("is for another recipe." if sheet.recipe_file_readable else "couldn't be read."))
         if not sheet.recipe_file_given:
-            return "None: BrewScribe kept no copy of beer.xml when this brew started, and CraftBeerPi has none now."
-        return ("None: BrewScribe kept no copy of beer.xml when this brew started, and CraftBeerPi's file is now " +
-                ("for another recipe." if sheet.recipe_file_readable else "unreadable."))
+            return ("None: BrewScribe kept no copy of the recipe file for this brew, and CraftBeerPi has none "
+                    "now.")
+        return (f"None: BrewScribe kept no copy of the recipe file for this brew, and {self.recipe_file()}, "
+                "is now " + ("for another recipe." if sheet.recipe_file_readable else "unreadable."))
 
     def equipment_source(self) -> str:
         """The equipment profile's numbers, which BeerSmith plans the recipe's volumes from."""
@@ -1995,12 +2005,14 @@ def document(name: str, day_id: str, body: str) -> str:
 
 
 def render_report(summary, zone, temperatures=None, boundaries=None, recipe_xml=None, recipe_origin=None,
-                  leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES, clock_format=DEFAULT_CLOCK_FORMAT) -> str:
+                  leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES, clock_format=DEFAULT_CLOCK_FORMAT,
+                  recipe_source=None) -> str:
     """The log sheet as one HTML page. temperatures is the archived CSV's path, boundaries the day's
     temperature-log boundaries, and recipe_xml the recipe file's bytes; recipe_origin says whether that file is
-    the copy kept when the brew started ("snapshot") or CraftBeerPi's file as it is now ("current"). Its times of day
-    follow clock_format, CraftBeerPi's clock setting."""
-    sheet = build(summary, zone, temperatures, boundaries, recipe_xml, recipe_origin, leave_out_quiet)
+    the copy kept for the brew ("snapshot") or the file as it is now ("current"), and recipe_source which
+    file it is: the recipe's own BeerXML file from CraftBeerPi's Recipe Book, {source_xml, source_xml_recipe}, or
+    beer.xml with None. Its times of day follow clock_format, CraftBeerPi's clock setting."""
+    sheet = build(summary, zone, temperatures, boundaries, recipe_xml, recipe_origin, leave_out_quiet, recipe_source)
     return document(sheet.name, sheet.day_id, Page(sheet, clock_format).body())
 
 

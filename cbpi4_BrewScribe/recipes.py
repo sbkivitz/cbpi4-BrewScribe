@@ -7,6 +7,21 @@ from .recipe_reference import recipe_reference
 
 
 STEP_STATES = {"I": "not started", "A": "active", "S": "stopped", "D": "done", "E": "error"}
+# After LOAD from CraftBeerPi's Recipe Book, the brew steps' basic data may name the recipe's own BeerXML file
+# (source_xml, relative to CraftBeerPi's config folder) and the recipe's NAME in it (source_xml_recipe). CraftBeerPi
+# writes source_xml only in this form, which can't leave the config folder's recipes folder.
+SOURCE_XML = re.compile(r"recipes/[A-Za-z0-9_-]+\.xml")
+
+
+def source_fields(basic) -> dict:
+    """{source_xml, source_xml_recipe} from basic data that has both as text, with source_xml in the form CraftBeerPi
+    writes it; else {}. CraftBeerPi sets the two together or not at all."""
+    path = basic.get("source_xml") if isinstance(basic, dict) else None
+    name = basic.get("source_xml_recipe") if isinstance(basic, dict) else None
+    if isinstance(path, str) and isinstance(name, str) and SOURCE_XML.fullmatch(path):
+        return {"source_xml": path, "source_xml_recipe": name}
+    return {}
+
 
 def step_phase(step):
     kind = step.get("type") or ""
@@ -58,7 +73,7 @@ def recipe_state(value):
             "id": source["id"], "name": source["name"], "type": kind, "status": status,
             "props": {key: item for key, item in props.items() if not key.startswith("_")},
         })
-    result = {"name": name, "steps": steps}
+    result = {"name": name, "steps": steps, **source_fields(value["basic"])}
     reference, supplied = recipe_reference(value)
     if reference:
         result["reference_values"] = reference
@@ -69,6 +84,9 @@ def recipe_state(value):
 
 
 def recipe_definition(recipe):
+    """What makes two recipe snapshots the same recipe: the name, the steps without their states, and the planned
+    reference values. Not the recipe's own BeerXML file (source_xml, source_xml_recipe): only LOAD changes that, and
+    LOAD gives every step a new ID, so it never tells two recipes apart that the steps don't."""
     result = {
         "name": recipe["name"],
         "steps": [{key: value for key, value in step.items() if key != "status"} for step in recipe["steps"]],

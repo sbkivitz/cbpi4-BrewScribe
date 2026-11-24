@@ -208,14 +208,28 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.bridge.handle("GET", "/api/settings"),
                                  (200, {"temperature_unit": "f", "clock_format": expected}))
 
-    async def test_each_brew_keeps_a_copy_of_craftbeerpis_recipe_file_from_its_start(self):
+    async def test_each_brew_keeps_a_copy_of_its_recipe_file_from_its_start(self):
         upload = self.root / "upload" / "beer.xml"
-        self.assertEqual(self.bridge.service.summaries.recipe_file, upload)
+        self.assertEqual((self.bridge.service.summaries.recipe_file, self.bridge.service.summaries.config_folder),
+                         (upload, self.root))
         upload.parent.mkdir()
         upload.write_bytes(b"<RECIPES><RECIPE><NAME>Kept</NAME></RECIPE></RECIPES>")
-        await self.start()
-        kept = self.bridge.service.store.path.with_suffix(".archives") / self.day_id / "recipe.xml"
-        self.assertEqual(kept.read_bytes(), upload.read_bytes())
+        own = self.root / "recipes" / "kolsch-id.xml"
+        own.parent.mkdir()
+        own.write_bytes('<?xml version="1.0" encoding="UTF-8"?>\n<RECIPES>\n<RECIPE><NAME>Kölsch</NAME></RECIPE>\n'
+                        "</RECIPES>".encode("utf-8"))
+        archives = self.bridge.service.store.path.with_suffix(".archives")
+        # The brew steps CraftBeerPi has as each log opens: one before 4.7.7.post65, then one loaded from the Recipe
+        # Book with the recipe's own BeerXML file
+        for basic, kept in (({"name": "Kept"}, upload),
+                            ({"name": "Kölsch", "source_xml": "recipes/kolsch-id.xml", "source_xml_recipe": "Kölsch"},
+                             own)):
+            with self.subTest(recipe=basic["name"]):
+                self.cbpi.step = SimpleNamespace(basic_data=basic, profile=[])
+                self.day_id = str(uuid4())
+                await self.start()
+                self.assertEqual((archives / self.day_id / "recipe.xml").read_bytes(), kept.read_bytes())
+                await self.bridge.handle("POST", f"/api/days/{self.day_id}/finish", {})
 
 
 if __name__ == "__main__":

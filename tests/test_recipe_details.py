@@ -67,10 +67,12 @@ SPARSE_ABOUT_EQUIPMENT = (
     "· cooling shrinkage 4 % · trub and chiller loss 1.00 gal · top-up water 0.00 gal. BeerSmith works out a recipe's "
     "planned volumes from these.")
 BEERSMITH = "These are the measured values saved in BeerSmith before this brew started, so they aren't this brew's."
-KEPT = ("beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from. BrewScribe kept a copy of it when the brew "
-        "started.")
-CURRENT = ("beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from. BrewScribe kept no copy when this brew "
-           "started, so this is the recipe file CraftBeerPi has now; its recipe has the same name.")
+KEPT = "beer.xml, the last BeerXML file uploaded to CraftBeerPi. BrewScribe kept a copy of it for this brew."
+CURRENT = ("beer.xml, the last BeerXML file uploaded to CraftBeerPi. BrewScribe kept no copy for this brew, "
+           "so this is the file CraftBeerPi has now; its recipe has the same name.")
+# The recipe's own BeerXML file from CraftBeerPi's Recipe Book, as the brew steps name it after LOAD
+OWN = {"source_xml": "recipes/test-recipe-id.xml", "source_xml_recipe": RECIPE}
+OWN_FILE = "The recipe's own BeerXML file from CraftBeerPi's Recipe Book, config/recipes/test-recipe-id.xml."
 FROM_BEERSMITH = ("From BeerSmith: saved before this brew started, so they're about the recipe and earlier brews, not "
                   "this one.")
 
@@ -120,9 +122,9 @@ def brewed(og=None, brix=None, plato=None, celsius=False, stage="transfer", clos
 
 
 class RecipeDetailsTestCase(SheetTestCase):
-    def show(self, recipe=None, brew=None, origin="snapshot"):
+    def show(self, recipe=None, brew=None, origin="snapshot", source=None):
         return self.page(brewed() if brew is None else brew, recipe=recipe_xml() if recipe is None else recipe,
-                         origin=origin)
+                         origin=origin, source=source)
 
     @staticmethod
     def fields(page):
@@ -338,6 +340,25 @@ class RecipeFileCharacterTests(unittest.TestCase):
                 odd = self.KOLSCH.replace(b"</RECIPE>", b"<NOTES>Odd " + bytes([byte]) + b"</NOTES></RECIPE>")
                 recipe = read_recipe(self.file(odd, "UTF-8"), ["Kolsch"])
                 self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Odd " + chr(byte)))
+
+    def test_a_file_that_says_iso_8859_1_latin_1_or_us_ascii_is_read_as_windows_1252(self):
+        # BeerSmith on Windows says ISO-8859-1 but writes an apostrophe as Windows-1252's 0x92
+        brewers = self.KOLSCH.replace(b"</RECIPE>", b"<NOTES>Brewer\x92s choice</NOTES></RECIPE>")
+        for declared in ("ISO-8859-1", "latin-1", "US-ASCII"):
+            with self.subTest(declared=declared):
+                recipe = read_recipe(self.file(brewers, declared), ["Kölsch"])
+                self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Brewer\u2019s choice"))
+        # A byte Windows-1252 has no character for leaves the file to UTF-8, then Latin-1, which reads every byte
+        odd = self.KOLSCH.replace(b"</RECIPE>", b"<NOTES>Odd \x81</NOTES></RECIPE>")
+        recipe = read_recipe(self.file(odd, "ISO-8859-1"), ["Kolsch"])
+        self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Odd \x81"))
+        # With no declaration, or UTF-8 declared, a file reads as before: as UTF-8 when it is, else as Windows-1252
+        utf8 = "<RECIPE><NAME>Kölsch</NAME><NOTES>Brewer\u2019s choice</NOTES></RECIPE>".encode("utf-8")
+        for declared in (None, "UTF-8"):
+            with self.subTest(declared=declared):
+                for data in (self.file(brewers, declared), self.file(utf8, declared)):
+                    recipe = read_recipe(data, ["Kölsch"])
+                    self.assertEqual((recipe["name"], recipe["notes"]), ("Kölsch", "Brewer\u2019s choice"))
 
     def test_a_name_exactly_the_same_comes_before_one_the_same_but_for_accents_case_or_spaces(self):
         data = self.file("<RECIPE><NAME>Kolsch</NAME><EST_OG>1.044</EST_OG></RECIPE>"
@@ -602,6 +623,28 @@ class AboutTests(RecipeDetailsTestCase):
         self.assertTrue(odd["BeerSmith"].startswith("OG 1.051 · FG 1.012 · ABV 5.1 % · brewhouse efficiency 64 % · 150 "
                                                     "Cal per pint."))
 
+    def test_about_names_the_recipes_own_file_from_the_recipe_book_kept_or_as_it_is_now(self):
+        kept = dict(self.about(self.show(source=OWN)))
+        self.assertEqual(kept["Recipe file"], f"{OWN_FILE} BrewScribe kept a copy of it for this brew.")
+        self.assertIn("BeerSmith", kept)
+        current = dict(self.about(self.show(recipe_xml(rest=REST_OF_FILE), origin="current", source=OWN)))
+        self.assertEqual(current["Recipe file"], (
+            f"{OWN_FILE} BrewScribe kept no copy for this brew, so this is the file as it is now. This sheet "
+            "leaves out what may come from another brew of the recipe: the assistant brewer, and BeerSmith's recipe "
+            "notes, taste notes, taste rating and measured values."))
+        self.assertNotIn("BeerSmith", current)
+        other = dict(self.about(self.show(recipe_xml(name="Another Recipe"), source=OWN)))
+        self.assertEqual(other["Recipe file"], (
+            "None: BrewScribe kept a copy of the recipe's own BeerXML file from CraftBeerPi's Recipe Book, "
+            "config/recipes/test-recipe-id.xml, for this brew, but it is for another recipe."))
+
+    def test_a_kept_copy_of_the_recipes_own_file_is_found_by_the_name_it_was_kept_for(self):
+        # The brew's entries call the recipe Test Recipe; its own file, and the copy's record, still call it Kölsch.
+        kolsch = recipe_xml(name="Kölsch")
+        self.assertEqual(self.field(self.show(kolsch, source={**OWN, "source_xml_recipe": "Kölsch"}), "Recipe"),
+                         "Kölsch All grain")
+        self.assertTrue(dict(self.about(self.show(kolsch)))["Recipe file"].endswith("but it is for another recipe."))
+
     def test_a_litre_and_celsius_brew_gives_litres_and_degrees_celsius(self):
         page = self.show(recipe_xml(batch="39.75 L"), brewed(celsius=True))
         self.assertTrue(self.field(page, "Yeast").endswith("ferments 15–24 °C"))
@@ -805,12 +848,15 @@ class NoRecipeFileTests(RecipeDetailsTestCase):
     def test_with_no_recipe_file_for_the_brew_every_part_that_needs_one_says_so(self):
         for recipe, origin, why in (
             (recipe_xml(name="Another Recipe"), "snapshot",
-             "None: the copy of beer.xml BrewScribe kept when the brew started is for another recipe."),
-            (b"<RECIPES>", "snapshot", "None: the copy of beer.xml BrewScribe kept when the brew started couldn't be read."),
+             "None: BrewScribe kept a copy of beer.xml, the last BeerXML file uploaded to CraftBeerPi, for this brew, "
+             "but it is for another recipe."),
+            (b"<RECIPES>", "snapshot", "None: BrewScribe kept a copy of beer.xml, the last BeerXML file uploaded to "
+                                       "CraftBeerPi, for this brew, but it couldn't be read."),
             (None, "snapshot",
-             "None: BrewScribe kept no copy of beer.xml when this brew started, and CraftBeerPi has none now."),
-            (recipe_xml(name="Another Recipe"), "current", "None: BrewScribe kept no copy of beer.xml when this brew "
-                                                           "started, and CraftBeerPi's file is now for another recipe."),
+             "None: BrewScribe kept no copy of the recipe file for this brew, and CraftBeerPi has none now."),
+            (recipe_xml(name="Another Recipe"), "current", "None: BrewScribe kept no copy of the recipe file for this "
+                                                           "brew, and beer.xml, the last BeerXML file uploaded "
+                                                           "to CraftBeerPi, is now for another recipe."),
         ):
             with self.subTest(why=why):
                 page = self.page(kettle_brew(og=1.062), recipe=recipe, origin=origin)

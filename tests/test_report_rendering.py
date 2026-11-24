@@ -195,12 +195,15 @@ class SheetTestCase(unittest.TestCase):
     def inputs(self, brew):
         return brew.summary(), timezone.utc, brew.csv(self.root) if brew.rows else None
 
-    def sheet(self, brew, boundaries=None, recipe=None, origin="snapshot", quiet=True):
-        return build(*self.inputs(brew), boundaries, recipe, origin, quiet)
+    def sheet(self, brew, boundaries=None, recipe=None, origin="snapshot", quiet=True, source=None):
+        return build(*self.inputs(brew), boundaries, recipe, origin, quiet, source)
 
-    def page(self, brew, boundaries=None, recipe=None, origin="snapshot", quiet=True, clock_format="12-hour"):
-        """The sheet's page. Its times of day are 12-hour, CraftBeerPi's own default, unless clock_format says."""
-        return render_report(*self.inputs(brew), boundaries, recipe, origin, quiet, clock_format=clock_format)
+    def page(self, brew, boundaries=None, recipe=None, origin="snapshot", quiet=True, clock_format="12-hour",
+             source=None):
+        """The sheet's page. Its times of day are 12-hour, CraftBeerPi's own default, unless clock_format says. source
+        is the recipe's own BeerXML file the recipe file is, {source_xml, source_xml_recipe}; None for beer.xml."""
+        return render_report(*self.inputs(brew), boundaries, recipe, origin, quiet, clock_format=clock_format,
+                             recipe_source=source)
 
     @staticmethod
     def section(page, title):
@@ -773,17 +776,17 @@ class RecipeTests(SheetTestCase):
 
     def test_targets_come_from_the_kept_copy_or_a_current_file_for_the_same_recipe(self):
         cases = (
-            ("snapshot", beer_xml(), "BrewScribe kept a copy of it when the brew started."),
-            ("current", beer_xml(), "BrewScribe kept no copy when this brew started, so this is the recipe file "
-                                    "CraftBeerPi has now; its recipe has the same name."),
+            ("snapshot", beer_xml(), "BrewScribe kept a copy of it for this brew."),
+            ("current", beer_xml(), "BrewScribe kept no copy for this brew, so this is the file CraftBeerPi "
+                                    "has now; its recipe has the same name."),
         )
         for origin, recipe, source in cases:
             with self.subTest(origin=origin):
                 page = words(self.page(self.brew(), recipe=recipe, origin=origin))
                 self.assertIn("Volume before the boil Planned 23.0 gal Brewed 21.5 gal 1.5 gal under", page)
                 self.assertIn("Mash pH Planned 5.40 Brewed Not recorded", page)
-                self.assertIn("Recipe file beer.xml, the BeerXML recipe file CraftBeerPi made this recipe from (dated 1 "
-                              f"Nov 2026). {source} Equipment Kit 20 gallon (Test).", page)
+                self.assertIn("Recipe file beer.xml, the last BeerXML file uploaded to CraftBeerPi (dated 1 Nov 2026). "
+                              f"{source} Equipment Kit 20 gallon (Test).", page)
                 self.assertIn("Recipe Test Recipe All grain Style Not named in the recipe Yeast Not in the recipe file "
                               "Equipment Kit 20 gallon (Test) Targets", page)
                 self.assertIn("Mash liquor strike water Planned 163 °F, for a 150 °F mash 4.0 gal 16.00 qt in the "
@@ -797,8 +800,9 @@ class RecipeTests(SheetTestCase):
 
     def test_without_a_matching_recipe_file_every_planned_value_says_so(self):
         for recipe, why in (
-            (beer_xml(name="Another Recipe"), "CraftBeerPi's file is now for another recipe."),
-            (beer_xml()[:300], "CraftBeerPi's file is now unreadable."),
+            (beer_xml(name="Another Recipe"), "beer.xml, the last BeerXML file uploaded to CraftBeerPi, is now for "
+                                              "another recipe."),
+            (beer_xml()[:300], "beer.xml, the last BeerXML file uploaded to CraftBeerPi, is now unreadable."),
             (beer_xml().replace(b"<RECIPES>", b'<!DOCTYPE r [<!ENTITY a "x">]><RECIPES>'), "now unreadable."),
             (beer_xml(extra="<!--" + "x" * (2 * 1024 * 1024) + "-->"), "now unreadable."),
         ):

@@ -22,6 +22,7 @@ from typing import Optional
 
 from .beerxml import KILOGRAMS, LITRES, leading, read_recipe, recipe_names
 from .recipe_reference import mash_ph_target
+from .recipes import source_fields
 from .store import HISTORY_KIND, superseded_entries
 
 # Long quiet stretches are left out of the graphs and drawn hatched. False draws the whole log on one scale.
@@ -196,16 +197,31 @@ def convert_temperature(value: float, unit: str, wanted: str) -> float:
 
 def observed_recipe_names(entries) -> list[str]:
     """The CraftBeerPi recipe names a brew's step entries saw, in the order first seen: what its recipe file must be
-    named to be the brew's."""
+    named to be the brew's. A recipe from CraftBeerPi's Recipe Book gives the NAME of its recipe in its own BeerXML file
+    (source_xml_recipe) too, ahead of its name: that stays the same when the recipe is renamed."""
     names = []
     for entry in entries:
         if entry.kind != "step" or not isinstance(entry.data, dict):
             continue
         recipe = entry.data.get("recipe")
-        for name in (recipe.get("name") if isinstance(recipe, dict) else None, entry.data.get("recipe_name")):
+        recipe = recipe if isinstance(recipe, dict) else {}
+        for name in (source_fields(recipe).get("source_xml_recipe"), recipe.get("name"), entry.data.get("recipe_name")):
             if isinstance(name, str) and name.strip() and name.strip() not in names:
                 names.append(name.strip())
     return names
+
+
+def observed_recipe_sources(entries) -> list[dict]:
+    """The recipe's own BeerXML files a brew's step entries name, as {source_xml, source_xml_recipe}, in the order
+    first seen."""
+    sources = []
+    for entry in entries:
+        if entry.kind != "step" or not isinstance(entry.data, dict):
+            continue
+        source = source_fields(entry.data.get("recipe"))
+        if source and source not in sources:
+            sources.append(source)
+    return sources
 
 
 def logged_recipe(entries) -> Optional[dict]:
@@ -409,7 +425,8 @@ class Sheet:
     """Everything the log sheet prints, worked out once."""
 
     def __init__(self, summary: dict, zone, temperatures=None, boundaries=None, recipe_xml=None,
-                 recipe_origin: Optional[str] = None, leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES):
+                 recipe_origin: Optional[str] = None, leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES,
+                 recipe_source: Optional[dict] = None):
         self.zone = zone
         self.summary = summary if isinstance(summary, dict) else {}
         day = self.summary.get("day")
@@ -435,7 +452,11 @@ class Sheet:
         self.readings, self.additions, self.notes = self._manual_entries()
         self.volume_unit = self._volume_unit()
         self.recipe_names = self._observed_recipe_names()
-        self.recipe = read_recipe(recipe_xml, self.recipe_names) if recipe_xml else None
+        # The recipe's own BeerXML file, {source_xml, source_xml_recipe}, when that's the file given; None for beer.xml.
+        # Its recipe is found by the name it was kept for too.
+        self.recipe_source = (source_fields(recipe_source) or None) if recipe_xml else None
+        names = self.recipe_names + ([self.recipe_source["source_xml_recipe"]] if self.recipe_source else [])
+        self.recipe = read_recipe(recipe_xml, names) if recipe_xml else None
         # The planned mash pH, as the page and Brew Day showed the target while the brew was open.
         self.mash_ph_target = mash_ph_target((self.recipe or {}).get("mash_ph"), logged_recipe(self.entries))
         self.recipe_origin = recipe_origin if recipe_xml else None
@@ -1661,5 +1682,5 @@ class Figures:
 
 
 def build(summary, zone, temperatures=None, boundaries=None, recipe_xml=None, recipe_origin=None,
-          leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES) -> Sheet:
-    return Sheet(summary, zone, temperatures, boundaries, recipe_xml, recipe_origin, leave_out_quiet)
+          leave_out_quiet: bool = LEAVE_OUT_QUIET_STRETCHES, recipe_source=None) -> Sheet:
+    return Sheet(summary, zone, temperatures, boundaries, recipe_xml, recipe_origin, leave_out_quiet, recipe_source)

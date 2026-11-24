@@ -84,7 +84,8 @@ def _finite(value, label):
 
 def _normalized_recipe(value):
     """Validate an API snapshot by rebuilding it through the host normalizer."""
-    _object(value, {"name", "steps", "reference_values", "reference_input"}, {"name", "steps"})
+    _object(value, {"name", "steps", "reference_values", "reference_input", "source_xml", "source_xml_recipe"},
+            {"name", "steps"})
     if not isinstance(value["name"], str) or len(value["name"]) > 256:
         raise ValueError("The recipe name is invalid")
     if not isinstance(value["steps"], list) or len(value["steps"]) > 1000:
@@ -113,6 +114,9 @@ def _normalized_recipe(value):
     for step in value["steps"]:
         _object(step, {"id", "name", "type", "status", "props"}, {"id", "name", "type", "status", "props"})
     basic = {"name": value["name"]}
+    # The recipe's own BeerXML file goes back into the basic data as sent. The normalizer leaves out a path CraftBeerPi
+    # doesn't write, or either field alone, and the snapshot then isn't the one sent.
+    basic.update({key: value[key] for key in ("source_xml", "source_xml_recipe") if key in value})
     if "reference_input" in value:
         supplied = value["reference_input"]
         if not isinstance(supplied, dict):
@@ -503,6 +507,21 @@ class BrewDayService:
             logger.exception("Could not read the recipe file's plan for an open brew")
             return None
 
+    def _current_recipe(self, raw_recipe):
+        """CraftBeerPi's brew steps as a brew starts, as recipe_state gives them, for the copy of its recipe file the
+        brew keeps; None when there are none to read or they can't be read. The copy then waits until the brew's log
+        first sees the steps."""
+        try:
+            if raw_recipe is _RECIPE_NOT_SUPPLIED:
+                if self.recipe is None:
+                    return None
+                raw_recipe = self.recipe()
+            return None if raw_recipe is None else recipe_state(raw_recipe)
+        except (OSError, ValueError, TypeError):
+            logger.warning("Could not read CraftBeerPi's brew steps as a brew started; its recipe file is kept once "
+                           "BrewScribe sees them")
+            return None
+
     def _observe_recipe(self, raw, native_observation=None):
         if self.recipe is None:
             raise APIError(503, "No CraftBeerPi recipe connection. Start a log manually; recipe activity is not being recorded.")
@@ -523,6 +542,8 @@ class BrewDayService:
         if self.recipe_error is not None:
             logger.info("CraftBeerPi recipe observation resumed")
         self.recipe_error = None
+        if day_id is not None:
+            self.summaries.observe_recipe(day_id, snapshot)
         return {"recipe": snapshot, "recording_day_id": day_id}
 
     def recipe_link_retry(self, day_id, body):
@@ -912,7 +933,7 @@ class BrewDayService:
                 _text(body["started_at"], "Start timestamp")
                 if body.get("origin", "manual") != "manual":
                     raise ValueError("Only the server adapter can start a recipe- or HLT-triggered day")
-                day = self.summaries.start_day(**body)
+                day = self.summaries.start_day(**body, current_recipe=self._current_recipe(recipe_snapshot))
                 return 200, {"day": asdict(day)}
             raise APIError(405, "Method not allowed")
         if (

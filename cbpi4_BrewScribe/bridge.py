@@ -53,6 +53,7 @@ class CraftBeerPiBridge:
         self.service = BrewDayService(
             store, SummaryManager(
                 store, store.path.with_suffix(".archives"), temperatures, recipe_file=root / "upload" / "beer.xml",
+                config_folder=root,
             ),
             vessels=self._vessels,
             recipe=self._recipe,
@@ -284,4 +285,16 @@ class CraftBeerPiBridge:
             except OSError as error:
                 logger.exception("Could not flush CraftBeerPi's existing temperature log")
                 raise APIError(503, "Could not flush existing temperature logs; retry Start or Close") from error
+            if method == "POST" and path == "/api/days":
+                return await asyncio.to_thread(self.service.handle, method, target, body,
+                                               recipe_snapshot=self._starting_recipe())
             return await asyncio.to_thread(self.service.handle, method, target, body)
+
+    def _starting_recipe(self):
+        """CraftBeerPi's brew steps as a brew starts, copied here, on its event loop, for the recipe file the brew
+        keeps; None when they can't be read, and the brew then keeps its recipe file once its log sees them."""
+        try:
+            return self._recipe()
+        except (OSError, ValueError, TypeError, AttributeError):
+            logger.debug("CraftBeerPi's brew steps couldn't be copied as a brew started", exc_info=True)
+            return None

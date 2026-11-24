@@ -4,7 +4,8 @@ BeerXML stores volumes in litres, weights in kilograms and temperatures in °C. 
 fields in the brewer's own units ("23.00 gal", "134.6 F"); those are used where the sheet quotes the file.
 
 A file is read even when its characters aren't in the encoding it declares, and its recipe is found by name the way
-CraftBeerPi compares recipe names, ignoring accents, letter case and spacing (recipe_key).
+CraftBeerPi compares recipe names, ignoring accents, letter case and spacing (recipe_key). A file that says it's
+ISO-8859-1, Latin-1 or US-ASCII is read as Windows-1252 first, as browsers and CraftBeerPi read it.
 
 Besides the plan, the report shows the recipe's style, yeasts, water profiles, equipment profile and the values
 BeerSmith saves once a brew of the recipe is measured. It also reads the brewer and assistant brewer, the recipe's
@@ -100,6 +101,10 @@ def recipe_elements(data) -> list:
 _BOMS = ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"), (codecs.BOM_UTF8, "utf-8-sig"),
          (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 _DECLARED = re.compile(rb"""<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z][A-Za-z0-9._-]*)["']""")
+# Declared encodings read as Windows-1252, by Python's codec names: ISO-8859-1 (Latin-1) and US-ASCII. BeerSmith on
+# Windows declares ISO-8859-1 but writes an apostrophe as Windows-1252's byte 0x92, which ISO-8859-1 reads as an
+# invisible control character; browsers, and CraftBeerPi, read all three labels as Windows-1252 and get ’.
+_WINDOWS_1252_LABELS = {"iso8859-1", "ascii"}
 
 
 def _declared_encoding(data: bytes) -> str:
@@ -117,16 +122,20 @@ def _declared_encoding(data: bytes) -> str:
 
 
 def _texts(data: bytes):
-    """The file's text, each way it can be read, in the order tried: as the file says it's written, then UTF-8, then
-    Windows-1252, then Latin-1, which reads any bytes. A program that saved a name with an accent in Windows-1252 may
-    still have declared UTF-8. A way that can't read the bytes is skipped, as is one already tried. The parser takes
-    the text as it is, whatever encoding its declaration names."""
+    """The file's text, each way it can be read, in the order tried: as the file says it's written (as Windows-1252
+    when it says ISO-8859-1, Latin-1 or US-ASCII), then UTF-8, then Windows-1252, then Latin-1, which reads any bytes.
+    A program that saved a name with an accent in Windows-1252 may still have declared UTF-8. A way that can't read
+    the bytes is skipped, as is one already tried: Windows-1252 can't read the five bytes it has no character for, so a
+    file with one of them goes on to UTF-8 and then Latin-1. The parser takes the text as it is, whatever encoding its
+    declaration names."""
     tried = set()
-    for encoding in (_declared_encoding(data), "utf-8-sig", "cp1252", "latin-1"):
+    for position, encoding in enumerate((_declared_encoding(data), "utf-8-sig", "cp1252", "latin-1")):
         try:
             name = codecs.lookup(encoding).name
         except LookupError:
             continue
+        if position == 0 and name in _WINDOWS_1252_LABELS:
+            name = "cp1252"
         # UTF-8 is read with a byte order mark allowed. A one-byte encoding would read the mark as text, so it reads
         # what follows the mark.
         name = "utf-8-sig" if name == "utf-8" else name
@@ -155,21 +164,27 @@ def recipe_key(name: str) -> str:
     return " ".join(bare.casefold().split())
 
 
-def read_recipe(data, names: Iterable[str]) -> Optional[dict]:
-    """The planned values of the file's recipe for names, CraftBeerPi's names for the brew's recipe, or None when no
-    recipe in the file is theirs. A NAME the same as one of names comes first, then one that's the same by recipe_key,
-    each in the file's order: exact first matters only when the file has two names that differ by accents, letter case
-    or spaces alone."""
+def find_recipe(data, names: Iterable[str]) -> Optional[ElementTree.Element]:
+    """The file's RECIPE for names, CraftBeerPi's names for the brew's recipe, or None when no recipe in the file is
+    theirs. A NAME the same as one of names comes first, then one that's the same by recipe_key, each in the file's
+    order: exact first matters only when the file has two names that differ by accents, letter case or spaces alone."""
     wanted = {name.strip() for name in names if isinstance(name, str) and name.strip()}
     recipes = recipe_elements(data) if wanted else []
     for recipe in recipes:
         if _text(recipe, "NAME") in wanted:
-            return _facts(recipe)
+            return recipe
     keys = {recipe_key(name) for name in wanted} - {""}
     for recipe in recipes:
         if recipe_key(_text(recipe, "NAME")) in keys:
-            return _facts(recipe)
+            return recipe
     return None
+
+
+def read_recipe(data, names: Iterable[str]) -> Optional[dict]:
+    """The planned values of the file's recipe for names (find_recipe), or None when no recipe in the file is
+    theirs."""
+    recipe = find_recipe(data, names)
+    return None if recipe is None else _facts(recipe)
 
 
 def _volume(recipe, tag, display_tag) -> Optional[float]:

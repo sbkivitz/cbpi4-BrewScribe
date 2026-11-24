@@ -153,6 +153,9 @@ test("recipe identity ignores live statuses but not definition, vessel or water 
   const facts = {...recipe(), reference_values: {ions_ppm: {chloride: 150, sulfate: 75}}};
   assert.notEqual(recipeIdentity(first), recipeIdentity(facts));
   assert.equal(recipeIdentity(facts), recipeIdentity({...facts, reference_values: {ions_ppm: {sulfate: 75, chloride: 150}}}));
+  // Which BeerXML file a Recipe Book recipe came from doesn't make it another recipe, as recipe_definition agrees
+  assert.equal(recipeIdentity({...first, source_xml: "recipes/pale-ale.xml", source_xml_recipe: "Pale ale"}),
+    recipeIdentity(first));
 });
 test("a loaded idle recipe starts with its planned strike-water worksheet", () => {
   const next = currentRecipeContext(recipe());

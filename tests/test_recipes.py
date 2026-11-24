@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from cbpi4_BrewScribe.__main__ import DevelopmentServer
-from cbpi4_BrewScribe.recipes import checkpoint, recipe_state, step_phase
+from cbpi4_BrewScribe.recipes import checkpoint, recipe_definition, recipe_state, step_phase
 from cbpi4_BrewScribe.service import APIError, BrewDayService
 from cbpi4_BrewScribe.store import BrewDayStore
 
@@ -76,6 +76,36 @@ class RecipeTests(unittest.TestCase):
         self.assertNotIn("_elapsed_seconds", self.step_events()[0].data["recipe"]["steps"][0]["props"])
         self.assertEqual(self.store.recipe_prompts(self.day.day_id), [])
         self.assertFalse(any(entry.kind in {"volume", "gravity", "addition"} for entry in self.store.entries(self.day.day_id)))
+
+    def test_a_recipe_from_the_recipe_book_names_its_own_file_without_becoming_another_recipe(self):
+        before = self.observe()["recipe"]
+        self.assertEqual(set(before), {"name", "steps"})
+        entries = self.store.entries(self.day.day_id)
+        # As LOAD from CraftBeerPi's Recipe Book leaves the brew steps' basic data
+        own = {"source_xml": "recipes/Practice_recipe-1.xml", "source_xml_recipe": "Practice recipe"}
+        self.raw["basic"].update(own)
+        after = self.observe()["recipe"]
+        self.assertEqual(after, {**before, **own})
+        # The same recipe: a log that sees them appear records nothing new and asks nothing again
+        self.assertEqual(recipe_definition(after), recipe_definition(before))
+        self.assertEqual(self.store.entries(self.day.day_id), entries)
+        # A brew's entries say which file its recipe came from
+        self.store.finish_day(self.day.day_id)
+        day = self.store.start_day()
+        self.observe()
+        self.assertEqual([entry.data["recipe"] for entry in self.store.entries(day.day_id)
+                          if entry.data.get("event") == "recipe_observed"], [after])
+        # Paths CraftBeerPi never writes, and either field without the other, are left out
+        for odd in ({"source_xml": "../step_data.json"}, {"source_xml": "/etc/passwd"},
+                    {"source_xml": "C:\\recipes\\a.xml"}, {"source_xml": "recipes/../a.xml"},
+                    {"source_xml": "recipes/sub/a.xml"}, {"source_xml": "recipes/a.xml\n"},
+                    {"source_xml": "recipes/a b.xml"}, {"source_xml": "recipes/.xml"}, {"source_xml": "recipes/a.yaml"},
+                    {"source_xml": None}, {"source_xml_recipe": None}, {"source_xml_recipe": 7}):
+            with self.subTest(odd=odd):
+                self.assertEqual(recipe_state({**self.raw, "basic": {"name": "Practice recipe", **own, **odd}}), before)
+        for key, value in own.items():
+            with self.subTest(only=key):
+                self.assertEqual(recipe_state({**self.raw, "basic": {"name": "Practice recipe", key: value}}), before)
 
     def test_active_done_stop_error_and_reset_are_durable_observations(self):
         self.observe()

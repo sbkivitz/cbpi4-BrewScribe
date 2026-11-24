@@ -530,8 +530,8 @@ room for taste notes. With no plan, it has the usual steps. The boxes never
 show on screen, as there's nothing to type into there.
 
 Planned values, the style, yeast, water profile, equipment profile and
-fermentation plan come from the recipe file BrewScribe copied when the brew
-started (see [The recipe file](#the-recipe-file)). BeerSmith keeps the
+fermentation plan come from the recipe file BrewScribe copied for the brew
+(see [The recipe file](#the-recipe-file)). BeerSmith keeps the
 measured values you type in after a brew (OG and FG, and the ABV, brewhouse
 efficiency and calories it works out from them) in the recipe. About this
 record shows them from that copy only, labelled as saved in BeerSmith before
@@ -671,32 +671,55 @@ the start of a sensor's log has already been deleted.
 
 ### The recipe file
 
-CraftBeerPi keeps only the last recipe file uploaded to it, at
+CraftBeerPi keeps only the last BeerXML file uploaded to it, at
 `config/upload/beer.xml`, so by the time a report is made it may hold another
-recipe. When a brew starts, BrewScribe copies that file into the brew's folder
-as `recipe.xml`, once. A file over 2 MB isn't copied, and a copy that fails
-is logged and never stops the brew starting.
+recipe. Where CraftBeerPi's Recipe Book also keeps each recipe imported from
+BeerXML in a file of its own, `config/recipes/<id>.xml` (an addition that
+isn't in an upstream CraftBeerPi 4 release yet), a recipe loaded from the book
+tells BrewScribe which file that is and what the recipe is called in it.
+CraftBeerPi deletes that file when you delete the recipe from the book, which
+you can do mid-brew.
+
+So when a brew's log opens, BrewScribe copies the brew's recipe file into the
+brew's folder as `recipe.xml`, and notes in `recipe.json` beside it which file
+it copied:
+
+- the recipe's own file from the Recipe Book, when CraftBeerPi's brew steps
+  name one that's still there and holds their recipe;
+- else beer.xml, but only when it holds a recipe with the brew's recipe name:
+  the name the recipe was imported with when the steps name its own file
+  (renaming the recipe in CraftBeerPi doesn't change it), else the steps'
+  name. Otherwise beer.xml holds another recipe, and nothing is copied.
+
+If no recipe is loaded when the log opens, or nothing could be copied then,
+BrewScribe tries again when it first sees the recipe. A copy of the recipe's
+own file is never replaced. A copy of beer.xml is replaced by the recipe's own
+file once BrewScribe sees brew steps that name one. A file over 2 MB isn't
+copied, and a copy that fails is logged and never stops the brew starting.
 
 The report takes its planned values, style, yeast, water profile, equipment
 profile and BeerSmith's measured values from that copy when its recipe name
-matches the recipe BrewScribe saw during the brew. Without a copy, it uses
-CraftBeerPi's current file if the recipe has the same name, and says so; it
-leaves out BeerSmith's measured values then, because the current file's may
-come from another brew of the recipe. Otherwise each planned value reads "Not
-in the recipe file", and the header and the Liquor box say "No recipe file for
-this brew". The report also shows the file's brewer and assistant brewer,
-BeerSmith's fermentation and packaging plan with dates counted from knock out,
-and BeerSmith's recipe notes, taste notes, taste rating and calories, labelled
-as saved before the brew. The assistant brewer, notes, tasting and calories
-come only from the copy kept when the brew started. Values that are still
-BeerSmith's starting values, a taste rating of 30 and a measured OG of 1.046
-with an FG of 1.010, are left out (set `LEAVE_OUT_BEERSMITH_STARTING_VALUES` in
-`cbpi4_BrewScribe/report_data.py` to `False` to show them). Printed, the
-report has boxes to write in what's measured after brew day: the FG, the OG
-when none was saved at Final volume / transfer, and beside BeerSmith's plan,
-the dates, the gravity when racking, and the taste score and notes. A style
-BeerSmith calls just "Style" is its placeholder for no style, so the report
-says the style isn't named and leaves out the placeholder's ranges.
+matches the recipe BrewScribe saw during the brew. Without a copy, it uses the
+recipe's own file as it is now, if it's still there and holds the recipe,
+else CraftBeerPi's current beer.xml if it has a recipe of the same name.
+About this record names the file it used and says whether it's the copy. With
+a file as it is now, the report leaves out BeerSmith's measured values,
+because they may come from another brew of the recipe. Otherwise each planned
+value reads "Not in the recipe file", and the header and the Liquor box say
+"No recipe file for this brew". The report also shows the file's brewer and
+assistant brewer, BeerSmith's fermentation and packaging plan with dates
+counted from knock out, and BeerSmith's recipe notes, taste notes, taste
+rating and calories, labelled as saved before the brew. The assistant brewer,
+notes, tasting and calories come only from the copy kept with the brew.
+Values that are still BeerSmith's starting values, a taste rating of 30 and a
+measured OG of 1.046 with an FG of 1.010, are left out (set
+`LEAVE_OUT_BEERSMITH_STARTING_VALUES` in `cbpi4_BrewScribe/report_data.py` to
+`False` to show them). Printed, the report has boxes to write in what's
+measured after brew day: the FG, the OG when none was saved at Final volume /
+transfer, and beside BeerSmith's plan, the dates, the gravity when racking,
+and the taste score and notes. A style BeerSmith calls just "Style" is its
+placeholder for no style, so the report says the style isn't named and leaves
+out the placeholder's ranges.
 
 A recipe in the file is the brew's when its name is the one CraftBeerPi has
 for the recipe, ignoring accents, letter case and extra spaces: "Kölsch" in
@@ -704,8 +727,12 @@ the file matches "Kolsch" or "KÖLSCH " in CraftBeerPi. When two recipes in
 the file have names that differ only in those ways, the one whose name is
 exactly the same wins. A file is read even when its characters aren't in the
 encoding it declares, as when a program saves "ö" in Windows' own encoding in
-a file that says it's UTF-8. BrewScribe still doesn't read a file over 2 MB,
-or one with a document type or entity declaration (`<!DOCTYPE`,
+a file that says it's UTF-8. A file that says it's ISO-8859-1 (Latin-1) or
+US-ASCII is read in Windows' own encoding (Windows-1252), as web browsers and
+CraftBeerPi read it: BeerSmith on Windows says ISO-8859-1 but writes its
+curly apostrophe (’) the way Windows' encoding does, which ISO-8859-1 would
+read as an invisible control character. BrewScribe still doesn't read a file
+over 2 MB, or one with a document type or entity declaration (`<!DOCTYPE`,
 `<!ENTITY`), which no recipe file needs.
 
 The file's mash pH, the pH in BeerSmith's mash profile, is the pH you aim for
@@ -762,7 +789,8 @@ Everything BrewScribe saves stays on the machine that runs CraftBeerPi, in a
   HLT's level before the sparge while BrewScribe keeps it;
 - `brewday.archives/<brew ID>/`: each finished brew's copied temperatures
   (`temperatures.csv`, with a manifest and checksum in `temperatures.json`),
-  its `recipe.xml`, its figures for Past brews (`figures.json`, worked out
+  its `recipe.xml` with `recipe.json`, which says which file it's a copy of,
+  its figures for Past brews (`figures.json`, worked out
   again whenever the brew changes), and the ZIPs made for it;
 - `native-checkpoints.json`: which of BrewScribe's reminders in CraftBeerPi
   have been dismissed (only with the optional capabilities above).
@@ -950,8 +978,10 @@ accepts only `localhost` requests, and stops with Ctrl+C. Its arguments:
   CraftBeerPi. CraftBeerPi's clock setting is read from there too. Without
   this option, the server has no vessels or recipe, and its times of day are
   24-hour.
-- `--recipe-file PATH`: a BeerXML recipe file to copy when a brew starts, as
-  CraftBeerPi's `config/upload/beer.xml` would be.
+- `--recipe-file PATH`: a BeerXML file to use as CraftBeerPi's
+  `config/upload/beer.xml`; a brew keeps a copy of it when it holds the
+  brew's recipe. The development server doesn't read the Recipe Book's own
+  recipe files.
 
 The development server doesn't install anything into CraftBeerPi. Run it with
 your own database, not a running controller's.
@@ -1077,9 +1107,9 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   recipe file's planned OG (`og`, or `null`), whether its equipment profile
   adds top-up water (`top_up`), its mash pH (`mash_ph`, a number above 0
   and up to 14, or `null`), its boil volume (`boil_litres`) and its sparge
-  water (`sparge_litres`), both in litres or `null`, from the copy kept when
-  the brew started or CraftBeerPi's current file with the same recipe; it's
-  `null` with no recipe file for the brew. `kept_level` is the HLT's level
+  water (`sparge_litres`), both in litres or `null`, from the recipe file the
+  report uses (see [The recipe file](#the-recipe-file)); it's `null` with no
+  recipe file for the brew. `kept_level` is the HLT's level
   before the sparge that BrewScribe is keeping for the brew (see
   [Sparge water](#sparge-water)), with `entry_id`, `value`, `unit`, `vessel`,
   `vessel_id`, `source_id` and `given_at`, the time BrewScribe was given it; or
@@ -1114,9 +1144,12 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   Conflict.
 - `GET /api/vessels`, `/api/recipe`, `/api/settings`, `/api/clock`,
   `/api/reminder` and `/api/temperature-status`: what BrewScribe knows about
-  CraftBeerPi and the server. `/api/settings` gives CraftBeerPi's
-  `temperature_unit` (`c` or `f`) and its `clock_format`, `12-hour` or
-  `24-hour` (`24-hour` unless CraftBeerPi's setting is exactly `12-hour`).
+  CraftBeerPi and the server. A recipe loaded from CraftBeerPi's Recipe Book
+  has `source_xml` and `source_xml_recipe` in `/api/recipe`: its own BeerXML
+  file, in CraftBeerPi's config folder, and the recipe's name in it.
+  `/api/settings` gives CraftBeerPi's `temperature_unit` (`c` or `f`) and its
+  `clock_format`, `12-hour` or `24-hour` (`24-hour` unless CraftBeerPi's
+  setting is exactly `12-hour`).
 - `GET /api/brew-day/readings`: the reminders whose readings Brew Day's box
   on a reminder can save here: every one that asks for a reading, from
   CraftBeerPi's `Check mash pH` and `BrewScribe: Record strike water` to

@@ -25,12 +25,13 @@ from urllib.parse import quote
 
 from . import __version__
 from .assets import Asset
-from .beerxml import MAX_BYTES as MAX_RECIPE_BYTES, read_recipe
+from .beerxml import MAX_BYTES as MAX_RECIPE_BYTES, find_recipe, read_recipe
 from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
 from .history import history as past_brews, record as history_record
+from .recipes import SOURCE_XML, source_fields
 from .report import display_zone, render_plain_report, render_report
-from .report_data import SPARGE_WATER, build, observed_recipe_names
+from .report_data import SPARGE_WATER, build, observed_recipe_names, observed_recipe_sources
 from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 from .time_of_day import DEFAULT_CLOCK_FORMAT, read_clock_format
@@ -42,9 +43,15 @@ REPORT_CONTENT_SECURITY_POLICY = (
 )
 # A finished brew's figures for Past brews are kept in its archive folder, so its temperatures aren't read again.
 FIGURES_FILE = "figures.json"
+# Which file a brew's recipe.xml is a copy of, beside it: {"from": "source_xml", "source_xml", "source_xml_recipe"} for
+# the recipe's own BeerXML file from CraftBeerPi's Recipe Book, {"from": "beer.xml"} for beer.xml. A copy without one
+# is beer.xml's.
+KEPT_SOURCE_FILE = "recipe.json"
 # Past brews works out brews it hasn't yet for about this long per request, newest first, so no request waits on every
 # brew's temperatures; the page asks again until they're all done.
 HISTORY_WORK_SECONDS = 2.0
+# Tells SummaryManager._recipe that beer.xml hasn't been read yet.
+_UNREAD = object()
 
 
 class SummaryError(RuntimeError):
@@ -132,13 +139,20 @@ class SummaryManager:
         self, store: BrewDayStore, directory: Path,
         temperatures: Optional[TemperatureLogs] = None,
         recipe_file: Optional[Path] = None,
+        config_folder: Optional[Path] = None,
     ):
         self.store = store
         self.directory = Path(directory)
         self.temperatures = temperatures
         # CraftBeerPi keeps only the last recipe file uploaded, so each brew keeps its own copy from its start.
         self.recipe_file = None if recipe_file is None else Path(recipe_file)
+        # CraftBeerPi's config folder, whose recipes folder holds each Recipe Book recipe's own BeerXML file.
+        self.config_folder = None if config_folder is None else Path(config_folder)
         self._lock = threading.RLock()
+        # The open brew and the recipe its log last tried to keep a copy for: the log sees the brew steps every second.
+        self._observed = None
+        # {day_id: (latest entry, the recipe's own BeerXML files its entries name)}, for Past brews.
+        self._sources = {}
 
     def temperature_status(self, day_id=None):
         start = None
@@ -193,29 +207,50 @@ class SummaryManager:
         return {"configured": True, "state": state, "sources": sources,
                 "warnings": list(dict.fromkeys(warnings))}
 
-    def start_day(self, **parameters):
+    def start_day(self, *, current_recipe: Optional[dict] = None, **parameters):
+        """Open a brew's log, keeping a copy of its recipe file from CraftBeerPi's brew steps as they are now
+        (current_recipe, as recipe_state gives them; None when they couldn't be read)."""
         boundary = (
             {"configured": False, "series": [], "warnings": []}
             if self.temperatures is None else self.temperatures.capture_boundary()
         )
         day = self.store.start_day(**parameters, temperature_boundary=boundary)
-        self._keep_recipe(day.day_id)
+        self._keep_recipe(day.day_id, current_recipe)
         return day
 
-    def _keep_recipe(self, day_id: str):
-        """Copy the recipe file into the brew's folder as recipe.xml, once. Starting a brew never fails over it."""
-        if self.recipe_file is None:
+    def observe_recipe(self, day_id: str, recipe: dict):
+        """The open brew's log saw CraftBeerPi's brew steps (recipe, as recipe_state gives them): keep a copy of the
+        brew's recipe file if it has none yet, or the recipe's own file in place of a copy of beer.xml. Tried once for
+        each recipe the log sees, as it sees the steps every second."""
+        seen = (day_id, recipe.get("name"), recipe.get("source_xml"), recipe.get("source_xml_recipe"))
+        if seen != self._observed:
+            self._observed = seen
+            self._keep_recipe(day_id, recipe)
+
+    def _keep_recipe(self, day_id: str, recipe: Optional[dict]):
+        """Copy the brew's recipe file into its folder as recipe.xml, with which file it is in recipe.json, from
+        CraftBeerPi's brew steps (recipe). Starting a brew never fails over it.
+
+        The recipe's own BeerXML file, when the steps name one (source_xml) that's still there and holds their recipe
+        (source_xml_recipe): CraftBeerPi deletes it with its Recipe Book recipe, which the brewer can do mid-brew. Else
+        beer.xml, only when it holds a recipe of the steps' name (source_xml_recipe when they have it, else their name):
+        otherwise beer.xml holds another recipe. A copy of the recipe's own file is never replaced, and a copy of
+        beer.xml only by the recipe's own file."""
+        if not isinstance(recipe, dict):
             return
         try:
             with self._lock:
+                if self.store.get_day(day_id).status == "finished":
+                    return
                 folder = self._folder(day_id)
-                kept = folder / "recipe.xml"
-                if kept.exists() or not self.recipe_file.is_file():
+                kept = (folder / "recipe.xml").exists()
+                source = source_fields(recipe)
+                if kept and (self._kept_source(folder) is not None or not source):
                     return
-                if self.recipe_file.stat().st_size > MAX_RECIPE_BYTES:
-                    logger.warning("The recipe file is too big to keep with the brew; its report won't have targets")
-                    return
-                data = _read_recipe(self.recipe_file)
+                data, origin = self._own_file(source), {"from": "source_xml", **source}
+                if data is None and not kept:
+                    wanted = source.get("source_xml_recipe", recipe.get("name"))
+                    data, origin = self._upload_with(wanted), {"from": "beer.xml"}
                 if data is None:
                     return
                 folder.mkdir(parents=True, exist_ok=True)
@@ -225,12 +260,65 @@ class SummaryManager:
                         output.write(data)
                         output.flush()
                         os.fsync(output.fileno())
-                    os.replace(name, kept)
+                    os.replace(name, folder / "recipe.xml")
                     _sync_directory(folder)
                 finally:
                     Path(name).unlink(missing_ok=True)
+                # Written after the copy: a copy whose record is missing counts as beer.xml's, which the recipe's own
+                # file replaces when the log next sees the steps.
+                _atomic_json(folder / KEPT_SOURCE_FILE, origin)
         except Exception:  # Any failure only costs the report its recipe targets.
             logger.exception("Could not keep a copy of the recipe file with the brew")
+
+    @staticmethod
+    def _kept_source(folder: Path) -> Optional[dict]:
+        """{source_xml, source_xml_recipe} of the recipe's own BeerXML file a brew's recipe.xml is a copy of, from
+        recipe.json; None for a copy of beer.xml."""
+        try:
+            record = json.loads((folder / KEPT_SOURCE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None
+        if not isinstance(record, dict) or record.get("from") != "source_xml":
+            return None
+        return source_fields(record) or None
+
+    def _source_path(self, source_xml) -> Optional[Path]:
+        """Where a recipe's own BeerXML file is, from its source_xml ("recipes/<id>.xml" in CraftBeerPi's config
+        folder); None without a config folder, for a path CraftBeerPi doesn't write, or for one that leaves the config
+        folder's recipes folder once links are followed."""
+        if self.config_folder is None or not isinstance(source_xml, str) or not SOURCE_XML.fullmatch(source_xml):
+            return None
+        try:
+            recipes = (self.config_folder / "recipes").resolve()
+            path = (self.config_folder / source_xml).resolve()
+        except (OSError, RuntimeError):  # A link that loops, or a folder that can't be read
+            return None
+        return path if path.parent == recipes else None
+
+    def _own_file(self, source: dict) -> Optional[bytes]:
+        """The bytes of the recipe's own BeerXML file, {source_xml, source_xml_recipe}, when it's still there, isn't
+        bigger than any recipe file needs to be and holds the recipe named source_xml_recipe; else None."""
+        path = self._source_path(source.get("source_xml"))
+        try:
+            data = _read_recipe(path) if path is not None and path.is_file() else None
+        except OSError:
+            return None
+        return data if data is not None and find_recipe(data, [source["source_xml_recipe"]]) is not None else None
+
+    def _upload_with(self, name) -> Optional[bytes]:
+        """beer.xml's bytes when it holds a recipe called name; else None. A beer.xml too big to keep is logged."""
+        if self.recipe_file is None or not isinstance(name, str) or not name.strip():
+            return None
+        try:
+            if not self.recipe_file.is_file():
+                return None
+            if self.recipe_file.stat().st_size > MAX_RECIPE_BYTES:
+                logger.warning("The recipe file is too big to keep with the brew; its report won't have targets")
+                return None
+        except OSError:
+            return None
+        data = _read_recipe(self.recipe_file)
+        return data if data is not None and find_recipe(data, [name]) is not None else None
 
     def finish_day(self, day_id: str, reason: str):
         boundaries = self.store.temperature_boundaries(day_id)
@@ -563,14 +651,36 @@ class SummaryManager:
         }
         return summary, snapshot
 
-    def _recipe(self, folder: Path) -> tuple[Optional[bytes], Optional[str]]:
-        """The recipe file a brew's report uses, and where it's from: the copy kept when the brew started
-        ("snapshot"), else CraftBeerPi's file as it is now ("current")."""
+    def _recipe(self, day_id: str, sources: Optional[list] = None, *, sequence: Optional[int] = None,
+                current=_UNREAD) -> tuple[Optional[bytes], Optional[str], Optional[dict]]:
+        """The recipe file a brew's report, plan and figures use: its bytes; where they're from, the copy kept with
+        the brew ("snapshot") or the file as it is now ("current"); and for the recipe's own BeerXML file,
+        {source_xml, source_xml_recipe}, else None for beer.xml.
+
+        The kept copy; else the recipe's own file as it is now, the first of the brew's (sources; from its entries,
+        as of its latest entry sequence, when not given) that's still there and holds its recipe; else beer.xml as it
+        is now (current, when it has been read already)."""
+        folder = self._folder(day_id)
         recipe = _read_recipe(folder / "recipe.xml")
         if recipe is not None:
-            return recipe, "snapshot"
-        recipe = _read_recipe(self.recipe_file)
-        return recipe, "current" if recipe is not None else None
+            return recipe, "snapshot", self._kept_source(folder)
+        for source in self._brew_sources(day_id, sequence) if sources is None else sources:
+            recipe = self._own_file(source)
+            if recipe is not None:
+                return recipe, "current", source
+        recipe = _read_recipe(self.recipe_file) if current is _UNREAD else current
+        return recipe, "current" if recipe is not None else None, None
+
+    def _brew_sources(self, day_id: str, sequence: Optional[int] = None) -> list:
+        """The recipe's own BeerXML files a brew's entries name (observed_recipe_sources). With its latest entry
+        (sequence), they're read from its entries only when it changes: Past brews asks for every finished brew's."""
+        if sequence is None:
+            return observed_recipe_sources(self.store.entries(day_id))
+        known = self._sources.get(day_id)
+        if known is None or known[0] != sequence:
+            known = (sequence, observed_recipe_sources(self.store.entries(day_id)))
+            self._sources[day_id] = known
+        return known[1]
 
     def recipe_plan(self, day_id: str) -> Optional[dict]:
         """What brew day takes from the recipe file the report's targets use. At Final volume / transfer: the recipe's
@@ -578,8 +688,9 @@ class SummaryManager:
         In the mash: the file's mash pH (MASH/PH), the brew's mash pH target. In litres, for Brew Day's boxes: the boil
         volume (the report's planned volume before the boil) and the sparge volume (its planned sparge liquor). None
         with no recipe file for the brew."""
-        names = observed_recipe_names(self.store.entries(day_id))
-        data, _ = self._recipe(self._folder(day_id))
+        entries = self.store.entries(day_id)
+        data, _, source = self._recipe(day_id, observed_recipe_sources(entries))
+        names = observed_recipe_names(entries) + ([source["source_xml_recipe"]] if source else [])
         recipe = read_recipe(data, names) if data is not None and names else None
         if recipe is None:
             return None
@@ -593,10 +704,10 @@ class SummaryManager:
         """The log sheet, and whether it could be drawn. Odd data never stops the ZIP: a sheet that fails to draw
         is replaced by a plain page, and the failure is logged."""
         boundaries = self.store.temperature_boundaries(day_id)
-        recipe, origin = self._recipe(folder)
+        recipe, origin, source = self._recipe(day_id)
         try:
             return render_report(summary, zone, folder / "temperatures.csv", boundaries, recipe, origin,
-                                 clock_format=clock_format), True
+                                 clock_format=clock_format, recipe_source=source), True
         except OSError:
             raise
         except Exception:
@@ -627,17 +738,17 @@ class SummaryManager:
 
     def _figures_key(self, day_id: str, sequence: int, current: Optional[bytes]) -> Optional[str]:
         """What a brew's figures depend on: BrewScribe's version, its latest entry other than a leave-out, its archived
-        temperatures and the recipe file its report uses. None until its temperatures are archived."""
+        temperatures and the recipe file its report uses (_recipe, with beer.xml as current), and which file that is.
+        None until its temperatures are archived."""
         folder = self._folder(day_id)
         try:
             manifest = json.loads((folder / "temperatures.json").read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeDecodeError):
             return None
-        kept = _read_recipe(folder / "recipe.xml")
-        recipe = kept if kept is not None else current
+        recipe, origin, source = self._recipe(day_id, sequence=sequence, current=current)
         digest = "none" if recipe is None else hashlib.sha256(recipe).hexdigest()
         checksum = manifest.get("sha256") if isinstance(manifest, dict) else None
-        return f"{__version__}|{sequence}|{checksum}|{'kept' if kept is not None else 'current'}|{digest}"
+        return f"{__version__}|{sequence}|{checksum}|{json.dumps([origin, source], sort_keys=True)}|{digest}"
 
     def _kept_figures(self, day_id: str, key: Optional[str]) -> Optional[dict]:
         if key is None:
@@ -657,9 +768,9 @@ class SummaryManager:
             with self._lock:
                 summary, _ = self._summary(day_id)
                 folder = self._folder(day_id)
-                recipe, origin = self._recipe(folder)
+                recipe, origin, source = self._recipe(day_id, sequence=sequence, current=current)
                 sheet = build(summary, timezone.utc, folder / "temperatures.csv",
-                              self.store.temperature_boundaries(day_id), recipe, origin)
+                              self.store.temperature_boundaries(day_id), recipe, origin, recipe_source=source)
                 record = history_record(sheet)
                 key = self._figures_key(day_id, sequence, current)
                 if key is not None:
