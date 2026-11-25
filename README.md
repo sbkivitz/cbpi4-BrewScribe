@@ -490,11 +490,14 @@ page as `summary.html` in the ZIP. From top to bottom:
   printout leaves that line out when the file has no water profile. Its sparge
   liquor's brewed volume is the sparge water saved at Sparge water (the latest
   one standing), with the HLT's levels before and after the sparge when it was
-  worked out from them, and when it was saved. Each
-  recipe step says when it reached its target and how long it held it. Each
-  planned addition shows when it was due, ticked when a saved addition matches
-  it. A stage with nothing saved says "Nothing recorded", except Sparge water,
-  which shows only once the brew has one. Fermentation and
+  worked out from them, and when it was saved. Its last line sets the water
+  treatment the recipe file plans beside what was saved, counting what
+  CraftBeerPi's dough-in and sparge reminders count as water salts and acids:
+  BeerSmith's water agents, and anything named as an acid except acid malt.
+  Each recipe step says when it reached its target and how long it held it.
+  Each planned addition shows when it was due, ticked when a saved addition
+  matches it. A stage with nothing saved says "Nothing recorded", except
+  Sparge water, which shows only once the brew has one. Fermentation and
   packaging gives BeerSmith's plan after knock out: each fermentation stage
   with its days and temperature, packaging with its carbonation, and ageing,
   each with its dates, counted from the day the log closed. Notes ends with

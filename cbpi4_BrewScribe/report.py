@@ -209,6 +209,17 @@ def yeast_text(yeast, unit) -> str:
     return f"{title}: {', '.join(details)}" if details else title
 
 
+def water_treatment(misc) -> bool:
+    """Whether a recipe file's MISC is a water salt or acid, by the rule CraftBeerPi's dough-in and sparge reminders
+    use (StepController.is_water_treatment in its core), so the report plans the same water treatment they name:
+    BeerSmith's type "Water Agent", or a name with the word acid in it ("Lactic Acid", "Citric Acid"), but not acid
+    malt, a grain. Rice hulls, finings and the like aren't water treatment."""
+    if misc["type"] == "water agent":
+        return True
+    name = misc["name"] or ""
+    return bool(re.search(r"\bacid\b", name, re.I)) and not re.search(r"\bmalt\b", name, re.I)
+
+
 def equipment_name(name) -> str:
     """BeerSmith's "eBrew - 20 gallon 3V HERMS - Provisional 60%" as "eBrew 20 gallon 3V HERMS (Provisional 60%)",
     with the bracketed part kept on one line. Returns escaped HTML."""
@@ -1375,7 +1386,7 @@ class Page:
             planned_text = "not in the recipe file"
         else:
             planned = [" ".join(part for part in (sheet.misc_amount(misc), misc["name"]) if part)
-                       for misc in recipe["miscs"] if misc["type"] == "water agent" and misc["name"]]
+                       for misc in recipe["miscs"] if water_treatment(misc) and misc["name"]]
             planned_text = f"planned in the recipe, {esc(joined(planned))}" if planned else "none planned in the recipe"
         recorded_text = f"recorded, {joined(recorded)}" if recorded else "none recorded"
         parts.append(f"Water treatment: {planned_text}, {recorded_text}.")

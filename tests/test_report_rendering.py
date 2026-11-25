@@ -799,6 +799,22 @@ class RecipeTests(SheetTestCase):
                 self.assertIn("Total 10 lb (4.54 kg), from the recipe.", page)
                 self.assertIn("Date Fri 30 Oct 2026 Brewer Example Brewer Log open", page)
 
+    def test_the_planned_water_treatment_is_the_water_salts_and_acids(self):
+        # BeerSmith's water agents, and an acid filed under another type; not acid malt, rice hulls or a fining
+        miscs = "".join(
+            f"<MISC><NAME>{name}</NAME><TYPE>{kind}</TYPE><USE>{use}</USE>"
+            f"<DISPLAY_AMOUNT>{amount}</DISPLAY_AMOUNT></MISC>"
+            for name, kind, use, amount in (
+                ("Gypsum (Calcium Sulfate)", "Water Agent", "Mash", "5.00 g"),
+                ("Citric Acid", "Other", "Sparge", "2.00 g"),
+                ("Acid Malt", "Other", "Mash", "4.00 oz"),
+                ("Rice Hulls", "Other", "Mash", "8.00 oz")))
+        recipe = beer_xml().replace(b"</MISCS>", miscs.encode("iso-8859-1") + b"</MISCS>", 1)
+        page = words(self.page(self.brew(), recipe=recipe))
+        water = page[page.index("Water treatment:"):]
+        self.assertTrue(water.startswith("Water treatment: planned in the recipe, 5.00 g Gypsum (Calcium Sulfate) "
+                                         "and 2.00 g Citric Acid, recorded, 5 g Gypsum at HLT water prep"), water)
+
     def test_without_a_matching_recipe_file_every_planned_value_says_so(self):
         for recipe, why in (
             (beer_xml(name="Another Recipe"), "beer.xml, the last BeerXML file uploaded to CraftBeerPi, is now for "
