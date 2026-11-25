@@ -190,7 +190,13 @@ test("reminders that ask for a BrewScribe reading know their stage; other prompt
   assert.deepEqual(item.target, {stage: "first_runnings"});
 });
 
-test("a hop alert's RECORD knows its recipe slot, as CraftBeerPi's boil words it", () => {
+test("a hop alert's RECORD knows its recipe slot, from the kind the core sends with it or from an older core's words", () => {
+  // A core that sends the slot as kind names only the addition in the words
+  assert.deepEqual(hopTarget("Hop Alert", "Please add 1 Whirlfloc Tablet", "hop-3"), {stage: "boil", hop: "Hop_3_text"});
+  assert.deepEqual(hopTarget("Hop Alert", "Please add the next hop addition", "hop-2"), {stage: "boil", hop: "Hop_2_text"});
+  assert.equal(hopTarget("Hop Alert", "Please add 1 Whirlfloc Tablet"), null);
+  assert.equal(hopTarget("Hop Alert", "Please add 1 Whirlfloc Tablet", "condenser_on"), null);
+  // An older core put the slot in the words
   assert.deepEqual(hopTarget("Hop Alert", "Please add Hop 2"), {stage: "boil", hop: "Hop_2_text"});
   assert.deepEqual(hopTarget("Hop Alert", "Please add 1 oz Magnum (Bittering) (3)"), {stage: "boil", hop: "Hop_3_text"});
   assert.deepEqual(hopTarget("First Wort Hop Addition!", "Please add hops for first wort"), {stage: "pre_boil", hop: "First_Wort_text"});
@@ -198,6 +204,9 @@ test("a hop alert's RECORD knows its recipe slot, as CraftBeerPi's boil words it
   assert.equal(hopTarget("Rest timer", "Please add Hop 2"), null);
   const [item] = alarmQueue(feed(prompt("p1", "Hop Alert", "Please add Hop 1")));
   assert.deepEqual(item.target, {stage: "boil", hop: "Hop_1_text"});
+  // The kind in CraftBeerPi's message reaches RECORD
+  const [sent] = alarmQueue(feed({...prompt("p2", "Hop Alert", "Please add 1 Whirlfloc Tablet"), kind: "hop-3"}));
+  assert.deepEqual(sent.target, {stage: "boil", hop: "Hop_3_text"});
 });
 
 test("a reminder whose reading this brew already has is shown as recorded, newest first", () => {

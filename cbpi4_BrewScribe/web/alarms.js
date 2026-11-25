@@ -32,11 +32,16 @@ const REMEMBERED_COPIES = 100;
 export function reminderTarget(title) {
   return Object.hasOwn(REMINDER_TARGETS, title) ? REMINDER_TARGETS[title] : null;
 }
-/* CraftBeerPi's boil asks for each hop by its slot: "Please add Hop 2", or "Please add 1 oz Magnum (2)" when the recipe
-   names it, and first wort hops come as "First Wort Hop Addition!" (mashstep BoilStep). BrewScribe's recipe buttons are
-   keyed by the same slots (recipe.js recipeAdditionPlan), so RECORD can open the stage at that hop's own button. */
-export function hopTarget(title, message) {
+/* CraftBeerPi's boil asks for each hop by its slot, Hop_1 to Hop_6. A core that sends the slot with the alert as kind,
+   "hop-3", names only the addition in the words: "Please add 1 Whirlfloc Tablet", or "Please add the next hop
+   addition" when the recipe has no words for it. An older core put the slot in the words instead: "Please add Hop 2",
+   or "Please add 1 oz Magnum (2)" when the recipe names it, so those are still read. First wort hops come as "First
+   Wort Hop Addition!" (mashstep BoilStep). BrewScribe's recipe buttons are keyed by the same slots (recipe.js
+   recipeAdditionPlan), so RECORD can open the stage at that hop's own button. */
+export function hopTarget(title, message, kind) {
   if (title === "First Wort Hop Addition!") return {stage: "pre_boil", hop: "First_Wort_text"};
+  const sent = /^hop-([1-9]\d*)$/.exec(String(kind ?? "").trim());
+  if (sent) return {stage: "boil", hop: `Hop_${sent[1]}_text`};
   if (title !== "Hop Alert") return null;
   const slot = /^Please add (?:Hop (\d+)|.+ \((\d+)\))$/.exec(String(message ?? "").trim());
   return slot ? {stage: "boil", hop: `Hop_${slot[1] ?? slot[2]}_text`} : null;
@@ -181,7 +186,9 @@ export function alarmUpdate(state, message) {
   const tone = text(message.type).toLowerCase();
   if (Array.isArray(message.action) && message.action.length) {
     if (!id || state.prompts.some(prompt => prompt.id === id)) return state;
-    return {...state, prompts: [...state.prompts, {id, title, message: body, type: tone}]};
+    // A word the core tells this notification by, whatever its words say: "hop-3" for the boil's third hop.
+    const kind = text(message.kind);
+    return {...state, prompts: [...state.prompts, {id, title, message: body, type: tone, ...(kind ? {kind} : {})}]};
   }
   if (tone !== "error" && tone !== "warning") return state;
   // A repeat in the same words is shown once, as Brew Day shows it, but its id is kept: an OK there retires each copy.
@@ -232,7 +239,7 @@ export function alarmQueue(state) {
   const rank = prompt => TIMER_RAN_OUT.test(prompt.message) ? 0
     : prompt.type === "warning" || prompt.type === "error" || (!!state.step && prompt.title === state.step) ? 1 : 2;
   const prompts = state.prompts.map((prompt, index) => ({rank: rank(prompt), index, item: {...prompt,
-    key: `prompt:${prompt.id}`, tone: "prompt", target: reminderTarget(prompt.title) ?? hopTarget(prompt.title, prompt.message)}}))
+    key: `prompt:${prompt.id}`, tone: "prompt", target: reminderTarget(prompt.title) ?? hopTarget(prompt.title, prompt.message, prompt.kind)}}))
     .sort((a, b) => a.rank - b.rank || a.index - b.index);
   return [
     ...state.notices.filter(notice => notice.tone === "error"),
