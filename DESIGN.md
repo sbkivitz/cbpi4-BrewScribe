@@ -390,12 +390,17 @@ the fields for direct entry.
 Empty boxes stay empty: no example numbers that could pass for readings. A
 usual range goes in the label instead ("pH · most mashes 5.3–5.5", Bru'n
 Water's figure), or the brew's own target when it has one ("pH · recipe
-target 5.2", the recipe file's mash pH, else CraftBeerPi's recipe's
-`mash_ph_target`), and "Last saved here: 5.42, 2:28 PM" sits above the boxes.
-At Final volume / transfer the Gravity label carries the recipe's planned OG
-("planned OG 1.049"), a muted line under it says to take the OG from the
-cooled wort going into the fermenter, and once an OG is saved, Last saved here
-gains a second line in the report's words: "4 points over the planned 1.049".
+target 5.2", the `mash_ph_target` of CraftBeerPi's recipe; never the recipe
+file's mash pH, which is BeerSmith's mash profile's), and "Last saved here:
+5.42, 2:28 PM" sits above the boxes. At Final volume / transfer the Gravity
+label carries the recipe's planned OG ("planned OG 1.049"), a muted line under
+it says to take the OG from the cooled wort going into the fermenter, and once
+an OG is saved, Last saved here gains a second line in the report's words: "4
+points over the planned 1.049". That stage's guidance box lists the recipe
+file's yeasts, one to a line, in the report's words without the attenuation:
+"Yeast: Cablecar (Imperial Yeast L05): liquid, 2.0 pkg, ferments 55–65 °F".
+It's the ordinary guidance box, with no colour or control of its own; with no
+recipe file, or no yeast in it, the stage shows no box.
 
 Slider handles show from the start. Before there's a reading the handle is a
 hollow ring resting at the slider's usual starting value (pH 5.4, 68 °F,

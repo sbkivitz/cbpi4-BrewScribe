@@ -215,13 +215,13 @@ export function readingNumber(value, decimals) {
   return !Number.isFinite(value) || text.includes("e") || fraction.length >= decimals
     ? text : `${whole}.${fraction.padEnd(decimals, "0")}`;
 }
-/* The mash pH a brew aims for, shown beside the pH box as "recipe target 5.2": the recipe file's mash pH, from the
-   brew's plan, else the mash_ph_target of CraftBeerPi's recipe, else undefined. The server gives Brew Day's pH box and
-   the report the same one, by the same rule (mash_ph_target in recipe_reference.py). */
-export function mashPhTarget(filePh, recipe) {
-  const finite = value => typeof value === "number" && Number.isFinite(value);
+/* The mash pH a brew aims for, shown beside the pH box as "recipe target 5.2": the mash_ph_target of CraftBeerPi's
+   recipe, else undefined. A recipe file's mash pH never counts: BeerSmith writes there its mash profile's pH, not the
+   brewer's target. The server gives Brew Day's pH box and the report the same one, by the same rule (mash_ph_target in
+   recipe_reference.py). */
+export function mashPhTarget(recipe) {
   const reference = recipe?.reference_values?.mash_ph_target;
-  return finite(filePh) ? filePh : finite(reference) ? reference : undefined;
+  return typeof reference === "number" && Number.isFinite(reference) ? reference : undefined;
 }
 /* A gravity reading against the planned OG, in the report's words, with the plan named: "4 points over the planned
    1.049", or "≈1.050 SG, about 1 point over the planned 1.049" from Brix. Points come from the unrounded SG, as the

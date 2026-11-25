@@ -180,12 +180,11 @@ def recipe_reference(raw):
     return facts, supplied
 
 
-def mash_ph_target(file_ph, recipe):
-    """The mash pH a brew aims for: the recipe file's mash pH (BeerXML MASH/PH), else the mash_ph_target of CraftBeerPi's
-    recipe (its reference_values), else None. BrewScribe's page shows it beside its pH box, Brew Day's pH box starts
-    from it, and the report prints it as the planned mash pH. mashPhTarget in web/math.js is the page's copy."""
-    if _finite(file_ph):
-        return file_ph
+def mash_ph_target(recipe):
+    """The mash pH a brew aims for: the mash_ph_target of CraftBeerPi's recipe (its reference_values), else None.
+    BrewScribe's page shows it beside its pH box, Brew Day's pH box starts from it, and the report prints it as the
+    planned mash pH. A recipe file's MASH/PH never counts: BeerSmith writes there its mash profile's pH, not the
+    brewer's target. mashPhTarget in web/math.js is the page's copy."""
     values = recipe.get("reference_values") if isinstance(recipe, dict) else None
     value = values.get("mash_ph_target") if isinstance(values, dict) else None
     return value if _finite(value) else None

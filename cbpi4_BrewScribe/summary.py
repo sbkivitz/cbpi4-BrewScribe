@@ -30,8 +30,11 @@ from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
 from .history import history as past_brews, record as history_record
 from .recipes import SOURCE_XML, source_fields
-from .report import display_zone, render_plain_report, render_report
-from .report_data import SPARGE_WATER, build, observed_recipe_names, observed_recipe_sources
+from .report import display_zone, render_plain_report, render_report, yeast_text
+from .report_data import (
+    SPARGE_WATER, build, logs_temperature_unit, observed_recipe_names, observed_recipe_sources,
+    recipe_file_temperature_unit,
+)
 from .store import BrewDayStore, ConflictError, NotFoundError, superseded_entries
 from .temperature_logs import TEMPERATURE_COLUMNS, TemperatureLogs, csv_text
 from .time_of_day import DEFAULT_CLOCK_FORMAT, read_clock_format
@@ -50,6 +53,8 @@ KEPT_SOURCE_FILE = "recipe.json"
 # Past brews works out brews it hasn't yet for about this long per request, newest first, so no request waits on every
 # brew's temperatures; the page asks again until they're all done.
 HISTORY_WORK_SECONDS = 2.0
+# The fields an open brew's plan gives for each yeast in its recipe file (recipe_plan), beside the words the page shows.
+PLAN_YEAST_FIELDS = ("name", "laboratory", "product_id", "form", "amount_text", "min_c", "max_c", "add_to_secondary")
 # Tells SummaryManager._recipe that beer.xml hasn't been read yet.
 _UNREAD = object()
 
@@ -684,10 +689,14 @@ class SummaryManager:
 
     def recipe_plan(self, day_id: str) -> Optional[dict]:
         """What brew day takes from the recipe file the report's targets use. At Final volume / transfer: the recipe's
-        planned OG, and whether its equipment profile adds top-up water in the fermenter, which the planned OG counts.
-        In the mash: the file's mash pH (MASH/PH), the brew's mash pH target. In litres, for Brew Day's boxes: the boil
+        planned OG; whether its equipment profile adds top-up water in the fermenter, which the planned OG counts; and
+        its yeasts, in the file's order, as that's where the yeast is pitched. In litres, for Brew Day's boxes: the boil
         volume (the report's planned volume before the boil) and the sparge volume (its planned sparge liquor). None
-        with no recipe file for the brew."""
+        with no recipe file for the brew. The file's mash pH isn't taken: BeerSmith writes there its mash profile's pH,
+        not a target.
+
+        Each yeast gives its fields from the file, and text, the words the page shows: the report's Yeast field without
+        the attenuation (yeast_text in report.py), its temperatures in the unit the brew's report will use."""
         entries = self.store.entries(day_id)
         data, _, source = self._recipe(day_id, observed_recipe_sources(entries))
         names = observed_recipe_names(entries) + ([source["source_xml_recipe"]] if source else [])
@@ -696,9 +705,21 @@ class SummaryManager:
             return None
         og, top_up = recipe["og"], recipe["equipment_profile"]["top_up_water_litres"]
         sparge = recipe["sparge_step"]
+        unit = self._report_temperature_unit(day_id, recipe)
+        yeasts = [{**{key: yeast[key] for key in PLAN_YEAST_FIELDS}, "text": yeast_text(yeast, unit)}
+                  for yeast in recipe["yeasts"]]
         return {"og": og if og is not None and 1.0 < og <= 1.2 else None, "top_up": bool(top_up and top_up > 0),
-                "mash_ph": recipe["mash_ph"], "boil_litres": recipe["boil_litres"],
-                "sparge_litres": sparge["infuse_litres"] if sparge else None}
+                "boil_litres": recipe["boil_litres"], "sparge_litres": sparge["infuse_litres"] if sparge else None,
+                "yeasts": yeasts}
+
+    def _report_temperature_unit(self, day_id: str, recipe: dict) -> str:
+        """The unit an open brew's report will give the recipe file's temperatures in: the one its temperature logs
+        share, as chosen when its log opened, since the report's logs are those; else the file's own
+        (recipe_file_temperature_unit in report_data.py)."""
+        boundaries = self.store.temperature_boundaries(day_id)
+        start = boundaries["start"] if boundaries is not None else {}
+        logs = start["series"] if start.get("configured") else []
+        return recipe_file_temperature_unit(logs_temperature_unit(log["unit"] for log in logs), recipe)
 
     def _report(self, day_id: str, summary: dict, zone, folder: Path, clock_format: str) -> tuple[str, bool]:
         """The log sheet, and whether it could be drawn. Odd data never stops the ZIP: a sheet that fails to draw

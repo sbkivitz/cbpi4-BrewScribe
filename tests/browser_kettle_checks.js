@@ -276,30 +276,60 @@ export async function runKettleCase(name) {
       await choose("last_runnings");
       await preserveActual();
     } else if (name === "finish-dialog") {
-      // Without a recipe file there's no planned OG, but transfer still says where to take the OG, beside its boxes
+      // Without a recipe file there's no planned OG, but transfer still says where to take the OG, beside its boxes. It
+      // has no yeast to pitch either.
       await choose("transfer");
       const help = "For final transfer, take the OG from the cooled wort going into the fermenter. The report uses it as this brew's OG.";
       check(!$("gravity-transfer-help").hidden && $("gravity-transfer-help").textContent === help && !$("gravity-planned").textContent &&
         ["gravity", ...["sg", "brix", "plato"].map(scale => gravityBox(scale).id)].every(id =>
-          $(id).getAttribute("aria-describedby").split(" ").includes("gravity-transfer-help")),
-        "Final volume / transfer doesn't say where to take the OG, or shows a planned OG with no recipe file");
+          $(id).getAttribute("aria-describedby").split(" ").includes("gravity-transfer-help")) &&
+        $("stage-guidance").hidden && !$("stage-guidance").textContent,
+        "Final volume / transfer doesn't say where to take the OG, or shows a planned OG or a yeast with no recipe file");
       await choose("post_boil");
       check($("gravity-transfer-help").hidden && !$("gravity").getAttribute("aria-describedby").includes("gravity-transfer-help"),
         "The OG help shows outside Final volume / transfer");
-      // The recipe file kept when the brew starts plans an OG of 1.049 and adds top-up water in the fermenter
+      /* The recipe file kept when the brew starts plans an OG of 1.049, adds top-up water in the fermenter and pitches
+         two yeasts, the second in the secondary. Its mash pH is BeerSmith's mash profile's, never a target. This brew
+         has no temperature logs, so the yeasts' temperatures are in °F, the unit the file shows its mash step in, as
+         the report's would be. */
       const written = await fetch("/__tests__/recipe-file", {method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({xml: `<RECIPES><RECIPE><NAME>${finishRecipe.basic.name}</NAME><EST_OG>1.049 SG</EST_OG>` +
-          "<EQUIPMENT><NAME>Example kit</NAME><TOP_UP_WATER>7.5708672</TOP_UP_WATER></EQUIPMENT></RECIPE></RECIPES>"})});
+          "<EQUIPMENT><NAME>Example kit</NAME><TOP_UP_WATER>7.5708672</TOP_UP_WATER></EQUIPMENT>" +
+          "<YEASTS><YEAST><NAME>Cablecar</NAME><LABORATORY>Imperial Yeast</LABORATORY><PRODUCT_ID>L05</PRODUCT_ID>" +
+          "<FORM>Liquid</FORM><DISPLAY_AMOUNT>2.0 pkg</DISPLAY_AMOUNT><ATTENUATION>75.0000000</ATTENUATION>" +
+          "<MIN_TEMPERATURE>12.7777778</MIN_TEMPERATURE><MAX_TEMPERATURE>18.3333333</MAX_TEMPERATURE></YEAST>" +
+          "<YEAST><NAME>Champagne Yeast</NAME><LABORATORY>White Labs</LABORATORY><PRODUCT_ID>WLP715</PRODUCT_ID>" +
+          "<FORM>Liquid</FORM><DISPLAY_AMOUNT>1.0 pkg</DISPLAY_AMOUNT><ADD_TO_SECONDARY>TRUE</ADD_TO_SECONDARY></YEAST>" +
+          "</YEASTS><MASH><PH>5.4000000</PH><MASH_STEPS><MASH_STEP><NAME>Saccharification</NAME>" +
+          "<STEP_TEMP>66.6666667</STEP_TEMP><DISPLAY_STEP_TEMP>152.0 F</DISPLAY_STEP_TEMP></MASH_STEP></MASH_STEPS></MASH>" +
+          "</RECIPE></RECIPES>"})});
       check(written.ok, "Private recipe file fixture failed");
       await host({vessels: conventional, recipe: finishRecipe});
       await newLog("Kettle gate finish");
       window.dispatchEvent(new Event("online"));
       await wait(async () => (await state()).recipePlans[dayId]?.og === 1.049 && (await state()).recipePlans[dayId]?.top_up === true,
         "The open brew's plan from its recipe file didn't reach the page");
+      // The mash keeps the usual range beside pH, as CraftBeerPi's recipe has no target, and lists no yeast
+      await choose("mash_end");
+      check($("ph-usual-range").textContent === "most mashes 5.3–5.5" &&
+        $("stage-guidance").textContent === "Check mash pH again before mash-out or transfer.",
+        `End of mash shows "${$("ph-usual-range").textContent}" beside pH and "${$("stage-guidance").textContent}" as guidance`);
+      await choose("post_boil");
+      check($("stage-guidance").hidden && !$("stage-guidance").textContent,
+        `After boil lists "${$("stage-guidance").textContent}"`);
       await choose("transfer");
       check($("gravity-planned").textContent === "planned OG 1.049" && $("gravity-transfer-help").textContent ===
         "For final transfer, take the OG in the fermenter once the top-up water is mixed in. The report uses it as this brew's OG.",
         "Final volume / transfer doesn't give the planned OG, or doesn't say to take the OG once the top-up water is mixed in");
+      // Where the yeast is pitched: each of the recipe's yeasts on a line of its own in the stage's guidance box, as
+      // text, in the report's words without the attenuation
+      const guidance = [...$("stage-guidance").childNodes];
+      const lines = guidance.map(node => node.nodeName === "BR" ? "\n" : node.textContent).join("");
+      check(!$("stage-guidance").hidden && $("stage-guidance").className === "guidance" &&
+        guidance.every(node => node.nodeType === Node.TEXT_NODE || node.nodeName === "BR") &&
+        lines === "Yeast: Cablecar (Imperial Yeast L05): liquid, 2.0 pkg, ferments 55–65 °F\n" +
+          "Yeast: Champagne Yeast (White Labs WLP715): liquid, 1.0 pkg, added in secondary",
+        `Final volume / transfer lists ${JSON.stringify(lines)} in "${$("stage-guidance").className}"`);
       // Nothing saved at Final volume / transfer, and no After boil gravity
       let view = askToFinish();
       check(JSON.stringify(view.missing) === JSON.stringify([

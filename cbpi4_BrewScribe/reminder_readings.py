@@ -267,13 +267,13 @@ def log_recipe(link: Optional[dict], current: Optional[dict]) -> Optional[dict]:
     return link["recipe"] if link and link["recipe"] is not None else current
 
 
-def recipe_target(kind: str, stage: str, recipe: Optional[dict], plan: Optional[dict] = None):
+def recipe_target(kind: str, stage: str, recipe: Optional[dict]):
     """The target BrewScribe's page shows beside a reading's box: in a mash stage, the brew's mash pH target, as
-    "recipe target 5.2" (updateStageNavigation in app.js). That's the recipe file's mash pH, from the open brew's plan,
-    else the log's recipe's mash_ph_target (mash_ph_target in recipe_reference.py); None when neither gives one."""
+    "recipe target 5.2" (updateStageNavigation in app.js). That's the log's recipe's mash_ph_target (mash_ph_target in
+    recipe_reference.py), never the recipe file's mash pH; None when the recipe has none."""
     if kind != "ph" or stage not in MASH_STAGES:
         return None
-    return mash_ph_target(plan.get("mash_ph") if isinstance(plan, dict) else None, recipe)
+    return mash_ph_target(recipe)
 
 
 def reading_context(stage: str, vessels: list, current: dict, link: Optional[dict], prompts: list) -> dict:
@@ -564,7 +564,7 @@ def _reading(kind: str, asked: bool, stage: str, facts: dict, context: Optional[
         return {"kind": "ph", **spec, "usual": dict(spec["usual"]), "asked": asked,
                 "sample_temperature": "asked" if stage in PH_SAMPLE_ASKED else "optional",
                 "sample_usual": dict(usual) if usual else None,
-                "target": recipe_target("ph", stage, context["recipe"], plan) if context else None,
+                "target": recipe_target("ph", stage, context["recipe"]) if context else None,
                 "saved": None if saved is None else _saved_entry("ph", saved)}
     if kind == "gravity":
         setup = facts.get("refractometer")

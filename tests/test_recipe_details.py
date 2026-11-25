@@ -198,7 +198,8 @@ class RecipeFileReadingTests(unittest.TestCase):
             "carbonation": (2.3, 2.8)}})
         self.assertEqual(recipe["yeasts"], [{
             "name": "Safale American", "laboratory": "Fermentis", "product_id": "US-05", "form": "Dry",
-            "amount_text": "2.0 pkg", "attenuation": 78.0, "min_c": 15.0, "max_c": 23.8888889}])
+            "amount_text": "2.0 pkg", "attenuation": 78.0, "min_c": 15.0, "max_c": 23.8888889,
+            "add_to_secondary": False}])
         self.assertEqual(recipe["waters"], [{"name": "Home tap water", "litres": 58.6738826, "ions": {
             "calcium": 38.0, "magnesium": 9.0, "sodium": 21.0, "sulfate": 42.0, "chloride": 30.0, "bicarbonate": 105.0},
             "ph": 7.8}])
@@ -212,6 +213,13 @@ class RecipeFileReadingTests(unittest.TestCase):
         for style in (PLACEHOLDER, {**PLACEHOLDER, "name": "STYLE"}, {**APA, "name": ""}, {**APA, "name": None}, None):
             with self.subTest(style=style):
                 self.assertIsNone(read_recipe(recipe_xml(style=style), [RECIPE])["style"])
+
+    def test_a_yeast_is_added_in_the_secondary_only_when_the_file_says_true(self):
+        for written, added in (("TRUE", True), ("true", True), ("True", True), (" TRUE\n", True), ("FALSE", False),
+                               ("", False), ("yes", False), ("1", False), (None, False)):
+            with self.subTest(written=written):
+                recipe = read_recipe(recipe_xml(yeasts=({**US05, "add_to_secondary": written},)), [RECIPE])
+                self.assertIs(recipe["yeasts"][0]["add_to_secondary"], added)
 
     def test_odd_or_impossible_values_are_left_out(self):
         recipe = read_recipe(recipe_xml(
@@ -466,14 +474,20 @@ class HeaderTests(RecipeDetailsTestCase):
                   {"name": "Wyeast 1318 London Ale III", "laboratory": "Wyeast", "product_id": "1318", "form": "Liquid",
                    "display_amount": "1.0 pkg"},
                   {"laboratory": "Fermentis", "product_id": "S-04", "attenuation": "75.5"},
-                  {"form": "DRY", "min_temperature": "20", "max_temperature": "18"})
+                  {"form": "DRY", "min_temperature": "20", "max_temperature": "18"},
+                  {"name": "Champagne Yeast", "laboratory": "White Labs", "product_id": "WLP715", "form": "Liquid",
+                   "display_amount": "1.0 pkg", "attenuation": "85.0000000", "min_temperature": "18.3333333",
+                   "max_temperature": "23.8888889", "add_to_secondary": "TRUE"})
         page = self.show(recipe_xml(yeasts=yeasts))
+        # A yeast the recipe adds in the secondary says so last, after its attenuation
         self.assertEqual(self.field(page, "Yeast"), (
             "Safale American (Fermentis US-05) Dry · 2.0 pkg · 78 % attenuation · ferments 59–75 °F "
             "Wyeast 1318 London Ale III (Wyeast) Liquid · 1.0 pkg Fermentis S-04 75.5 % attenuation "
-            "A yeast with no name Dry"))
+            "A yeast with no name Dry "
+            "Champagne Yeast (White Labs WLP715) Liquid · 1.0 pkg · 85 % attenuation · ferments 65–75 °F · "
+            "added in secondary"))
         yeast = page[page.index('<span class="lab">Yeast</span>'):page.index('<span class="lab">Equipment</span>')]
-        self.assertEqual(yeast.count('<span class="item">'), 4)
+        self.assertEqual(yeast.count('<span class="item">'), 5)
         self.assertEqual(self.field(self.show(recipe_xml(yeasts=())), "Yeast"), "Not in the recipe file")
 
     def test_the_equipment_points_to_its_numbers_only_when_the_file_gives_some(self):

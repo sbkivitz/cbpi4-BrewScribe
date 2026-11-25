@@ -186,18 +186,21 @@ export async function runBrewDayReadingChecks() {
       boxes.map(box => box.sample_temperature).join() === "optional,asked" &&
       boxes.every(box => box.sample_usual?.min === 50 && box.sample_usual?.max === 95),
       `Brew Day's pH boxes ${JSON.stringify(boxes)} don't match the page's "${$("ph-usual-range").textContent}"`);
-    // A recipe file whose mash pH is 5.2 comes first, on this page and in Brew Day's box. No copy was kept when the brew
-    // started, so it's CraftBeerPi's current file, which has the brew's recipe.
+    // A recipe file whose mash pH is 5.2 changes neither: BeerSmith writes there its mash profile's pH, not a target.
+    // No copy was kept when the brew started, so it's CraftBeerPi's current file, which has the brew's recipe.
     const written = await fetch("/__tests__/recipe-file", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({xml: `<RECIPES><RECIPE><NAME>${recipe.basic.name}</NAME><MASH><PH>5.2000000</PH></MASH>` +
         "</RECIPE></RECIPES>"})});
     check(written.ok, "Private recipe file fixture failed");
     window.dispatchEvent(new Event("online"));
-    await wait(async () => (await state()).recipePlans[dayId]?.mash_ph === 5.2 &&
-      $("ph-usual-range").textContent === "recipe target 5.2", "The recipe file's mash pH didn't become the page's pH target");
+    await wait(async () => Array.isArray((await state()).recipePlans[dayId]?.yeasts) && await synced(),
+      "The recipe file's plan didn't reach the page");
+    const plan = (await state()).recipePlans[dayId];
     const fromFile = (await readings()).body.reminders.slice(0, 2).map(item => item.readings[0].target);
-    check(fromFile.every(target => target === 5.2),
-      `Brew Day's pH boxes have targets ${JSON.stringify(fromFile)} where the page shows "${$("ph-usual-range").textContent}"`);
+    check(!("mash_ph" in plan) && $("ph-usual-range").textContent === "recipe target 5.4" &&
+      fromFile.every(target => target === 5.4),
+      `With the recipe file's mash pH at 5.2, the plan is ${JSON.stringify(plan)}, the page shows ` +
+      `"${$("ph-usual-range").textContent}" and Brew Day's pH boxes have targets ${JSON.stringify(fromFile)}`);
 
     // RECORD on the reminder, as the brewer does on this page, then the same reading from Brew Day. Both end in 0, as
     // readings from a box that steps from 5.40 often do, and both are written with 2 decimals wherever they're read.

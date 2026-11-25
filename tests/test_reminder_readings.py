@@ -31,8 +31,9 @@ PRE, POST, FINAL = ("BrewScribe: Record before-boil readings", "BrewScribe: Reco
                     "BrewScribe: Record final volume and OG")
 REVIEW = "BrewScribe: Review the finished brew"
 VESSELS = [{"id": "hlt-id", "name": "HLT"}, {"id": "mash-id", "name": "Mash Tun"}, {"id": "bk-id", "name": "Boil Kettle"}]
-# A recipe file with what Brew Day's boxes take from it: the OG, the boil volume (26.4978702 L, 7.00 US gal), the
-# sparge water (18.9270589 L, 5.00 US gal) and the mash pH, with no top-up water.
+# A recipe file with what Brew Day's boxes take from it: the OG, the boil volume (26.4978702 L, 7.00 US gal) and the
+# sparge water (18.9270589 L, 5.00 US gal), with no top-up water. Its mash pH is BeerSmith's mash profile's, never a
+# target.
 RECIPE_FILE = (b"<RECIPES><RECIPE><NAME>Pale ale</NAME><EST_OG>1.053 SG</EST_OG><BOIL_SIZE>26.4978702</BOIL_SIZE>"
                b"<EQUIPMENT><TOP_UP_WATER>0</TOP_UP_WATER></EQUIPMENT><MASH><PH>5.2</PH><MASH_STEPS>"
                b"<MASH_STEP><NAME>Saccharification</NAME><INFUSE_AMOUNT>15.1</INFUSE_AMOUNT></MASH_STEP>"
@@ -164,15 +165,13 @@ class ReminderReadingTests(unittest.TestCase):
 
     def test_the_page_and_the_server_choose_the_same_mash_ph_target(self):
         recipes = [None, {}, {"reference_values": None}] + [{"reference_values": {"mash_ph_target": target}}
-                                                           for target in (5.4, 5, "5.4", False)]
-        cases = [[file_ph, recipe] for file_ph in (5.2, 14, None, "5.2", True) for recipe in recipes]
+                                                           for target in (5.4, 5, "5.4", False, None)]
         script = ("const page = await import(process.argv[1]); console.log(JSON.stringify(JSON.parse(process.argv[2])"
-                  ".map(([filePh, recipe]) => page.mashPhTarget(filePh, recipe) ?? null)));")
-        server = [mash_ph_target(file_ph, recipe) for file_ph, recipe in cases]
-        self.assertEqual(self.node(script, (WEB / "math.js").as_uri(), json.dumps(cases)), server)
-        # The file's mash pH, else CraftBeerPi's recipe's target, else none.
-        self.assertEqual(server[:len(recipes)], [5.2] * len(recipes))
-        self.assertEqual(server[2 * len(recipes):3 * len(recipes)], [None, None, None, 5.4, 5, None, None])
+                  ".map(recipe => page.mashPhTarget(recipe) ?? null)));")
+        server = [mash_ph_target(recipe) for recipe in recipes]
+        self.assertEqual(self.node(script, (WEB / "math.js").as_uri(), json.dumps(recipes)), server)
+        # CraftBeerPi's recipe's target, else none: a recipe without one has none on the page either.
+        self.assertEqual(server, [None, None, None, 5.4, 5, None, None, None])
 
     def test_with_no_open_log_every_reminder_is_listed_and_nothing_can_be_saved(self):
         answer = self.readings()
@@ -268,7 +267,7 @@ class ReminderReadingTests(unittest.TestCase):
                     self.raw["basic"]["brewing_reference"] = reference
                 self.assertEqual(targets(), [target, target])
 
-    def test_target_is_the_recipe_files_mash_ph_before_craftbeerpis_target(self):
+    def test_the_target_is_craftbeerpis_mash_ph_target_whatever_the_recipe_files_mash_ph(self):
         upload = Path(self.temp.name) / "upload" / "beer.xml"
         upload.parent.mkdir()
         self.service.summaries = SummaryManager(self.store, Path(self.temp.name) / "archives", recipe_file=upload)
@@ -276,18 +275,25 @@ class ReminderReadingTests(unittest.TestCase):
         def targets():
             return [item["readings"][0]["target"] for item in self.readings()["reminders"][:2]]
 
-        # The file's mash pH, else CraftBeerPi's recipe's target, else none; a file pH out of reach doesn't count.
-        for file_ph, reference, target in (("5.2", None, 5.2), (None, 5.4, 5.4), ("5.2", 5.4, 5.2), (None, None, None),
-                                           ("15", 5.4, 5.4)):
-            with self.subTest(file_ph=file_ph, reference=reference):
+        # BeerSmith writes its mash profile's pH in the file, 5.4 in its stock profiles: never a target. Only the
+        # mash_ph_target in CraftBeerPi's recipe's basic data is, given directly or under brewing_reference.
+        for file_ph, reference, where, target in (("5.4", None, None, None), ("5.4", 5.2, "brewing_reference", 5.2),
+                                                  ("5.4", 5.2, "basic", 5.2), (None, 5.2, "basic", 5.2),
+                                                  ("5.2", 5.4, "brewing_reference", 5.4)):
+            with self.subTest(file_ph=file_ph, reference=reference, where=where):
                 mash = "" if file_ph is None else f"<MASH><PH>{file_ph}</PH></MASH>"
                 upload.write_text(f"<RECIPES><RECIPE><NAME>Pale ale</NAME>{mash}</RECIPE></RECIPES>", encoding="utf-8")
-                self.raw["basic"].pop("brewing_reference", None)
-                if reference is not None:
+                self.raw["basic"] = {"name": "Pale ale"}
+                if where == "basic":
+                    self.raw["basic"]["mash_ph_target"] = reference
+                elif where == "brewing_reference":
                     self.raw["basic"]["brewing_reference"] = {"mash_ph_target": reference}
                 # With no open log there's no brew to aim for.
                 self.assertEqual(targets(), [None, None])
                 day_id = self.start()
+                # The brew has its recipe file, and its plan leaves the file's mash pH out.
+                self.assertEqual(self.service.handle("GET", f"/api/days/{day_id}")[1]["recipe_plan"], {
+                    "og": None, "top_up": False, "boil_litres": None, "sparge_litres": None, "yeasts": []})
                 self.assertEqual(targets(), [target, target])
                 self.service.handle("POST", f"/api/days/{day_id}/finish", {})
 
@@ -611,10 +617,11 @@ class EveryReminderTests(unittest.TestCase):
         day_id = self.start()
         og = {"value": 1.053, "scale": "sg", "text": "recipe OG 1.053"}
         boil = {"value": 7.0, "unit": "us_gal", "text": "recipe boil volume 7.00 gal"}
-        # The mash pH target in the mash; the boil volume where it says how much to collect and where it's read; the
-        # sparge water; the OG at the transfer, and after the boil when no top-up water dilutes it in the fermenter.
+        # The boil volume where it says how much to collect and where it's read; the sparge water; the OG at the
+        # transfer, and after the boil when no top-up water dilutes it in the fermenter. No mash pH target: the file's
+        # mash pH is BeerSmith's mash profile's, and CraftBeerPi's recipe has no mash_ph_target.
         self.assertEqual(targets(), {
-            (EARLY, "ph"): 5.2, (LATE, "ph"): 5.2, (LAST, "volume"): boil,
+            (LAST, "volume"): boil,
             (AFTER, "sparge_water"): {"value": 5.0, "unit": "us_gal", "text": "recipe sparge 5.00 gal"},
             (PRE, "volume"): boil, (POST, "gravity"): og, (FINAL, "gravity"): og, (REVIEW, "gravity"): og,
         })

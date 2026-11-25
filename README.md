@@ -305,6 +305,13 @@ fermenter, once the recipe's top-up water is mixed in), and once an OG is
 saved, Last saved here says how far it is from the plan, in the report's
 words: "4 points over the planned 1.049".
 
+It's also when the yeast is pitched, so the stage lists each yeast in the
+recipe file, one to a line, in the report's words without the attenuation:
+"Yeast: Cablecar (Imperial Yeast L05): liquid, 2.0 pkg, ferments 55–65 °F".
+A yeast the recipe adds in the secondary ends with "added in secondary".
+Temperatures are in the unit the report will use. With no recipe file for the
+brew, or no yeast in it, the stage lists none.
+
 ### Sparge water
 
 Sparge water records how much hot water went from the HLT into the mash tun
@@ -463,7 +470,8 @@ page as `summary.html` in the ZIP. From top to bottom:
   long, then what the recipe file says: the brewer, with the assistant brewer
   after the name, the recipe with its method, the style with its ranges (OG,
   FG, colour, IBU, ABV and carbonation), the yeast with its form, amount,
-  attenuation and fermentation temperatures, and the equipment profile's name.
+  attenuation and fermentation temperatures (and "added in secondary" for a
+  yeast the recipe adds there), and the equipment profile's name.
 - **Targets:** planned beside brewed for the volume before the boil, the volume
   into the fermenter, original gravity, mash pH, mash efficiency, brewhouse
   efficiency, the boil, boil-off, bitterness and fermentation. Mash
@@ -735,17 +743,23 @@ invisible control character. BrewScribe still doesn't read a file over 2 MB,
 or one with a document type or entity declaration (`<!DOCTYPE`, `<!ENTITY`),
 which no recipe file needs.
 
-The file's mash pH, the pH in BeerSmith's mash profile, is the pH you aim for
-everywhere. The report prints it as the planned mash pH, BrewScribe's page
-shows it beside its pH box in the mash ("recipe target 5.2"), and Brew Day's
-pH box shows it too. All three take it from the same file as the report's
-other planned values, and only when it's a number above 0 and up to 14. When
-the file gives none, they use the `mash_ph_target` of CraftBeerPi's recipe
-(see the next section): the recipe the brew follows, else the one CraftBeerPi
-has loaded. The report, made later, takes the recipe the brew followed, else
-the last one CraftBeerPi had loaded during the brew. With neither, the page
+While the brew is open, Final volume / transfer on BrewScribe's page takes
+the planned OG, the top-up water and the yeasts from the file the report will
+use. The yeasts' temperatures are in the unit the report will use: that of
+the brew's temperature logs, else the one the file shows its mash steps in,
+else °C.
+
+BeerSmith leaves the recipe's target mash pH out of its BeerXML export. The
+mash pH the file does have (MASH/PH) is the pH of BeerSmith's mash profile,
+5.4 in its stock profiles, so BrewScribe doesn't use it. A mash pH target
+comes only from the `mash_ph_target` of CraftBeerPi's recipe (see the next
+section): the recipe the brew follows, else the one CraftBeerPi has loaded.
+The report, made later, takes the recipe the brew followed, else the last one
+CraftBeerPi had loaded during the brew. With a target, the report prints it as
+the planned mash pH, BrewScribe's page shows it beside its pH box in the mash
+("recipe target 5.2"), and Brew Day's pH box shows it too. With none, the page
 says where most mashes land ("most mashes 5.3–5.5"), Brew Day's box shows no
-target, and the report's planned mash pH reads "Not in the recipe file".
+target, and the report's planned mash pH reads "No target".
 
 ### Recipe water and grist values (optional)
 
@@ -776,7 +790,8 @@ isn't accepted, because US and imperial gallons differ). Weights take `kg`,
 instead of the amounts. BrewScribe works out the water-to-grist ratio from
 the mash water only, and the chloride-to-sulfate ratio from the two ion
 concentrations. A missing or invalid value gets a short explanation, never a
-guess. A mash pH in the recipe file comes before `mash_ph_target` (see The
+guess. `mash_ph_target` is the only mash pH target BrewScribe uses: a mash pH
+in the recipe file is BeerSmith's mash profile's, not a target (see The
 recipe file).
 
 ## Data and privacy
@@ -1105,15 +1120,21 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
 - `GET /api/days/{day_id}?after_sequence=N`: a brew and its entries received
   after sequence `N`. For a brew that isn't finished, `recipe_plan` gives its
   recipe file's planned OG (`og`, or `null`), whether its equipment profile
-  adds top-up water (`top_up`), its mash pH (`mash_ph`, a number above 0
-  and up to 14, or `null`), its boil volume (`boil_litres`) and its sparge
-  water (`sparge_litres`), both in litres or `null`, from the recipe file the
-  report uses (see [The recipe file](#the-recipe-file)); it's `null` with no
-  recipe file for the brew. `kept_level` is the HLT's level
-  before the sparge that BrewScribe is keeping for the brew (see
-  [Sparge water](#sparge-water)), with `entry_id`, `value`, `unit`, `vessel`,
-  `vessel_id`, `source_id` and `given_at`, the time BrewScribe was given it; or
-  `null`.
+  adds top-up water (`top_up`), its boil volume (`boil_litres`) and its sparge
+  water (`sparge_litres`), both in litres or `null`, and its `yeasts`, from
+  the recipe file the report uses (see [The recipe file](#the-recipe-file));
+  it's `null` with no recipe file for the brew. `yeasts` lists the file's
+  yeasts in its order (`[]` with none), each with `name`, `laboratory`,
+  `product_id`, `form` and `amount_text` as the file gives them (`""` when it
+  doesn't), its fermentation temperatures `min_c` and `max_c` in °C (or
+  `null`), `add_to_secondary` (`true` when the recipe adds it in the
+  secondary), and `text`, what Final volume / transfer shows after "Yeast:",
+  in the report's words and temperature unit but without the attenuation:
+  "Cablecar (Imperial Yeast L05): liquid, 2.0 pkg, ferments 55–65 °F".
+  `kept_level` is the HLT's level before the sparge that BrewScribe is keeping
+  for the brew (see [Sparge water](#sparge-water)), with `entry_id`, `value`,
+  `unit`, `vessel`, `vessel_id`, `source_id` and `given_at`, the time
+  BrewScribe was given it; or `null`.
 - `POST /api/days/{day_id}/entries`: save 1 to 200 entries at once.
 - `POST /api/days/{day_id}/kept-level`: keep the HLT's level before the sparge
   for the open brew, as BrewScribe's page does when it's saved on its own:
@@ -1181,9 +1202,11 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   - A pH has `min` 0, `max` 14 and `decimals` 2, the fewest decimals
     BrewScribe writes it with: a pH of 5.4 is "pH 5.40". Its sample
     temperature is asked at End of mash and After boil. Its `target`, in the
-    two mash stages, is the brew's mash pH target as a number: the recipe
-    file's mash pH (`mash_ph` in `recipe_plan`), else the `mash_ph_target` of
-    CraftBeerPi's recipe.
+    two mash stages, is the brew's mash pH target as a number: the
+    `mash_ph_target` of the recipe the brew follows, else of the one
+    CraftBeerPi has loaded, or `null` when that recipe has none. A mash pH in
+    the recipe file is never a target (see
+    [The recipe file](#the-recipe-file)).
   - Gravity has `choices`: SG and °P on a hydrometer and °Bx on a
     refractometer, each with its own `min`, `max`, `decimals`, `usual` and
     `sample_temperature`. A hydrometer's sample temperature is asked; °Bx's is

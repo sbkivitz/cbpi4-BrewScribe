@@ -498,9 +498,9 @@ class BrewDayService:
             return self._observe_recipe(raw, native_observation)
 
     def _recipe_plan(self, day_id):
-        """An open brew's plan from its recipe file: its planned OG, top-up water and mash pH, which the page keeps with
-        the brew so they show offline too, and Brew Day's pH box takes its target from. A recipe file that can't be
-        read only costs the plan, never the brew's entries."""
+        """An open brew's plan from its recipe file: its planned OG, top-up water, volumes and yeasts, which the page
+        keeps with the brew so they show offline too, and Brew Day's OG and volume boxes take their targets from. A
+        recipe file that can't be read only costs the plan, never the brew's entries."""
         try:
             return self.summaries.recipe_plan(day_id)
         except Exception:  # Every failure here means the same to the page: no plan.

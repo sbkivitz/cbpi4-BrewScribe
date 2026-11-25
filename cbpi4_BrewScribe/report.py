@@ -19,8 +19,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .report_data import (
     BEERSMITH_START_RATING, BOIL_STAGES, KNOCK_OUT_STAGES, LATE_AFTER_BOIL_MINUTES, LEAVE_OUT_BEERSMITH_STARTING_VALUES,
     LEAVE_OUT_QUIET_STRETCHES, LOG_GAP_SECONDS, MASH_STAGES, MASHED, NO_STAGE, SHOWN_WITH_READINGS, SPARGE_WATER,
-    STAGES, STEP_GAP_SECONDS, Sheet, build, date_text, degrees, duration, hm, minutes, number, span, sparge_levels,
-    starting_gravities, text, trim, weekday_text,
+    STAGES, STEP_GAP_SECONDS, Sheet, build, convert_temperature, date_text, degrees, duration, hm, minutes, number,
+    span, sparge_levels, starting_gravities, text, trim, weekday_text,
 )
 from .reminder_readings import number_text, reading_number
 from .time_of_day import DEFAULT_CLOCK_FORMAT, TWENTY_FOUR_HOUR, clock_text, read_clock_format
@@ -176,6 +176,37 @@ def style_ranges(style) -> list[str]:
             shown = [f"{end:.3f}" if places == 3 else trim(end, places) for end in (low, high)]
             found.append(f"{label} {shown[0]}–{shown[1]}{word}")
     return found
+
+
+def yeast_words(yeast, unit, attenuation=True) -> tuple[str, list[str]]:
+    """A yeast from the recipe file in the report's words: its name with its maker, "Safale American (Fermentis
+    US-05)", and its details, ["dry", "2.0 pkg", "78 % attenuation", "ferments 59–75 °F"], then "added in secondary"
+    for a yeast the recipe adds to the secondary (ADD_TO_SECONDARY). Temperatures are in unit, "c" or "f".
+    attenuation=False leaves the attenuation out. The report's Yeast field and, through yeast_text, Final volume /
+    transfer on BrewScribe's page both use these words, so the two never differ."""
+    name, product = yeast["name"], yeast["product_id"]
+    if product and product.lower() in name.lower():
+        product = ""
+    maker = " ".join(part for part in (yeast["laboratory"], product) if part)
+    title = f"{name} ({maker})" if name and maker else name or maker or "A yeast with no name"
+    details = [yeast["form"].lower()] if yeast["form"] else []
+    details += [yeast["amount_text"]] if yeast["amount_text"] else []
+    if attenuation and yeast["attenuation"]:
+        details.append(f'{trim(yeast["attenuation"])} % attenuation')
+    low, high = yeast["min_c"], yeast["max_c"]
+    if low is not None and high is not None and low <= high:
+        low, high = (convert_temperature(celsius, "c", unit) for celsius in (low, high))
+        details.append(f"ferments {low:.0f}–{high:.0f} {degrees(unit)}")
+    if yeast["add_to_secondary"]:
+        details.append("added in secondary")
+    return title, details
+
+
+def yeast_text(yeast, unit) -> str:
+    """A yeast on one line, as Final volume / transfer on BrewScribe's page shows it where the yeast is pitched: the
+    report's words without the attenuation, "Cablecar (Imperial Yeast L05): liquid, 2.0 pkg, ferments 55–65 °F"."""
+    title, details = yeast_words(yeast, unit, attenuation=False)
+    return f"{title}: {', '.join(details)}" if details else title
 
 
 def equipment_name(name) -> str:
@@ -389,24 +420,12 @@ class Page:
         return f'<div class="val rfv">{"".join(self.yeast_item(yeast) for yeast in yeasts)}</div>'
 
     def yeast_item(self, yeast) -> str:
-        """"Safale American (Fermentis US-05)", then "Dry · 2.0 pkg · 78 % attenuation · ferments 59–75 °F"."""
-        name, product = yeast["name"], yeast["product_id"]
-        if product and product.lower() in name.lower():
-            product = ""
-        maker = " ".join(part for part in (yeast["laboratory"], product) if part)
-        title = f"{name} ({maker})" if name and maker else name or maker or "A yeast with no name"
-        found = [yeast["form"].lower()] if yeast["form"] else []
-        found += [yeast["amount_text"]] if yeast["amount_text"] else []
-        if yeast["attenuation"]:
-            found.append(f'{trim(yeast["attenuation"])} % attenuation')
-        low, high = yeast["min_c"], yeast["max_c"]
-        if low is not None and high is not None and low <= high:
-            sheet = self.sheet
-            found.append(f"ferments {sheet.recipe_temperature(low):.0f}–{sheet.recipe_temperature(high):.0f} "
-                         f"{degrees(sheet.recipe_temperature_unit)}")
-        if found:
-            found[0] = found[0][:1].upper() + found[0][1:]
-        return self.item(title, found)
+        """"Safale American (Fermentis US-05)", then "Dry · 2.0 pkg · 78 % attenuation · ferments 59–75 °F", in
+        yeast_words' words, with temperatures in the unit of the sheet's other recipe temperatures."""
+        title, details = yeast_words(yeast, self.sheet.recipe_temperature_unit)
+        if details:
+            details[0] = details[0][:1].upper() + details[0][1:]
+        return self.item(title, details)
 
     def equipment_field(self) -> str:
         if not self.sheet.recipe["equipment_profile"]["present"]:
@@ -788,9 +807,11 @@ class Page:
         return self.cell("Original gravity", planned, brewed, diff, source, more=into)
 
     def ph_cell(self) -> str:
+        """The mash pH: planned is the mash_ph_target of the recipe the brew followed (Sheet.mash_ph_target), or "No
+        target", with nothing to set the readings against."""
         sheet = self.sheet
         target = sheet.mash_ph_target
-        planned = f"{target:.2f}" if target is not None else none("Not in the recipe file")
+        planned = f"{target:.2f}" if target is not None else none("No target")
         readings = [reading for reading in sheet.readings
                     if reading.kind == "ph" and reading.stage in {"mash_start", "mash", "mash_end"}]
         if not readings:

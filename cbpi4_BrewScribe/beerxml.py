@@ -10,7 +10,9 @@ ISO-8859-1 or Latin-1 is read as Windows-1252 first, as browsers and CraftBeerPi
 Besides the plan, the report shows the recipe's style, yeasts, water profiles, equipment profile and the values
 BeerSmith saves once a brew of the recipe is measured. It also reads the brewer and assistant brewer, the recipe's
 notes and tasting, BeerSmith's fermentation stages, ageing and carbonation, and its calories. FORCED_CARBONATION isn't
-read: BeerSmith writes it TRUE for bottled beer.
+read: BeerSmith writes it TRUE for bottled beer. Nor is the mash's PH: BeerXML calls it the pH of the sparge, and
+BeerSmith writes there the pH of the recipe's mash profile (5.4 in its stock profiles), not the mash pH the brewer aims
+for, which no BeerXML export carries.
 """
 
 from __future__ import annotations
@@ -271,7 +273,7 @@ def _style(recipe) -> Optional[dict]:
 
 def _yeast(item) -> dict:
     """One yeast. Its fermentation temperatures are °C; one that isn't a plausible fermentation temperature is
-    None."""
+    None. add_to_secondary is true only when ADD_TO_SECONDARY says TRUE, in any letter case."""
     return {
         "name": _text(item, "NAME"),
         "laboratory": _text(item, "LABORATORY"),
@@ -281,6 +283,7 @@ def _yeast(item) -> dict:
         "attenuation": _within(_first(item, "ATTENUATION"), 0.0, 100.0),
         "min_c": _within(_first(item, "MIN_TEMPERATURE"), -10.0, 60.0),
         "max_c": _within(_first(item, "MAX_TEMPERATURE"), -10.0, 60.0),
+        "add_to_secondary": _text(item, "ADD_TO_SECONDARY").upper() == "TRUE",
     }
 
 
@@ -459,7 +462,6 @@ def _facts(recipe) -> dict:
         "colour_text": _text(recipe, "EST_COLOR"),
         "ibu": leading(_text(recipe, "IBU"))[0],
         "ibu_method": _text(recipe, "IBU_METHOD"),
-        "mash_ph": _ph(_number(_text(mash, "PH"))),
         "sparge_temp_c": _number(_text(mash, "SPARGE_TEMP")),
         "mash_steps": steps,
         "sparge_step": sparge,

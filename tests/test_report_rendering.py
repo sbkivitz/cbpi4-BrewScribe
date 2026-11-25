@@ -784,7 +784,8 @@ class RecipeTests(SheetTestCase):
             with self.subTest(origin=origin):
                 page = words(self.page(self.brew(), recipe=recipe, origin=origin))
                 self.assertIn("Volume before the boil Planned 23.0 gal Brewed 21.5 gal 1.5 gal under", page)
-                self.assertIn("Mash pH Planned 5.40 Brewed Not recorded", page)
+                # The file's mash pH, 5.40, is BeerSmith's mash profile's, and the brew's recipe has no target
+                self.assertIn("Mash pH Planned No target Brewed Not recorded", page)
                 self.assertIn("Recipe file beer.xml, the last BeerXML file uploaded to CraftBeerPi (dated 1 Nov 2026). "
                               f"{source} Equipment Kit 20 gallon (Test).", page)
                 self.assertIn("Recipe Test Recipe All grain Style Not named in the recipe Yeast Not in the recipe file "
@@ -811,7 +812,9 @@ class RecipeTests(SheetTestCase):
                 text = words(page)
                 self.assertIn(why, text)
                 targets = self.section(page, "Targets")
-                self.assertEqual(targets.count("Planned Not in the recipe file"), 9)
+                self.assertEqual(targets.count("Planned Not in the recipe file"), 8)
+                # The mash pH target never comes from the file
+                self.assertIn("Mash pH Planned No target", targets)
                 self.assertIn("Brewed 21.5 gal", targets)
                 self.assertIn("Malt or adjunct Colour Not in the recipe file", text)
                 self.assertIn("Planned additions: not in the recipe file", text)
@@ -823,13 +826,13 @@ class RecipeTests(SheetTestCase):
         self.assertIn("Style Amber Ale", page)
         self.assertIn("Volume into the fermenter Planned 20.0 gal", page)
 
-    def test_the_planned_mash_ph_is_the_files_else_the_target_of_the_recipe_the_brew_followed(self):
+    def test_the_planned_mash_ph_is_the_target_of_the_recipe_the_brew_followed_never_the_files(self):
         def recipe(target):
             return {"name": RECIPE, "steps": [], **({"reference_values": {"mash_ph_target": target}} if target else {})}
 
-        def planned(file_ph, *events):
-            """The sheet's planned mash pH, with the recipe file's MASH/PH (None for none, False for no file at all)
-            and the recipe entries CraftBeerPi and BrewScribe's page made during the brew, in order."""
+        def cell(file_ph, *events):
+            """The sheet's Mash pH cell after "Planned", with the recipe file's MASH/PH (None for none, False for no
+            file at all) and the recipe entries CraftBeerPi and BrewScribe's page made during the brew, in order."""
             brew = Brew()
             for seconds, (event, target) in enumerate(events, 1):
                 brew.add("step", {"event": event, "recipe": None if target is False else recipe(target)}, seconds,
@@ -838,22 +841,25 @@ class RecipeTests(SheetTestCase):
             brew.close(3600)
             mash = b"" if file_ph is None else f"<PH>{file_ph}</PH>".encode()
             xml = None if file_ph is False else beer_xml().replace(b"<PH>5.40</PH>", mash)
-            return re.search(r"Mash pH Planned (.+?) Brewed", words(self.page(brew, recipe=xml))).group(1)
+            return re.search(r"Mash pH Planned (.+?) Mash efficiency", words(self.page(brew, recipe=xml))).group(1)
 
         followed, removed, observed = "recipe_link_confirmed", "recipe_link_removed", "recipe_observed"
         cases = (
-            ("the file's", "5.20", "5.2", (followed, 5.4)),
+            ("CraftBeerPi's, whatever the file says", "5.40", "5.2", (followed, 5.4)),
             ("CraftBeerPi's, without one in the file", "5.40", None, (followed, 5.4)),
             ("CraftBeerPi's, with no file", "5.40", False, (followed, 5.4)),
-            ("CraftBeerPi's, with the file's out of reach", "5.40", "15", (followed, 5.4)),
             ("the followed recipe's, not one loaded later", "5.40", None, (followed, 5.4), (observed, 5.6)),
             ("the recipe CraftBeerPi had last, once the brew stopped following one", "5.60", None, (observed, 5.6),
              (followed, 5.4), (removed, False)),
-            ("none", "Not in the recipe file", None, (followed, None)),
+            ("none, though the file has its mash profile's 5.40", "No target", "5.40", (followed, None)),
+            ("none, with no file", "No target", False, (followed, None)),
         )
         for case, shown, file_ph, *events in cases:
             with self.subTest(case=case):
-                self.assertEqual(planned(file_ph, *events), shown)
+                self.assertTrue(cell(file_ph, *events).startswith(f"{shown} Brewed 5.42 "))
+        # A reading is set against a target, and against nothing without one
+        self.assertTrue(cell("5.2", (followed, 5.4)).startswith("5.40 Brewed 5.42 0.02 over "))
+        self.assertEqual(cell("5.40", (followed, None)), "No target Brewed 5.42 Early mash 0:10 (7:10 PM); 1 reading.")
 
 
 class SpargeWaterTests(SheetTestCase):

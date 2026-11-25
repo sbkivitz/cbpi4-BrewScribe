@@ -55,7 +55,8 @@ let mashVessel, additionTargetSignature;
 let vesselListOpen = false, vesselListHome = "volume", vesselListContext = "";
 let equipmentSetupDirty = false;
 let activeRecipeLink, recipeForFollowing, followingStep, contextRecipeLinkId = "";
-// Each open brew's plan from its recipe file, as the server last sent it: {og, top_up, mash_ph} or null, by brew.
+// Each open brew's plan from its recipe file, as the server last sent it: {og, top_up, boil_litres, sparge_litres,
+// yeasts} or null, by brew.
 let recipePlans = {};
 /* The HLT's level before the sparge that BrewScribe's server keeps for each brew until the level after, given here or in
    Brew Day, as the server last sent it: {entry_id, value, unit, vessel, vessel_id, source_id, given_at} or null. */
@@ -658,13 +659,22 @@ function liveRecipe() {
 }
 /* The selected brew's plan from its recipe file, as the server sends it with the brew and this device keeps it, so it
    shows offline too: the planned OG (BeerXML EST_OG), whether the equipment profile adds top-up water in the
-   fermenter, and the mash pH (MASH/PH). It comes from the file the report's targets use. */
+   fermenter, and the yeasts, each with the words Final volume / transfer shows. It comes from the file the report's
+   targets use. */
 function recipePlan() {
   return recipePlans[selected] || null;
 }
 function plannedOg() {
   const og = recipePlan()?.og;
   return typeof og === "number" && Number.isFinite(og) ? og : undefined;
+}
+/* Each yeast in the selected brew's recipe file, as Final volume / transfer says it: "Yeast: " and the server's words
+   for it, the report's without the attenuation: "Yeast: Cablecar (Imperial Yeast L05): liquid, 2.0 pkg, ferments
+   55–65 °F". None with no recipe file, or no yeast in it. */
+function yeastLines() {
+  const yeasts = recipePlan()?.yeasts;
+  return (Array.isArray(yeasts) ? yeasts : []).filter(yeast => typeof yeast?.text === "string" && yeast.text)
+    .map(yeast => `Yeast: ${yeast.text}`);
 }
 // A saved value with its unit, kept on one line: "15.3 °Bx", "11.4 US gal".
 function unbroken(text) {
@@ -841,7 +851,7 @@ function updateStageNavigation(entries, recipe) {
   const planned = plannedOg();
   setText("gravity-planned", id === "transfer" && planned !== undefined ? `planned OG ${fixed3(planned)}` : "");
   // Where a mash pH usually lands, in the label rather than as a grey number in the box, unless the brew has a target.
-  const target = mashPhTarget(recipePlan()?.mash_ph, recipe);
+  const target = mashPhTarget(recipe);
   setText("ph-usual-range", !["mash", "mash_start", "mash_end"].includes(id) ? ""
     : target !== undefined ? `recipe target ${target}` : "most mashes 5.3–5.5");
 }
@@ -1753,9 +1763,11 @@ function updateFields() {
   renderSpargeForm();
   $("runnings-guidance").hidden = !isRunnings();
   const stage = manualCheckpoints.find(stage => stage.id === (recordingPrompt?.measurement_stage || manualStage?.id));
-  const guidance = stage?.guidance && !isRunnings() ? stage.guidance : "";
-  setText("stage-guidance", guidance);
-  $("stage-guidance").hidden = !guidance;
+  // Final volume / transfer, where the yeast is pitched, has the recipe file's yeasts as its guidance, one to a line.
+  const guidance = stage?.guidance && !isRunnings() ? [stage.guidance] : stage?.id === "transfer" ? yeastLines() : [];
+  paint("stage-guidance", guidance, box => guidance.forEach((line, index) =>
+    box.append(...(index ? [document.createElement("br")] : []), line)));
+  $("stage-guidance").hidden = !guidance.length;
   const mashContext = (recordingPrompt?.measurement_stage || manualStage?.id) === "mash_start" || followingStep?.type === "MashInStep" ||
     recipeForFollowing?.steps?.find(item => item.id === recordingPrompt?.step_id)?.type === "MashInStep";
   $("ph-reminder-status").hidden = !canRecord || !mashContext;

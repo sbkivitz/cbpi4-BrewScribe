@@ -874,19 +874,17 @@ class RecipeSnapshotTests(unittest.TestCase):
         # Until the brew follows a recipe, no recipe in the file is the brew's
         self.assertIsNone(plan())
         self.store.observe_recipe({"name": "First recipe", "steps": []})
-        no_volumes = {"boil_litres": None, "sparge_litres": None}
-        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2, **no_volumes})
+        # The file's mash pH is BeerSmith's mash profile's, never a target, so the plan leaves it out; a file with no
+        # yeast has none
+        rest = {"boil_litres": None, "sparge_litres": None, "yeasts": []}
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False, **rest})
         # The copy kept for the brew counts, as for the report's targets
         self.upload.write_bytes(recipe("First recipe", "1.0500000", "7.5708672", "5.4"))
-        self.assertEqual(plan(), {"og": 1.022, "top_up": False, "mash_ph": 5.2, **no_volumes})
+        self.assertEqual(plan(), {"og": 1.022, "top_up": False, **rest})
         self.kept(day.day_id).unlink()
-        self.assertEqual(plan(), {"og": 1.05, "top_up": True, "mash_ph": 5.4, **no_volumes})
-        # A mash pH is taken only as a number above 0 and up to 14
-        for mash_ph, taken in (("14", 14.0), (None, None), ("", None), ("0", None), ("-5.2", None), ("14.5", None),
-                               ("acid", None)):
-            with self.subTest(mash_ph=mash_ph):
-                self.upload.write_bytes(recipe("First recipe", "0.990", "", mash_ph))
-                self.assertEqual(plan(), {"og": None, "top_up": False, "mash_ph": taken, **no_volumes})
+        self.assertEqual(plan(), {"og": 1.05, "top_up": True, **rest})
+        self.upload.write_bytes(recipe("First recipe", "0.990", ""))
+        self.assertEqual(plan(), {"og": None, "top_up": False, **rest})
         # The boil volume and the sparge water, in litres, as the report plans them: the recipe's boil size, and the
         # mash step named for the sparge that adds water.
         self.upload.write_bytes(
@@ -894,8 +892,8 @@ class RecipeSnapshotTests(unittest.TestCase):
             b"<MASH_STEP><NAME>Saccharification</NAME><INFUSE_AMOUNT>15.1</INFUSE_AMOUNT></MASH_STEP>"
             b"<MASH_STEP><NAME>Batch sparge</NAME><INFUSE_AMOUNT>18.9270589</INFUSE_AMOUNT></MASH_STEP>"
             b"</MASH_STEPS></MASH></RECIPE></RECIPES>")
-        self.assertEqual(plan(), {"og": None, "top_up": False, "mash_ph": None, "boil_litres": 26.4978702,
-                                  "sparge_litres": 18.9270589})
+        self.assertEqual(plan(), {"og": None, "top_up": False, "boil_litres": 26.4978702,
+                                  "sparge_litres": 18.9270589, "yeasts": []})
         self.upload.write_bytes(recipe("Second recipe", "1.050", "0", "5.2"))
         self.assertIsNone(plan())
         self.upload.unlink()
@@ -919,14 +917,67 @@ class RecipeSnapshotTests(unittest.TestCase):
         day = self.start(self.loaded("Kolsch"))
         self.store.observe_recipe({"name": "Kolsch", "steps": []})
         self.assertEqual(service.handle("GET", f"/api/days/{day.day_id}")[1]["recipe_plan"],
-                         {"og": 1.048, "top_up": False, "mash_ph": 5.3, "boil_litres": None, "sparge_litres": None})
+                         {"og": 1.048, "top_up": False, "boil_litres": None, "sparge_litres": None, "yeasts": []})
         self.summaries.finish_day(day.day_id, "manual")
         with zipfile.ZipFile(self.summaries.download(day.day_id).path) as bundle:
             page = bundle.read("summary.html").decode()
         text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page.split("<body>", 1)[-1])))
-        for planned in ("Recipe Kölsch", "Original gravity Planned 1.048", "Mash pH Planned 5.30", "Boil Planned 60 min",
-                        "BrewScribe kept a copy of it for this brew."):
+        for planned in ("Recipe Kölsch", "Original gravity Planned 1.048", "Mash pH Planned No target",
+                        "Boil Planned 60 min", "BrewScribe kept a copy of it for this brew."):
             self.assertIn(planned, text)
+
+    def test_an_open_brews_plan_gives_its_yeasts_in_the_reports_words_and_unit(self):
+        """Each yeast in the recipe file, in the file's order, as Final volume / transfer shows it: the report's words
+        without the attenuation, temperatures in the unit the brew's report gives them in. That's the unit of the
+        temperature logs the brew opened with, else the one the file shows its mash steps in, else °C."""
+        # As BeerSmith writes them: Cablecar ferments at 55–65 °F; the champagne yeast goes in the secondary
+        yeasts = ("<YEASTS><YEAST><NAME>Cablecar</NAME><LABORATORY>Imperial Yeast</LABORATORY>"
+                  "<PRODUCT_ID>L05</PRODUCT_ID><FORM>Liquid</FORM><DISPLAY_AMOUNT>2.0 pkg</DISPLAY_AMOUNT>"
+                  "<ATTENUATION>75.0000000</ATTENUATION><MIN_TEMPERATURE>12.7777778</MIN_TEMPERATURE>"
+                  "<MAX_TEMPERATURE>18.3333333</MAX_TEMPERATURE><ADD_TO_SECONDARY>FALSE</ADD_TO_SECONDARY></YEAST>"
+                  "<YEAST><NAME>Champagne Yeast</NAME><LABORATORY>White Labs</LABORATORY>"
+                  "<PRODUCT_ID>WLP715</PRODUCT_ID><FORM>Liquid</FORM><DISPLAY_AMOUNT>1.0 pkg</DISPLAY_AMOUNT>"
+                  "<ADD_TO_SECONDARY>true</ADD_TO_SECONDARY></YEAST></YEASTS>")
+        logs = self.root / "logs"
+        logs.mkdir()
+
+        def brew(units, shown):
+            """A brew of the recipe whose temperature logs are in units (None for no logs), with the file's one mash
+            step shown in its own unit ("152.0 F"), or no mash step (None): the plan's yeasts while it's open, and its
+            report's text once it's finished."""
+            reader = None if units is None else TemperatureLogs(
+                logs, [{"sensor_id": f"probe{index}", "unit": unit} for index, unit in enumerate(units)])
+            summaries = SummaryManager(self.store, self.root / "archives", reader, recipe_file=self.upload)
+            mash = "" if shown is None else (f"<MASH><MASH_STEPS><MASH_STEP><NAME>Rest</NAME><DISPLAY_STEP_TEMP>{shown}"
+                                             "</DISPLAY_STEP_TEMP></MASH_STEP></MASH_STEPS></MASH>")
+            self.upload.write_text(f"<RECIPES><RECIPE><NAME>First recipe</NAME>{yeasts}{mash}</RECIPE></RECIPES>",
+                                   encoding="utf-8")
+            day = summaries.start_day(day_id=str(uuid4()), started_at="2026-10-25T19:00:00Z",
+                                      current_recipe=self.loaded("First recipe"))
+            self.store.observe_recipe({"name": "First recipe", "steps": []})
+            plan = summaries.recipe_plan(day.day_id)["yeasts"]
+            summaries.finish_day(day.day_id, "manual")
+            with zipfile.ZipFile(summaries.download(day.day_id).path) as bundle:
+                page = bundle.read("summary.html").decode()
+            return plan, re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page.split("<body>", 1)[-1])))
+
+        cablecar = {"name": "Cablecar", "laboratory": "Imperial Yeast", "product_id": "L05", "form": "Liquid",
+                    "amount_text": "2.0 pkg", "min_c": 12.7777778, "max_c": 18.3333333, "add_to_secondary": False}
+        champagne = {"name": "Champagne Yeast", "laboratory": "White Labs", "product_id": "WLP715", "form": "Liquid",
+                     "amount_text": "1.0 pkg", "min_c": None, "max_c": None, "add_to_secondary": True,
+                     "text": "Champagne Yeast (White Labs WLP715): liquid, 1.0 pkg, added in secondary"}
+        fahrenheit, celsius = "ferments 55–65 °F", "ferments 13–18 °C"
+        for units, shown, ferments in ((["f"], None, fahrenheit), (["c"], "152.0 F", celsius),
+                                       (None, "152.0 F", fahrenheit), (["c", "f"], None, celsius),
+                                       (["f", "unknown"], "66.7 C", celsius), (None, None, celsius)):
+            with self.subTest(units=units, shown=shown):
+                plan, report = brew(units, shown)
+                self.assertEqual(plan, [
+                    {**cablecar, "text": f"Cablecar (Imperial Yeast L05): liquid, 2.0 pkg, {ferments}"}, champagne])
+                # The report says the same, in the same unit, with the attenuation
+                self.assertIn(f"Yeast Cablecar (Imperial Yeast L05) Liquid · 2.0 pkg · 75 % attenuation · {ferments} "
+                              "Champagne Yeast (White Labs WLP715) Liquid · 1.0 pkg · added in secondary "
+                              "Equipment", report)
 
     def test_a_brew_from_the_recipe_book_keeps_the_recipes_own_file_when_its_log_opens(self):
         own = self.own_file("kolsch-id", "Kölsch")

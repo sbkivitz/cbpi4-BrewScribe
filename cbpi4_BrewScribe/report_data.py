@@ -195,6 +195,26 @@ def convert_temperature(value: float, unit: str, wanted: str) -> float:
     return value * 9 / 5 + 32 if wanted == "f" else (value - 32) * 5 / 9
 
 
+def logs_temperature_unit(units) -> str:
+    """The unit all of a brew's temperature logs are in, from each log's unit: "c" or "f"; "unknown" when they differ,
+    when none is known, or with no logs."""
+    units = {unit if unit in {"c", "f"} else "unknown" for unit in units}
+    return units.pop() if len(units) == 1 and units != {"unknown"} else "unknown"
+
+
+def recipe_file_temperature_unit(logs_unit: str, recipe: Optional[dict]) -> str:
+    """The unit the report gives the recipe file's temperatures in: the brew's temperature logs' (logs_unit, from
+    logs_temperature_unit), else the unit the file shows its mash steps in, else °C. recipe is the file's recipe as
+    read_recipe gives it, or None."""
+    if logs_unit in {"c", "f"}:
+        return logs_unit
+    for step in (recipe or {}).get("mash_steps", []):
+        for shown in (step.get("display_step_temp"), step.get("infuse_temp")):
+            if shown:
+                return shown[1]
+    return "c"
+
+
 def observed_recipe_names(entries) -> list[str]:
     """The CraftBeerPi recipe names a brew's step entries saw, in the order first seen: what its recipe file must be
     named to be the brew's. A recipe from CraftBeerPi's Recipe Book gives the NAME of its recipe in its own BeerXML file
@@ -457,8 +477,9 @@ class Sheet:
         self.recipe_source = (source_fields(recipe_source) or None) if recipe_xml else None
         names = self.recipe_names + ([self.recipe_source["source_xml_recipe"]] if self.recipe_source else [])
         self.recipe = read_recipe(recipe_xml, names) if recipe_xml else None
-        # The planned mash pH, as the page and Brew Day showed the target while the brew was open.
-        self.mash_ph_target = mash_ph_target((self.recipe or {}).get("mash_ph"), logged_recipe(self.entries))
+        # The planned mash pH: the mash_ph_target of the recipe the brew followed, as the page and Brew Day showed it
+        # while the brew was open. The recipe file's mash pH is its mash profile's, never a target.
+        self.mash_ph_target = mash_ph_target(logged_recipe(self.entries))
         self.recipe_origin = recipe_origin if recipe_xml else None
         self.recipe_file_given = bool(recipe_xml)
         self.recipe_file_readable = bool(recipe_xml) and bool(recipe_names(recipe_xml))
@@ -710,8 +731,7 @@ class Sheet:
         return vessel
 
     def _temperature_unit(self) -> str:
-        units = {vessel.unit for vessel in self.vessels}
-        return units.pop() if len(units) == 1 and units != {"unknown"} else "unknown"
+        return logs_temperature_unit(vessel.unit for vessel in self.vessels)
 
     def _step_vessels(self):
         by_id = {vessel.sensor_id: vessel for vessel in self.vessels}
@@ -873,14 +893,7 @@ class Sheet:
 
     @property
     def recipe_temperature_unit(self) -> str:
-        if self.temperature_unit in {"c", "f"}:
-            return self.temperature_unit
-        recipe = self.recipe or {}
-        for step in recipe.get("mash_steps", []):
-            for shown in (step.get("display_step_temp"), step.get("infuse_temp")):
-                if shown:
-                    return shown[1]
-        return "c"
+        return recipe_file_temperature_unit(self.temperature_unit, self.recipe)
 
     def recipe_temperature(self, celsius: Optional[float]) -> Optional[float]:
         return None if celsius is None else convert_temperature(celsius, "c", self.recipe_temperature_unit)

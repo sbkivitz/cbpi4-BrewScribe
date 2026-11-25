@@ -487,7 +487,7 @@ export async function mergeSnapshot(db, snapshot) {
   return transact(db, ["days", "entries", "commands", "settings"], "readwrite", async tx => {
     await putRemoteDay(tx, snapshot.day);
     if (snapshot.recipe_prompts !== undefined) await putPrompts(tx, snapshot.day.day_id, snapshot.recipe_prompts);
-    // The brew's plan from its recipe file (its planned OG and top-up water), kept so it shows offline too.
+    // The brew's plan from its recipe file (its planned OG, top-up water and yeasts), kept so it shows offline too.
     if (snapshot.recipe_plan !== undefined) {
       tx.objectStore("settings").put({id: `recipe-plan:${snapshot.day.day_id}`, value: snapshot.recipe_plan});
     }
