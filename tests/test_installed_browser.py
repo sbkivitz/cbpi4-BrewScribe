@@ -29,6 +29,7 @@ screenshots and CraftBeerPi's logs in. BREWSCRIBE_TEST_BROWSER names the browser
 import asyncio
 import base64
 import contextlib
+import http.client
 import importlib.util
 import json
 import os
@@ -62,6 +63,12 @@ SCREENS = {
 }
 # CraftBeerPi's usual port, where a real controller may already be running. The test's own server never uses it.
 KNOWN_PORTS = {8000}
+# A port free_port chooses is free then, but another program can take it before CraftBeerPi binds it. CraftBeerPi then
+# stops at once, saying so in its log, and the test starts it again on another port, up to this many tries in all.
+PORT_TRIES = 5
+# Words in CraftBeerPi's log when another program had its port: its own check before it binds ("Port 5000 is already in
+# use!"), then asyncio's, Windows' and Linux's when the port is taken between that check and the bind.
+PORT_TAKEN = ("already in use", "error while attempting to bind", "only one usage of each socket address")
 
 # Test-only. On some Windows machines the WMI service hangs, and Python's platform module waits on it forever, which
 # stops CraftBeerPi starting. Skipping WMI makes platform use the Win32 API instead. Never part of a BrewScribe build.
@@ -273,30 +280,53 @@ class CraftBeerPiHost:
                                encoding="utf-8", errors="replace", timeout=180)
         if setup.returncode or not (self.config / "config.yaml").is_file():
             raise RuntimeError(f"`cbpi setup` failed:\n{setup.stdout[-1500:]}\n{setup.stderr[-1500:]}")
-        self._prepare()
+        for _ in range(PORT_TRIES):
+            self._prepare()
+            if self._serve(env):
+                return
+            self.port = free_port()
+            self.base = f"http://127.0.0.1:{self.port}"
+        raise RuntimeError(f"Another program took CraftBeerPi's port {PORT_TRIES} times running:\n{self.log_tail()}")
+
+    def _serve(self, env):
+        """Starts CraftBeerPi on self.port and waits for BrewScribe's page from it: True once it answers, False when
+        another program had taken the port, so CraftBeerPi stopped. Only an answer after CraftBeerPi's log says it's
+        serving there counts: before that, whatever answers on the port is another program."""
+        if self._log:
+            self._log.close()
         self._log = open(self.log_path, "w", encoding="utf-8", errors="replace")
         self.process = subprocess.Popen(self._command("start"), cwd=self.root, env=env,
                                         stdout=self._log, stderr=subprocess.STDOUT)
+        serving = f"Running on {self.base}"
         deadline = time.monotonic() + 180
-        while time.monotonic() < deadline and self.process.poll() is None:
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                if any(words in self.log_tail(None).lower() for words in PORT_TAKEN):
+                    return False
+                raise RuntimeError(f"CraftBeerPi stopped while starting on {self.base}:\n{self.log_tail()}")
+            if serving not in self.log_tail(None):
+                time.sleep(0.5)
+                continue
             try:
                 with urllib.request.urlopen(self.base + "/brewscribe/", timeout=5):
-                    return
+                    return True
             except urllib.error.HTTPError as error:
-                # CraftBeerPi answers only once every plugin has loaded, so BrewScribe's page missing now means it didn't.
+                # CraftBeerPi serves only once every plugin has loaded: BrewScribe's page missing now means it didn't.
                 raise RuntimeError(f"CraftBeerPi started without BrewScribe ({error.code} for /brewscribe/):\n"
                                    f"{self.log_tail()}") from error
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 time.sleep(0.5)
         raise RuntimeError(f"CraftBeerPi didn't start on {self.base}:\n{self.log_tail()}")
 
     def log_tail(self, size=3000):
+        """The end of CraftBeerPi's log, size characters of it, or all of it with size None."""
         if self._log:
             self._log.flush()
         try:
-            return self.log_path.read_text(encoding="utf-8", errors="replace")[-size:]
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return "(no log)"
+        return text if size is None else text[-size:]
 
     def stop(self):
         if self.process and self.process.poll() is None:
