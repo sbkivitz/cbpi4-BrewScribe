@@ -6,6 +6,8 @@ rules (web/recipe.js, web/vessels.js and web/app.js) with what the server can se
 and the brew log. What each browser keeps for itself (its equipment roles, a vessel or stage the brewer chose there, a
 paused recipe, unsaved fields) never reaches the server, so these are the rules of a page that follows the recipe, as
 the page does until the brewer says otherwise there.
+
+Brew Day also shows the newest volume read in each vessel, in place of CraftBeerPi's worked-out level (vessel_volumes).
 """
 
 from __future__ import annotations
@@ -20,12 +22,16 @@ from typing import Optional
 from .recipe_reference import mash_ph_target
 from .recipes import recipe_definition, step_phase
 from .report_data import sparge_levels
-from .store import _same_json, superseded_entries
+from .store import SPARGE_WATER, _same_json, superseded_entries
 
 # The sparge water's two reminders (native_reminders.py): the HLT's level as the sparge starts, kept until the level
 # after it, which saves the sparge water.
 LEVEL_BEFORE = "BrewScribe: HLT level before the sparge"
 LEVEL_AFTER = "BrewScribe: HLT level after the sparge"
+# The source of a reading saved from Brew Day's reminder pop-up. It shows where every entry's source does: the
+# download's events.csv and summary.json, and the raw Record details under an entry on BrewScribe's page. It also tells
+# Brew Day which of the volumes in vessel_volumes came from its own box.
+BREW_DAY_SOURCE = "brew-day"
 
 
 def _asked(kind):
@@ -63,8 +69,10 @@ READING_REMINDERS = {
 STAGE_NAMES = {
     "strike_water": "HLT water prep", "mash_start": "Early mash", "mash_end": "End of mash",
     "sparge_water": "Sparge water", "first_runnings": "First runnings", "last_runnings": "Last runnings",
-    "pre_boil": "Before boil", "post_boil": "After boil", "transfer": "Final volume / transfer",
+    "pre_boil": "Before boil", "boil": "Boil", "post_boil": "After boil", "transfer": "Final volume / transfer",
 }
+# The stage only older brews could save mash readings in, as BrewScribe's page names it (stageName in web/app.js).
+EARLIER_STAGE_NAMES = {"mash": "During mash (earlier entry)"}
 # Each kind of reading Brew Day may send: its label, what the brewer's sentences call it, and the box a link to
 # BrewScribe's page puts the cursor in.
 LABELS = {"ph": "pH", "gravity": "Gravity", "volume": "Volume", "level": "HLT level before the sparge",
@@ -451,7 +459,11 @@ def newest_reading(entries, kind: str, stage: Optional[str] = None):
 
 
 def _milliseconds(entry):
-    return (datetime.fromisoformat(entry.occurred_at.replace("Z", "+00:00")) - _EPOCH) // timedelta(milliseconds=1)
+    return _instant_milliseconds(entry.occurred_at)
+
+
+def _instant_milliseconds(instant: str) -> int:
+    return (datetime.fromisoformat(instant.replace("Z", "+00:00")) - _EPOCH) // timedelta(milliseconds=1)
 
 
 def most_used_volume_unit(entries) -> Optional[str]:
@@ -619,6 +631,73 @@ def reminder_answer(title: str, facts: dict, context: Optional[dict] = None, ent
         "readings": [_reading(item["kind"], item["asked"], stage, facts, context, entries)
                      for item in reminder["readings"]],
     }
+
+
+def vessel_volumes(entries, kept: Optional[dict], unit: Optional[str]) -> list:
+    """The newest volume read in each vessel that still stands in a brew log, newest first. For the open log, Brew Day
+    shows it in place of CraftBeerPi's worked-out level for that vessel.
+
+    Two kinds of reading count. One is every volume reading, except at Sparge water, where a volume is the water that
+    went into the mash tun rather than what a vessel holds, and except a reference volume (basis "reference"), which
+    wasn't read. The other is the HLT's levels around the sparge: the level BrewScribe is keeping before the sparge
+    (kept), and the level after of a sparge water worked out from the two levels. A sparge water typed as one volume
+    has no level, so it never counts.
+
+    A reading counts for the kettle ID saved with it, else for its vessel's name. The newest is by the time it was
+    read, to the millisecond, with the lowest ID on a tie, as standing_reading takes it; a correction keeps the time of
+    the reading it corrects. Each is given in unit, the answer's volume unit, since Brew Day never converts, and as it
+    was typed; in its own unit when unit is None.
+    """
+
+    def volume(reading, value, saved, stage, entry_id, read_at, source_id):
+        return {"vessel_id": saved.get("vessel_id") or None, "vessel": saved["vessel"],
+                **_in_volume_unit(value, saved["unit"], unit), "typed": {"value": value, "unit": saved["unit"]},
+                "read_at": read_at, "stage": stage,
+                "stage_name": STAGE_NAMES.get(stage, EARLIER_STAGE_NAMES.get(stage)),
+                "title": _volume_title(reading, stage), "reading": reading, "entry_id": entry_id,
+                "corrected": bool(saved.get("replaces")),
+                "source": "brew_day" if source_id == BREW_DAY_SOURCE else "page"}
+
+    gone = superseded_entries(entries)
+    read = []
+    for entry in entries:
+        data = entry.data
+        if entry.kind != "volume" or entry.entry_id in gone or data.get("basis", "observed") != "observed":
+            continue
+        stage = data.get("measurement_stage")
+        if stage != SPARGE_WATER:
+            read.append(volume("volume", data["value"], data, stage, entry.entry_id, entry.occurred_at,
+                               entry.source_id))
+        elif "level_after" in data:
+            read.append(volume("level_after", data["level_after"], data, stage, entry.entry_id, entry.occurred_at,
+                               entry.source_id))
+    if kept is not None:
+        read.append(volume("level_before", kept["value"], kept, SPARGE_WATER, kept["entry_id"], kept["given_at"],
+                           kept.get("source_id")))
+    newest = {}
+    for item in sorted(read, key=lambda item: (-_instant_milliseconds(item["read_at"]), item["entry_id"])):
+        newest.setdefault(("vessel_id", item["vessel_id"]) if item["vessel_id"] else ("vessel", item["vessel"]), item)
+    return list(newest.values())
+
+
+def _in_volume_unit(value, saved_unit: str, unit: Optional[str]) -> dict:
+    """A volume's value, unit and words in the answer's volume unit: converted when it was saved in the other unit, and
+    rounded to that unit's decimals, else exactly as saved; in its own unit when the answer has none."""
+    if unit is None or saved_unit == unit:
+        return {"value": value, "unit": saved_unit, "text": volume_text(value, saved_unit)}
+    converted = value * LITRES_PER_US_GALLON if unit == "l" else value / LITRES_PER_US_GALLON
+    value = round(converted, VOLUME_UNITS[unit]["decimals"])
+    return {"value": value, "unit": unit, "text": volume_text(value, unit)}
+
+
+def _volume_title(reading: str, stage: Optional[str]) -> Optional[str]:
+    """The BrewScribe reminder that asks for a volume read in a stage: the sparge's two for the HLT's levels; else the
+    first reminder that takes a volume in that stage, so a transfer volume gets the last reminder's title, not an older
+    BrewScribe's. None in a stage no reminder asks for a volume in."""
+    if reading != "volume":
+        return LEVEL_BEFORE if reading == "level_before" else LEVEL_AFTER
+    return next((title for title, reminder in READING_REMINDERS.items() if reminder["stage"] == stage
+                 and any(item["kind"] == "volume" for item in reminder["readings"])), None)
 
 
 def joined(words) -> str:

@@ -1227,6 +1227,22 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
     sparge water saved. A sparge water also has `level_before`, the level
     BrewScribe is keeping, when it's in `volume_unit`; its `target` is the
     recipe file's sparge water.
+  - `vessel_volumes` is the newest volume read in each vessel that still
+    stands in the open brew, newest first, for Brew Day to show in place of
+    CraftBeerPi's worked-out level: `[]` with no open brew, or nothing read.
+    Each has the kettle's `vessel_id` (`null` for a reading saved without one,
+    which counts by its name) and `vessel`; `value`, `unit` and `text` in
+    `volume_unit` (in its own unit when that's `null`), and `typed`, the
+    `value` and `unit` as saved; `read_at`, when it was read; the `stage` and
+    `stage_name` it was read in; `title`, the BrewScribe reminder that asks
+    for that volume, or `null`; `entry_id`; `corrected`, `true` for a
+    correction; and `source`, `brew_day` or `page`. Its `reading` is `volume`,
+    `level_before` (the HLT's level BrewScribe is keeping before the sparge)
+    or `level_after` (the HLT's level after the sparge, from a sparge water
+    worked out from its two levels). A sparge water typed as one volume is the
+    water used, so it never counts, and nor does a reference volume. A
+    correction keeps the time of the reading it corrects. A withdrawn reading
+    drops out, and the vessel's previous one, if any, takes its place.
 - `POST /api/brew-day/readings`: save readings from one reminder: the open
   brew's `day_id`, the reminder's `title`, and `readings`, at most one of
   each kind that reminder takes, each with its own `entry_id` (a UUID chosen

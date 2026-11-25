@@ -198,7 +198,7 @@ class ReminderReadingTests(unittest.TestCase):
         answer = self.readings()
         self.assertEqual({key: value for key, value in answer.items() if key != "reminders"}, {
             "log": {"day_id": day_id, "name": "Pale ale"}, "why_not": None, "temperature_unit": "f",
-            "volume_unit": "us_gal", "volume_label": "gal"})
+            "volume_unit": "us_gal", "volume_label": "gal", "vessel_volumes": []})
         self.assertEqual(answer["reminders"][:2], [
             {"title": EARLY, "stage": "mash_start", "stage_name": "Early mash", "vessel": "Mash Tun",
              "vessel_problem": None, "page": "/#stage=mash_start&focus=ph", "readings": [reading("optional")]},
@@ -489,7 +489,7 @@ class ReminderReadingTests(unittest.TestCase):
 
 class EveryReminderTests(unittest.TestCase):
     """Every BrewScribe reminder that asks for a reading: what Brew Day's box offers, the readings it saves together,
-    and the HLT's level kept before the sparge until the level after."""
+    the HLT's level kept before the sparge until the level after, and the newest volume read in each vessel."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -563,6 +563,16 @@ class EveryReminderTests(unittest.TestCase):
 
     def from_brew_day(self, day_id):
         return [entry for entry in self.store.entries(day_id) if entry.source_id == "brew-day"]
+
+    def volumes(self):
+        return self.answer()["vessel_volumes"]
+
+    def read(self, day_id, vessel, value, occurred_at, stage=None, **data):
+        """A volume read in one of CraftBeerPi's kettles and typed on BrewScribe's page, timed when Save was pressed."""
+        kettle = next(item for item in VESSELS if item["name"] == vessel)
+        return self.page_entry(day_id, "volume", {
+            "vessel": vessel, "vessel_id": kettle["id"], "value": value, "unit": "us_gal", "basis": "observed", **data,
+            **({"measurement_stage": stage} if stage else {})}, occurred_at)
 
     def test_every_reminder_that_asks_for_a_reading_offers_them_in_the_order_asked(self):
         self.start()
@@ -1034,6 +1044,152 @@ class EveryReminderTests(unittest.TestCase):
         self.assertEqual(migrated.entries(day_id), self.store.entries(day_id))
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+
+    def test_vessel_volumes_give_each_vessels_newest_volume_read_the_newest_first(self):
+        # None with no log, or before anything is read.
+        self.assertEqual(self.volumes(), [])
+        day_id = self.start()
+        self.assertEqual(self.volumes(), [])
+        # The HLT's fill from Brew Day's box, timed when BrewScribe got it, and a boil kettle volume typed on
+        # BrewScribe's page, timed when Save was pressed, before that.
+        strike, _ = self.send(day_id, STRIKE, {"kind": "volume", "value": 9.5, "unit": "us_gal"})
+        typed = self.read(day_id, "Boil Kettle", 7.125, "2026-11-22T18:30:00.250Z", "pre_boil")
+        hlt = {"vessel_id": "hlt-id", "vessel": "HLT", "value": 9.5, "unit": "us_gal", "text": "9.50 gal",
+               "typed": {"value": 9.5, "unit": "us_gal"}, "read_at": "2026-11-22T18:41:07.000000Z",
+               "stage": "strike_water", "stage_name": "HLT water prep", "title": STRIKE, "reading": "volume",
+               "entry_id": strike["readings"][0]["entry_id"], "corrected": False, "source": "brew_day"}
+        before_boil = {"vessel_id": "bk-id", "vessel": "Boil Kettle", "value": 7.125, "unit": "us_gal",
+                       "text": "7.125 gal", "typed": {"value": 7.125, "unit": "us_gal"},
+                       "read_at": "2026-11-22T18:30:00.250000Z", "stage": "pre_boil", "stage_name": "Before boil",
+                       "title": PRE, "reading": "volume", "entry_id": typed, "corrected": False, "source": "page"}
+        self.assertEqual(self.volumes(), [hlt, before_boil])
+        # Brew Day's volume after the boil is the boil kettle's newest now, so the kettle comes first. Its gravity isn't
+        # a volume.
+        self.now += timedelta(minutes=75)
+        after, _ = self.send(day_id, POST, {"kind": "volume", "value": 6.4, "unit": "us_gal"},
+                             {"kind": "gravity", "value": 1.052, "instrument": "hydrometer", "scale": "sg"})
+        after_boil = {**before_boil, "value": 6.4, "text": "6.40 gal", "typed": {"value": 6.4, "unit": "us_gal"},
+                      "read_at": "2026-11-22T19:56:07.000000Z", "stage": "post_boil", "stage_name": "After boil",
+                      "title": POST, "entry_id": after["readings"][0]["entry_id"], "source": "brew_day"}
+        self.assertEqual(self.volumes(), [after_boil, hlt])
+        # A reading saved without a kettle ID counts by its vessel's name, apart from a kettle of that name; here with
+        # no basis, which counts as read. Read in the same millisecond, the lowest entry ID stands, as for a reminder's
+        # saved reading.
+        fermenter = {"vessel": "Fermenter", "value": 5.5, "unit": "us_gal", "measurement_stage": "transfer"}
+        self.page_entry(day_id, "volume", fermenter, "2026-11-22T19:50:00Z")
+        newest = self.page_entry(day_id, "volume", {**fermenter, "value": 5.25}, "2026-11-22T19:52:00Z")
+        no_id = self.page_entry(day_id, "volume", {**fermenter, "vessel": "Boil Kettle"}, "2026-11-22T19:40:00Z")
+        tied = [self.read(day_id, "Mash Tun", value, "2026-11-22T18:20:00Z", "mash_end") for value in (3.5, 3.25)]
+        self.assertEqual([(item["vessel_id"], item["vessel"], item["entry_id"]) for item in self.volumes()], [
+            ("bk-id", "Boil Kettle", after_boil["entry_id"]), (None, "Fermenter", newest),
+            (None, "Boil Kettle", no_id), ("hlt-id", "HLT", hlt["entry_id"]), ("mash-id", "Mash Tun", min(tied))])
+        # A closed log is no longer read in.
+        self.finish(day_id)
+        self.assertEqual(self.volumes(), [])
+
+    def test_a_correction_stands_in_its_readings_place_and_a_withdrawal_brings_back_the_one_before(self):
+        day_id = self.start()
+        first = self.read(day_id, "HLT", 9.0, "2026-11-22T18:05:00Z", "strike_water")
+        kettle = self.read(day_id, "Boil Kettle", 7.0, "2026-11-22T18:30:00Z", "pre_boil")
+        sent, _ = self.send(day_id, STRIKE, {"kind": "volume", "value": 9.5, "unit": "us_gal"})
+        original = self.store.entry(sent["readings"][0]["entry_id"])
+        # Correct… on BrewScribe's page saves a new entry with the reading's own time, naming the one it replaces.
+        fixed = self.page_entry(day_id, "volume", {**original.data, "value": 9.25, "replaces": original.entry_id},
+                                original.occurred_at)
+        volumes = self.volumes()
+        self.assertEqual(volumes[0], {
+            "vessel_id": "hlt-id", "vessel": "HLT", "value": 9.25, "unit": "us_gal", "text": "9.25 gal",
+            "typed": {"value": 9.25, "unit": "us_gal"}, "read_at": "2026-11-22T18:41:07.000000Z",
+            "stage": "strike_water", "stage_name": "HLT water prep", "title": STRIKE, "reading": "volume",
+            "entry_id": fixed, "corrected": True, "source": "page"})
+        self.assertEqual([item["entry_id"] for item in volumes], [fixed, kettle])
+        # Withdrawn, the HLT's reading before it takes its place, behind the boil kettle's newer one; with that one
+        # withdrawn too, the HLT leaves the list.
+        self.page_entry(day_id, "withdrawal", {"withdraws": [fixed]})
+        self.assertEqual([(item["entry_id"], item["value"], item["corrected"]) for item in self.volumes()],
+                         [(kettle, 7.0, False), (first, 9.0, False)])
+        self.page_entry(day_id, "withdrawal", {"withdraws": [first]})
+        self.assertEqual([item["entry_id"] for item in self.volumes()], [kettle])
+
+    def test_the_hlts_levels_around_the_sparge_count_but_not_a_sparge_volume_typed_as_one(self):
+        day_id = self.start()
+        strike = self.read(day_id, "HLT", 9.0, "2026-11-22T18:05:00Z", "strike_water")
+        # The level BrewScribe is keeping before the sparge, kept from BrewScribe's page, then from Brew Day's box.
+        page = {"entry_id": str(uuid4()), "value": 10.5, "unit": "us_gal", "vessel": "HLT", "vessel_id": "hlt-id",
+                "source_id": "browser"}
+        self.service.handle("POST", f"/api/days/{day_id}/kept-level", page)
+        level = {"vessel_id": "hlt-id", "vessel": "HLT", "value": 10.5, "unit": "us_gal", "text": "10.50 gal",
+                 "typed": {"value": 10.5, "unit": "us_gal"}, "read_at": "2026-11-22T18:41:07.000000Z",
+                 "stage": "sparge_water", "stage_name": "Sparge water", "title": BEFORE, "reading": "level_before",
+                 "entry_id": page["entry_id"], "corrected": False, "source": "page"}
+        self.assertEqual(self.volumes(), [level])
+        self.now += timedelta(minutes=1)
+        kept, _ = self.send(day_id, BEFORE, {"kind": "level", "value": 10.0, "unit": "us_gal"})
+        level.update(value=10.0, text="10.00 gal", typed={"value": 10.0, "unit": "us_gal"},
+                     read_at="2026-11-22T18:42:07.000000Z", entry_id=kept["readings"][0]["entry_id"], source="brew_day")
+        self.assertEqual(self.volumes(), [level])
+        # The sparge water saved from the two levels gives the level after, and the kept level goes.
+        self.now += timedelta(minutes=40)
+        water, _ = self.send(day_id, AFTER, {"kind": "sparge_water", "level_after": 4.6, "unit": "us_gal"})
+        after = {**level, "value": 4.6, "text": "4.60 gal", "typed": {"value": 4.6, "unit": "us_gal"},
+                 "read_at": "2026-11-22T19:22:07.000000Z", "title": AFTER, "reading": "level_after",
+                 "entry_id": water["readings"][0]["entry_id"]}
+        self.assertEqual(self.volumes(), [after])
+        # A sparge water typed as one volume is the water used, not a level, and a reference volume wasn't read: newer
+        # as they are, neither counts.
+        self.now += timedelta(minutes=5)
+        self.send(day_id, AFTER, {"kind": "sparge_water", "value": 5.5, "unit": "us_gal"})
+        self.read(day_id, "Boil Kettle", 6.0, "2026-11-22T19:25:00Z", "pre_boil", basis="reference")
+        self.assertEqual(self.volumes(), [after])
+        # With the level after withdrawn, the HLT's newest is its fill again: the level kept before the sparge went
+        # when the sparge water was saved.
+        self.page_entry(day_id, "withdrawal", {"withdraws": [after["entry_id"]]})
+        self.assertEqual([(item["vessel"], item["reading"], item["entry_id"]) for item in self.volumes()],
+                         [("HLT", "volume", strike)])
+
+    def test_vessel_volumes_are_in_the_answers_volume_unit_and_as_typed(self):
+        def shown():
+            return [(item["vessel"], item["value"], item["unit"], item["text"], item["typed"])
+                    for item in self.volumes()]
+
+        # With nothing to say which unit BrewScribe uses, each is in its own: here the HLT's level kept in litres.
+        self.service.settings = None
+        day_id = self.start()
+        self.send(day_id, BEFORE, {"kind": "level", "value": 38, "unit": "l"})
+        self.assertIsNone(self.answer()["volume_unit"])
+        self.assertEqual(shown(), [("HLT", 38, "l", "38.0 L", {"value": 38, "unit": "l"})])
+        # In US gallons, a reading typed in litres is converted and rounded to two decimals, and one typed in US
+        # gallons is given as saved.
+        self.service.settings = lambda: {"temperature_unit": "f"}
+        self.now += timedelta(minutes=1)
+        self.send(day_id, PRE, {"kind": "volume", "value": 7.125, "unit": "us_gal"})
+        self.read(day_id, "Mash Tun", 20, "2026-11-22T18:20:00Z", "mash_end", unit="l")
+        self.assertEqual(self.answer()["volume_unit"], "us_gal")
+        self.assertEqual(shown(), [("Boil Kettle", 7.125, "us_gal", "7.125 gal", {"value": 7.125, "unit": "us_gal"}),
+                                   ("HLT", 10.04, "us_gal", "10.04 gal", {"value": 38, "unit": "l"}),
+                                   ("Mash Tun", 5.28, "us_gal", "5.28 gal", {"value": 20, "unit": "l"})])
+        # Once the brew's volumes are mostly in litres, it's the other way round, to one decimal.
+        self.read(day_id, "Mash Tun", 19.5, "2026-11-22T18:10:00Z", "mash_end", unit="l")
+        self.assertEqual(self.answer()["volume_unit"], "l")
+        self.assertEqual(shown(), [("Boil Kettle", 27.0, "l", "27.0 L", {"value": 7.125, "unit": "us_gal"}),
+                                   ("HLT", 38, "l", "38.0 L", {"value": 38, "unit": "l"}),
+                                   ("Mash Tun", 20, "l", "20.0 L", {"value": 20, "unit": "l"})])
+
+    def test_title_is_the_reminder_that_asks_for_a_volume_in_the_stage_it_was_read_in(self):
+        day_id = self.start()
+        # The transfer's is the last reminder's title now, not an older BrewScribe's. No reminder asks for a volume in
+        # the mash, older brews' During mash among its stages, at the first runnings or during the boil, nor for one
+        # saved without a stage.
+        cases = (("strike_water", "HLT water prep", STRIKE), ("mash_start", "Early mash", None),
+                 ("mash", "During mash (earlier entry)", None), ("mash_end", "End of mash", None),
+                 ("first_runnings", "First runnings", None), ("last_runnings", "Last runnings", LAST),
+                 ("pre_boil", "Before boil", PRE), ("boil", "Boil", None), ("post_boil", "After boil", POST),
+                 ("transfer", "Final volume / transfer", FINAL), (None, None, None))
+        for minute, (stage, name, title) in enumerate(cases, start=1):
+            with self.subTest(stage=stage):
+                self.read(day_id, "Boil Kettle", 6.5, f"2026-11-22T18:{minute:02d}:00Z", stage)
+                [volume] = self.volumes()
+                self.assertEqual((volume["stage"], volume["stage_name"], volume["title"]), (stage, name, title))
 
 
 if __name__ == "__main__":

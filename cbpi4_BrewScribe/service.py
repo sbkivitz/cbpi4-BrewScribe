@@ -16,9 +16,9 @@ from .assets import Asset, read_asset
 from .host import vessel_list, reminder_status
 from .recipes import recipe_definition, recipe_state
 from .reminder_readings import (
-    GRAVITY_CHOICES, NAMES, READING_REMINDERS, VOLUME_UNITS, entry_fields, gravity_choice, joined, level_receipt,
-    log_recipe, most_used_volume_unit, newest_reading, reading_context, reading_data, reading_receipt, readings_receipt,
-    refractometer_setup, reminder_answer,
+    BREW_DAY_SOURCE, GRAVITY_CHOICES, NAMES, READING_REMINDERS, VOLUME_UNITS, entry_fields, gravity_choice, joined,
+    level_receipt, log_recipe, most_used_volume_unit, newest_reading, reading_context, reading_data, reading_receipt,
+    readings_receipt, refractometer_setup, reminder_answer, vessel_volumes,
 )
 from .store import (
     BrewDayStore, ConflictError, Entry, NotFoundError, NotOpenError, SPARGE_WATER, _identifier, _same_json,
@@ -28,9 +28,6 @@ from .time_of_day import read_clock_format
 
 logger = logging.getLogger(__name__)
 _RECIPE_NOT_SUPPLIED = object()
-# The source of a reading saved from Brew Day's reminder pop-up. It shows only where every entry's source does: the
-# download's events.csv and summary.json, and the raw Record details under an entry on BrewScribe's page.
-BREW_DAY_SOURCE = "brew-day"
 # Why a reading from Brew Day can't be saved, in words Brew Day can show the brewer as they are.
 NO_OPEN_LOG = "No BrewScribe log is open, so there's nowhere to save it. Start one on BrewScribe's page."
 LOG_CHANGED = "BrewScribe's open log has changed, so this reading wasn't saved. Check BrewScribe's page, then try again."
@@ -669,7 +666,8 @@ class BrewDayService:
         }
 
     def _brew_day_readings(self, raw_recipe):
-        """What Brew Day can save from its reminders now, and what BrewScribe would save each reading as."""
+        """What Brew Day can save from its reminders now, what BrewScribe would save each reading as, and the newest
+        volume read in each vessel, which Brew Day shows in place of CraftBeerPi's worked-out level."""
         day = self.store.open_day()
         snapshot = self.store.snapshot(day.day_id) if day is not None else None
         entries = snapshot["entries"] if snapshot is not None else []
@@ -678,12 +676,14 @@ class BrewDayService:
                  "volume_label": VOLUME_UNITS[facts["volume_unit"]]["label"] if facts["volume_unit"] else None}
         if day is None:
             return 200, {"log": None, "why_not": NO_OPEN_LOG, **units,
-                         "reminders": [reminder_answer(title, facts) for title in READING_REMINDERS]}
+                         "reminders": [reminder_answer(title, facts) for title in READING_REMINDERS],
+                         "vessel_volumes": []}
         contexts = self._reading_contexts(snapshot, raw_recipe)
         return 200, {
             "log": {"day_id": snapshot["day"].day_id, "name": snapshot["day"].name}, "why_not": None, **units,
             "reminders": [reminder_answer(title, facts, contexts[reminder["stage"]], entries)
                           for title, reminder in READING_REMINDERS.items()],
+            "vessel_volumes": vessel_volumes(entries, facts["kept"], facts["volume_unit"]),
         }
 
     def _save_brew_day_reading(self, body, raw_recipe):
