@@ -14,7 +14,7 @@ from typing import Optional, Union
 from .clocks import normalize_instant, validate_clock_context
 from .assets import Asset, read_asset
 from .host import vessel_list, reminder_status
-from .recipes import recipe_definition, recipe_state
+from .recipes import recipe_identity, recipe_state
 from .reminder_readings import (
     BREW_DAY_SOURCE, GRAVITY_CHOICES, NAMES, READING_REMINDERS, VOLUME_UNITS, entry_fields, gravity_choice, joined,
     level_receipt, log_recipe, most_used_volume_unit, newest_reading, reading_context, reading_data, reading_receipt,
@@ -570,7 +570,9 @@ class BrewDayService:
                     raise APIError(503, "Could not read the current CraftBeerPi recipe; no recipe link was saved.") from error
                 if not actual["name"].strip() and not actual["steps"]:
                     raise APIError(409, "CraftBeerPi has no current recipe to confirm.")
-                if not _same_json(recipe_definition(actual), recipe_definition(body["recipe"])):
+                # A setting changed since the page read the recipe (a strike temperature, say) is the same recipe:
+                # the link keeps the recipe as CraftBeerPi has it now.
+                if recipe_identity(actual) != recipe_identity(body["recipe"]):
                     raise APIError(409, "The CraftBeerPi recipe changed; review its current recipe before confirming.")
             result = self.store.confirm_recipe_link(day_id, body["entry_id"], actual)
             return {"day": asdict(result["day"]), "recipe_link": result["recipe_link"]}
@@ -632,9 +634,9 @@ class BrewDayService:
         contexts = {}
         for stage in dict.fromkeys(reminder["stage"] for reminder in READING_REMINDERS.values()):
             contexts[stage] = (
-                reading_context(stage, *host, link, snapshot["recipe_prompts"]) if host
+                reading_context(stage, *host, link, snapshot["recipe_prompts"], snapshot["entries"]) if host
                 else {"recipe_link_id": None, "recipe_prompt_id": None, "vessel": None,
-                      "vessel_problem": HOST_UNREADABLE, "recipe": log_recipe(link, None)}
+                      "vessel_problem": HOST_UNREADABLE, "recipe": log_recipe(link, None, snapshot["entries"])}
             )
         return contexts
 

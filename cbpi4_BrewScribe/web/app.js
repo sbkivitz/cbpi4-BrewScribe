@@ -419,7 +419,7 @@ function renderRecipeChoices(items, prefix, kind, form) {
       const repeated = items.filter(other => other.name === item.name &&
         other.quantity_input === item.quantity_input).length > 1;
       const slot = item.key.split(":").at(-1).replace(/^Hop_(\d+)_text$/, hops ? "Hop $1" : "Addition $1");
-      const recorded = recordedRecipeAdditions.has(item.key);
+      const recorded = recordedRecipeAdditions.has(recipeAdditionMark(item.key, item.name));
       const quantity = hops ? item.quantity_input : `${item.amount} ${unit(item.unit, item.amount)}`;
       const timing = item.recipe_minutes !== undefined
         ? item.recipe_minutes === 0 ? "Recipe: end of boil"
@@ -442,9 +442,13 @@ function renderRecipeChoices(items, prefix, kind, form) {
   });
 }
 
+/* A recipe hop or fining counts as recorded when this recipe link has an entry from the same slot naming the same
+   ingredient. Another ingredient put in the slot in CraftBeerPi since (a hop swapped mid-brew) is still to record. */
+const recipeAdditionMark = (key, name) => JSON.stringify([key, name]);
 function renderRecipeAdditions(entries) {
-  recordedRecipeAdditions = new Set(entries.filter(entry => entry.data.recipe_link_id === contextRecipeLinkId)
-    .map(entry => entry.data.recipe_hop_key || entry.data.recipe_addition_key).filter(Boolean));
+  recordedRecipeAdditions = new Set(entries.filter(entry => entry.data.recipe_link_id === contextRecipeLinkId &&
+    (entry.data.recipe_hop_key || entry.data.recipe_addition_key))
+    .map(entry => recipeAdditionMark(entry.data.recipe_hop_key || entry.data.recipe_addition_key, entry.data.name)));
   renderRecipeChoices(expectedHops, "recipe-hop", "hops", "hops-form");
   renderRecipeChoices(expectedFinings, "recipe-addition", "addition", "addition-form");
 }
@@ -1724,7 +1728,10 @@ function describe(entry) {
   }
   if (entry.kind === "lifecycle") return lifecycleLabels[data.action] || "Brew log updated";
   if (entry.kind === "step") {
+    if (data.event === "recipe_observed" && data.settings_changed === true) return `Recipe settings changed: ${data.recipe.name || "(unnamed recipe)"}`;
     if (data.event === "recipe_observed") return `Recipe snapshot: ${data.recipe.name || "(unnamed recipe)"}`;
+    if (data.event === "recipe_link_confirmed") return `Following recipe: ${data.recipe?.name || "(unnamed recipe)"}${data.automatic === true ? ", loaded before any step had run" : ""}`;
+    if (data.event === "recipe_link_removed") return data.recipe_name ? `Stopped following ${data.recipe_name}` : "Stopped following the recipe";
     if (data.event === "step_state_observed") return `${data.step.name}: observed ${stepStates[data.step.status]}`;
     if (data.event === "recipe_complete_observed") return `Recipe marked done: ${data.recipe_name}`;
     if (data.event === "checkpoint_dismissal_received") return "Recipe checkpoint reminder dismissed.";
@@ -3073,7 +3080,7 @@ function entryData(kind, recipeAddition) {
   if (recipeAddition) {
     const hops = recipeAddition.addition_type === "hops";
     if (kind !== (hops ? "hops" : "addition")) throw new Error("The recipe addition belongs in a different recording form.");
-    if (recordedRecipeAdditions.has(recipeAddition.key)) throw new Error("This recipe addition is already recorded. Use the manual fields for an additional dose.");
+    if (recordedRecipeAdditions.has(recipeAdditionMark(recipeAddition.key, recipeAddition.name))) throw new Error("This recipe addition is already recorded. Use the manual fields for an additional dose.");
     if (!contextRecipeLinkId || !(hops ? expectedHops : expectedFinings).some(item => item.key === recipeAddition.key &&
         item.name === recipeAddition.name && item.amount === recipeAddition.amount && item.unit === recipeAddition.unit && !item.error)) {
       throw new Error("This recipe addition is no longer current. Review the current recipe before recording.");

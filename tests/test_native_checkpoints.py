@@ -551,6 +551,22 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.native.state["scope"], scope)
         self.assertEqual(len(self.retained()), 1)
 
+    async def test_a_setting_changed_while_the_recipe_is_brewed_does_not_rearm_an_ack_without_a_native_run(self):
+        self.steps.value = snapshot()
+        self.steps.emit("timer_started")
+        await self.settle()
+        await self.clock.advance(4300)
+        question = self.retained()[-1]
+        await question["action"][0].method()
+        scope = self.native.state["scope"]
+        # As Brew Day's strike box changes a temperature while the rest runs
+        self.steps.value["steps"][2]["props"]["Temp"] = 170
+        self.steps.emit("timer_changed")
+        await self.settle()
+        await self.clock.advance(4500)
+        self.assertEqual(self.native.state["scope"], scope)
+        self.assertEqual(len(self.retained()), 1)
+
     async def test_separate_batch_sparge_steps_get_separate_first_runnings_prompts(self):
         self.steps.mash_ph_reminder_status = lambda: {"run_id": "same-native-run"}
         self.steps.value = snapshot("out")

@@ -152,22 +152,20 @@ export async function runHopCase(name) {
       calypso.data.vessel_id === "hop-bk" && calypso.data.measurement_stage === "post_boil" &&
       calypso.data.recipe_hop_key === "whirlpool:Notification",
       "Calypso did not save in one click with its actual recipe vessel and context");
-  } else if (name === "new-definition") {
+  } else if (name === "changed-plan") {
+    // A hop changed in CraftBeerPi while the brew follows the recipe leaves it the same recipe: the new plan shows at
+    // once, and a one-click entry keeps the recipe's confirmation.
     await chooseWorksheet("boil");
     const changed = structuredClone(recipe);
     changed.steps[0].status = "A"; changed.steps[1].status = "I";
     changed.steps[0].props.Hop_1_text = "7.00 g Saaz"; changed.steps[0].props.Hop_2_text = "2.00 oz Mandarina";
     await host({recipe: changed});
-    await wait(() => !$("confirm-recipe").hidden, "Changed recipe was silently adopted");
-    check(!!option("Willamette") && !option("Saaz"), "Unconfirmed live recipe replaced the confirmed plan");
-    $("confirm-recipe").click();
-    await wait(async () => !!option("Saaz") && await synced(), "New confirmed recipe plan did not appear");
-    const newLink = (await state()).recipeLinks[dayId].entry_id;
-    check(newLink !== linkId, "A new recipe definition reused its old confirmation");
+    await wait(() => !!option("Saaz") && !option("Willamette"), "A hop changed in CraftBeerPi did not reach the plan");
+    check($("confirm-recipe").hidden && (await state()).recipeLinks[dayId].entry_id === linkId,
+      "A hop changed in CraftBeerPi asked for the recipe to be confirmed again");
     const actual = await recordPlan("Saaz");
     check(actual.data.name === "Saaz" && actual.data.amount === 7 && actual.data.unit === "g" &&
-      actual.data.recipe_link_id === newLink, "New plan amount or confirmation was not used for the prospective entry");
-    linkId = newLink;
+      actual.data.recipe_link_id === linkId, "The changed plan's amount or the recipe's confirmation was not used");
   } else throw new Error(`Unknown hop case: ${name}`);
   return {passed: true, checks, dayId, linkId};
 }

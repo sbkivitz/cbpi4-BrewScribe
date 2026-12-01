@@ -391,6 +391,43 @@ export async function runRecipeCase(name) {
     $("sparge-use-levels").click();
     check(shown("level-before") && !$("level-before").value && !$("level-after").value && !shown("sparge-line"),
       "Back at the levels after a save, a level or its line was still there");
+  } else if (name === "loaded-after-start") {
+    // The log is started first, linked to the recipe CraftBeerPi still has from the last brew, all done; today's is
+    // loaded after. Nothing has happened with the old one, so BrewScribe follows today's without asking.
+    finishBrewDay();
+    await wait(async () => !$("start-panel").hidden && await synced(), "Sparge log did not finish normally");
+    const last = {basic: {name: "Last brew's recipe"}, steps: [
+      {id: "last-rest", name: "Mash rest", type: "MashStep", status: "D", props: {Kettle: "recipe-mash"}},
+      {id: "last-boil", name: "Boil", type: "BoilStep", status: "D", props: {Kettle: "recipe-bk"}},
+    ]};
+    await host(last);
+    $("start-use-recipe").checked = true;
+    $("start-form").requestSubmit();
+    await wait(async () => { const now = await state(); return !!now.recipeLinks[now.selected]?.entry_id && await synced(); },
+      "The log did not start linked to the recipe CraftBeerPi had");
+    dayId = (await state()).selected;
+    const first = (await state()).recipeLinks[dayId].entry_id;
+    const today = {basic: {name: "Today's recipe"}, steps: [
+      {id: "today-rest", name: "Saccharification", type: "MashStep", status: "I", props: {Kettle: "recipe-mash", Temp: 152}},
+      {id: "today-boil", name: "Boil", type: "BoilStep", status: "I", props: {Kettle: "recipe-bk"}},
+    ]};
+    await host(today);
+    await wait(async () => (await state()).recipeLinks[dayId]?.recipe?.name === today.basic.name && $("confirm-recipe").hidden,
+      "A recipe loaded before anything happened with the log's recipe was not followed");
+    confirmedId = (await state()).recipeLinks[dayId].entry_id;
+    check(confirmedId !== first && !$("recipe-link-status").textContent.includes("different recipe"),
+      "The recipe loaded after the log started still needed confirming");
+    today.steps[0].status = "A"; await host(today);
+    await wait(() => currentStage() === "mash_start" && $("follow-state").dataset.state === "following",
+      "The recipe loaded after the log started was not followed to its running rest");
+    // A setting changed while it runs, as Brew Day's strike box changes a temperature, leaves it the same recipe.
+    today.steps[0].props.Temp = 154; await host(today);
+    await wait(async () => (await state()).recipe?.steps[0].props.Temp === 154, "The changed setting did not reach the page");
+    check(currentStage() === "mash_start" && $("follow-state").dataset.state === "following" && $("confirm-recipe").hidden &&
+      (await state()).recipeLinks[dayId].entry_id === confirmedId, "A changed setting stopped BrewScribe following the recipe");
+    today.steps[0].status = "D"; today.steps[1].status = "A"; await host(today);
+    await wait(() => currentStage() === "boil" && $("follow-state").dataset.state === "following",
+      "Following did not carry on to the boil after a setting changed");
   } else if (name === "prepare-offline") {
     finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Recipe log did not finish normally");

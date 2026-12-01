@@ -20,9 +20,9 @@ from decimal import Decimal
 from typing import Optional
 
 from .recipe_reference import mash_ph_target
-from .recipes import recipe_definition, step_phase
-from .report_data import sparge_levels
-from .store import SPARGE_WATER, _same_json, superseded_entries
+from .recipes import recipe_identity, step_phase
+from .report_data import logged_recipe, sparge_levels
+from .store import SPARGE_WATER, superseded_entries
 
 # The sparge water's two reminders (native_reminders.py): the HLT's level as the sparge starts, kept until the level
 # after it, which saves the sparge water.
@@ -269,10 +269,15 @@ def suggested_vessel(vessels: list, recipe: dict, stage: str, prompt: Optional[d
     return _named_vessel(vessels, stage)
 
 
-def log_recipe(link: Optional[dict], current: Optional[dict]) -> Optional[dict]:
-    """The recipe BrewScribe's page reads a log's vessels and targets from (recipeForLog in app.js): the one the log
-    confirmed, while it has one, even when CraftBeerPi has since loaded another; else CraftBeerPi's current recipe."""
-    return link["recipe"] if link and link["recipe"] is not None else current
+def log_recipe(link: Optional[dict], current: Optional[dict], entries=()) -> Optional[dict]:
+    """The recipe BrewScribe's page reads a log's vessels and targets from (recipeForLog in app.js): CraftBeerPi's
+    current recipe while it's the one the log follows, with the settings it has now; when CraftBeerPi has since loaded
+    another, the one the log follows as CraftBeerPi last showed it in the log's entries (logged_recipe); and
+    CraftBeerPi's current recipe when the log follows none."""
+    linked = link["recipe"] if link else None
+    if linked is None or current is not None and recipe_identity(current) == recipe_identity(linked):
+        return current
+    return logged_recipe(entries) or linked
 
 
 def recipe_target(kind: str, stage: str, recipe: Optional[dict]):
@@ -284,18 +289,20 @@ def recipe_target(kind: str, stage: str, recipe: Optional[dict]):
     return mash_ph_target(recipe)
 
 
-def reading_context(stage: str, vessels: list, current: dict, link: Optional[dict], prompts: list) -> dict:
+def reading_context(stage: str, vessels: list, current: dict, link: Optional[dict], prompts: list,
+                    entries=()) -> dict:
     """What BrewScribe's page saves a reading in `stage` with, after RECORD on its reminder: the recipe link, the recipe
-    reminder and the vessel, or why it can't tell the vessel; and the log's recipe, which the vessel comes from.
+    reminder and the vessel, or why it can't tell the vessel; and the log's recipe, which the vessel comes from
+    (log_recipe, from the log's entries).
 
-    The page links a reading to the recipe the log follows while CraftBeerPi still has that recipe (restoreDraft and
-    followConfirmedRecipe in app.js). RECORD on the stage the recipe is at keeps the recipe's current step and that
-    step's reminder (openStage, followConfirmedRecipe). On another stage it keeps the current step's reminder when that
-    reminder names the stage, and otherwise takes the recipe's latest reminder for the stage (goToStage, chooseContext).
-    With no recipe to follow, a reading has no recipe reminder.
+    The page links a reading to the recipe the log follows while CraftBeerPi still has that recipe, whatever settings
+    it has now (recipe_identity; restoreDraft and followConfirmedRecipe in app.js). RECORD on the stage the recipe is at
+    keeps the recipe's current step and that step's reminder (openStage, followConfirmedRecipe). On another stage it
+    keeps the current step's reminder when that reminder names the stage, and otherwise takes the recipe's latest
+    reminder for the stage (goToStage, chooseContext). With no recipe to follow, a reading has no recipe reminder.
     """
     linked_recipe = link["recipe"] if link else None
-    following = linked_recipe is not None and _same_json(recipe_definition(linked_recipe), recipe_definition(current))
+    following = linked_recipe is not None and recipe_identity(linked_recipe) == recipe_identity(current)
     prompt = follow_step = None
     if following:
         live = current_recipe_context(current, prompts)
@@ -308,7 +315,7 @@ def reading_context(stage: str, vessels: list, current: dict, link: Optional[dic
                 prompt = shown
             else:
                 prompt = stage_recipe_prompt(current, prompts, stage)
-    recipe = log_recipe(link, current)
+    recipe = log_recipe(link, current, entries)
     vessel, problem = suggested_vessel(vessels, recipe, stage, prompt, follow_step)
     return {
         "recipe_link_id": link["entry_id"] if following else None,

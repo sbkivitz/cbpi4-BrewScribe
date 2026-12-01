@@ -377,8 +377,19 @@ A stage you choose yourself (with Previous, Next, the stage list or a Record
 button) stays open until CraftBeerPi moves to its next step; then BrewScribe
 follows the recipe again. **Follow recipe** goes back at once, and **Pause
 automatic following** stays where you are. Unsaved fields stay with their own
-stage. If CraftBeerPi loads a different recipe, BrewScribe asks you to confirm
-it before following.
+stage.
+
+Changing a step's settings in CraftBeerPi while you brew, such as the strike
+temperature in Brew Day or BrewStart's start time, leaves it the same recipe:
+BrewScribe keeps following it and doesn't ask its reminders again. A recipe
+with another name, or with steps added, removed, renamed or loaded again, is a
+different recipe.
+
+If CraftBeerPi loads a different recipe before anything has happened with the
+one the brew follows (none of its steps has run since the brew started, and
+nothing has been saved against it), BrewScribe follows the new one by itself.
+So you can start the brew day first and load the recipe after. Otherwise
+BrewScribe asks you to confirm the different recipe before following it.
 
 ### Reminders and CraftBeerPi's alarms
 
@@ -1146,7 +1157,9 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   above. A new level replaces the one kept, and sending the same one again is
   safe. A brew that isn't open returns 409 Conflict.
 - `POST /api/days/{day_id}/recipe-link`: confirm the open recipe, or stop
-  following it.
+  following it. The recipe sent must be the one CraftBeerPi has open, though
+  its settings may have changed since (the link keeps them as they are now);
+  another recipe returns 409 Conflict.
 - `GET /api/days/{day_id}/prompts`, `POST /api/days/{day_id}/prompts`: the
   brew's recipe reminders, or dismiss one.
 - `POST /api/days/{day_id}/finish`, `POST /api/days/{day_id}/resume`.

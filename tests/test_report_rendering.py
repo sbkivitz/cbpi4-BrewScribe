@@ -843,16 +843,17 @@ class RecipeTests(SheetTestCase):
         self.assertIn("Volume into the fermenter Planned 20.0 gal", page)
 
     def test_the_planned_mash_ph_is_the_target_of_the_recipe_the_brew_followed_never_the_files(self):
-        def recipe(target):
-            return {"name": RECIPE, "steps": [], **({"reference_values": {"mash_ph_target": target}} if target else {})}
+        def recipe(target, name=RECIPE):
+            return {"name": name, "steps": [], **({"reference_values": {"mash_ph_target": target}} if target else {})}
 
         def cell(file_ph, *events):
             """The sheet's Mash pH cell after "Planned", with the recipe file's MASH/PH (None for none, False for no
-            file at all) and the recipe entries CraftBeerPi and BrewScribe's page made during the brew, in order."""
+            file at all) and the recipe entries CraftBeerPi and BrewScribe's page made during the brew, in order: each
+            (event, target), or (event, target, recipe name) for another recipe."""
             brew = Brew()
-            for seconds, (event, target) in enumerate(events, 1):
-                brew.add("step", {"event": event, "recipe": None if target is False else recipe(target)}, seconds,
-                         "server")
+            for seconds, (event, target, *name) in enumerate(events, 1):
+                brew.add("step", {"event": event, "recipe": None if target is False else recipe(target, *name)},
+                         seconds, "server")
             brew.reading("ph", 5.42, 600, stage="mash_start")
             brew.close(3600)
             mash = b"" if file_ph is None else f"<PH>{file_ph}</PH>".encode()
@@ -864,7 +865,10 @@ class RecipeTests(SheetTestCase):
             ("CraftBeerPi's, whatever the file says", "5.40", "5.2", (followed, 5.4)),
             ("CraftBeerPi's, without one in the file", "5.40", None, (followed, 5.4)),
             ("CraftBeerPi's, with no file", "5.40", False, (followed, 5.4)),
-            ("the followed recipe's, not one loaded later", "5.40", None, (followed, 5.4), (observed, 5.6)),
+            ("the followed recipe's, not another loaded later", "5.40", None, (followed, 5.4),
+             (observed, 5.6, "Another recipe")),
+            ("the followed recipe's as CraftBeerPi last had it, when only its settings changed", "5.30", None,
+             (followed, 5.4), (observed, 5.3), (observed, 5.6, "Another recipe")),
             ("the recipe CraftBeerPi had last, once the brew stopped following one", "5.60", None, (observed, 5.6),
              (followed, 5.4), (removed, False)),
             ("none, though the file has its mash profile's 5.40", "No target", "5.40", (followed, None)),

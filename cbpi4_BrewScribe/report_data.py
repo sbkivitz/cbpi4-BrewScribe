@@ -22,7 +22,7 @@ from typing import Optional
 
 from .beerxml import KILOGRAMS, LITRES, leading, read_recipe, recipe_names
 from .recipe_reference import mash_ph_target
-from .recipes import source_fields
+from .recipes import recipe_identity, source_fields
 from .store import HISTORY_KIND, superseded_entries
 
 # Long quiet stretches are left out of the graphs and drawn hatched. False draws the whole log on one scale.
@@ -246,16 +246,28 @@ def observed_recipe_sources(entries) -> list[dict]:
 
 def logged_recipe(entries) -> Optional[dict]:
     """The CraftBeerPi recipe a brew's targets come from, as BrewScribe's page and Brew Day take it while the brew is
-    open: the recipe the log's latest recipe link confirmed, while it has one, else the latest recipe CraftBeerPi showed
-    the log. None when the log saw no recipe. entries are in the order they were saved."""
-    link = observed = None
+    open (recipeForLog in app.js): while the log has a recipe link, the latest snapshot CraftBeerPi showed the log of
+    that recipe (recipe_identity), with its settings as they were last seen, else the recipe the link confirmed; with
+    no link, the latest recipe CraftBeerPi showed the log. None when the log saw no recipe. entries are in the order
+    they were saved."""
+    link, observed = None, []
     for entry in entries:
         event = entry.data.get("event") if entry.kind == "step" and isinstance(entry.data, dict) else None
         if event in ("recipe_link_confirmed", "recipe_link_removed"):
             link = entry.data.get("recipe")
-        elif event == "recipe_observed":
-            observed = entry.data.get("recipe")
-    return link if isinstance(link, dict) else observed if isinstance(observed, dict) else None
+        elif event == "recipe_observed" and isinstance(entry.data.get("recipe"), dict):
+            observed.append(entry.data["recipe"])
+    if isinstance(link, dict):
+        return next((recipe for recipe in reversed(observed) if _same_recipe(recipe, link)), link)
+    return observed[-1] if observed else None
+
+
+def _same_recipe(first: dict, second: dict) -> bool:
+    """Whether two recipe snapshots are the same recipe (recipe_identity); False for a snapshot that isn't one."""
+    try:
+        return recipe_identity(first) == recipe_identity(second)
+    except (KeyError, TypeError, AttributeError):
+        return False
 
 
 def starting_gravities(measured) -> bool:

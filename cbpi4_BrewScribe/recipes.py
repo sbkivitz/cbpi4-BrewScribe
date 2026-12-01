@@ -83,9 +83,21 @@ def recipe_state(value):
     return json.loads(json.dumps(result, allow_nan=False))
 
 
+def recipe_identity(recipe):
+    """Which recipe a snapshot is, for following it (recipeIdentity in web/recipe.js): its name, and its steps' IDs,
+    names and types in order. Not the steps' settings or states, nor the planned reference values: a strike
+    temperature, a start time or a kettle can change while the recipe is brewed, and it's still the recipe being
+    brewed. LOAD gives every step a new ID, so a recipe loaded again is another recipe."""
+    return {
+        "name": recipe["name"],
+        "steps": [{"id": step["id"], "name": step["name"], "type": step.get("type")} for step in recipe["steps"]],
+    }
+
+
 def recipe_definition(recipe):
-    """What makes two recipe snapshots the same recipe: the name, the steps without their states, and the planned
-    reference values. Not the recipe's own BeerXML file (source_xml, source_xml_recipe): only LOAD changes that, and
+    """Everything a recipe snapshot plans: the name, the steps with their settings but without their states, and the
+    planned reference values. A change in it is recorded when it's seen; only a change in recipe_identity makes it
+    another recipe. Not the recipe's own BeerXML file (source_xml, source_xml_recipe): only LOAD changes that, and
     LOAD gives every step a new ID, so it never tells two recipes apart that the steps don't."""
     result = {
         "name": recipe["name"],

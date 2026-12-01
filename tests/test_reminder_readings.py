@@ -253,9 +253,15 @@ class ReminderReadingTests(unittest.TestCase):
         self.assertEqual(targets(), [None, None])
         day_id = self.start()
         self.assertEqual(targets(), [5.4, 5.4])
-        # CraftBeerPi now has the recipe with another target, so it's another recipe: the log keeps the one it confirmed.
+        # A target changed while the recipe is brewed leaves it the recipe the log follows: the new one shows.
         self.raw["basic"]["brewing_reference"] = {"mash_ph_target": 5.2}
-        self.assertEqual(targets(), [5.4, 5.4])
+        self.service.observe_recipe()
+        self.assertEqual(targets(), [5.2, 5.2])
+        # Another recipe loaded once the brew is under way isn't the log's: it keeps its own, as last seen.
+        self.raw = {"basic": {"name": "Stout", "brewing_reference": {"mash_ph_target": 5.6}},
+                    "steps": [step("stout", "Rest", "MashStep", "I", "mash-id")]}
+        self.service.observe_recipe()
+        self.assertEqual(targets(), [5.2, 5.2])
         # A log that follows no recipe shows CraftBeerPi's target, and none when it's missing or not a number.
         self.service.handle("POST", f"/api/days/{day_id}/finish", {})
         self.start(link=False)
@@ -454,6 +460,13 @@ class ReminderReadingTests(unittest.TestCase):
                                              "measurement_stage": "mash_end"})
         # Early mash is then the recipe's latest reminder for that stage: the rest's.
         self.assertEqual(saved(EARLY, 5.36), {"vessel": "Mash Tun", "vessel_id": "mash-id", "value": 5.36,
+                                              "recipe_link_id": self.link, "recipe_prompt_id": rest,
+                                              "measurement_stage": "mash_start"})
+        # A setting changed while the recipe is brewed (the running mash-out's temperature) leaves it the recipe the
+        # log follows: readings keep its link and reminders.
+        self.raw["steps"][2]["props"]["Temp"] = 170
+        self.service.observe_recipe()
+        self.assertEqual(saved(EARLY, 5.37), {"vessel": "Mash Tun", "vessel_id": "mash-id", "value": 5.37,
                                               "recipe_link_id": self.link, "recipe_prompt_id": rest,
                                               "measurement_stage": "mash_start"})
         # Once CraftBeerPi has another recipe the page stops linking readings to the log's, but its vessel still comes

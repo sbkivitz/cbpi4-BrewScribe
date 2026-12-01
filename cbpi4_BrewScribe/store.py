@@ -13,7 +13,7 @@ from typing import Callable, Iterable, Optional
 from uuid import UUID, uuid4
 
 from .clocks import ClockReading, ClockSource, normalize_instant, validate_clock_context
-from .recipes import checkpoint, recipe_definition
+from .recipes import checkpoint, recipe_definition, recipe_identity
 
 
 class ConflictError(ValueError):
@@ -119,6 +119,20 @@ def _same_json(left, right):
             and all(_same_json(first, second) for first, second in zip(left, right))
         )
     return left == right
+
+
+def _another_recipe(data):
+    """Whether a step entry's data marks where another recipe began in a log: a recipe observed, other than the same
+    recipe seen again with changed settings."""
+    return data.get("event") == "recipe_observed" and not data.get("settings_changed")
+
+
+def _same_identifier(value, identifier: str) -> bool:
+    """Whether value, as an entry may hold it (any case, braces), is the UUID identifier."""
+    try:
+        return _identifier(value) == identifier
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -849,9 +863,9 @@ class BrewDayStore:
                 raise ConflictError("A recipe link entry ID was reused for another day or entry kind")
             saved = json.loads(previous["data"])["recipe"]
             if (saved is None) != (recipe is None) or (
-                saved is not None and not _same_json(recipe_definition(saved), recipe_definition(recipe))
+                saved is not None and recipe_identity(saved) != recipe_identity(recipe)
             ):
-                raise ConflictError("A recipe link entry ID was reused with different intent or recipe definition")
+                raise ConflictError("A recipe link entry ID was reused with different intent or another recipe")
             return {"day": self._day(self._require_day(db, day_id)), "recipe_link": self._recipe_link_receipt(previous)}
         if self._require_day(db, day_id)["status"] == "finished":
             raise ConflictError("A finished brew log cannot confirm or remove a new recipe link")
@@ -977,7 +991,10 @@ class BrewDayStore:
             }
 
     def observe_recipe(self, recipe: dict, *, native_observation=None):
-        """Atomically save observed states, activity, and shared checkpoints."""
+        """Atomically save observed states, activity, and shared checkpoints. A recipe whose settings changed but not
+        its steps (recipe_identity) is the same recipe: the change is recorded, marked settings_changed, and its steps'
+        states carry on. Another recipe seen while nothing has happened with the one the log follows is followed in
+        its place (_follow_unstarted)."""
         encoded = _json_object(recipe)
         reading = self.time_source.capture()
         with self._connection(write=True) as db:
@@ -989,7 +1006,8 @@ class BrewDayStore:
             if saved is not None and saved["snapshot"] == encoded:
                 return day_id
             previous = json.loads(saved["snapshot"]) if saved is not None else None
-            same_recipe = previous is not None and recipe_definition(previous) == recipe_definition(recipe)
+            same_recipe = previous is not None and recipe_identity(previous) == recipe_identity(recipe)
+            same_plan = same_recipe and recipe_definition(previous) == recipe_definition(recipe)
             old_steps = {step["id"]: step for step in previous["steps"]} if same_recipe else {}
             reading = self._record_clock(db, reading)
 
@@ -1023,7 +1041,7 @@ class BrewDayStore:
                                 observed.get("step", {}).get("id") == prompt["step_id"]
                                 and observed["step"].get("status") == "I"
                             )
-                            if observed.get("event") == "recipe_observed" or reset:
+                            if _another_recipe(observed) or reset:
                                 baseline = row["sequence"]
                                 break
                         earlier = [
@@ -1043,11 +1061,13 @@ class BrewDayStore:
                         (entry.entry_id, day_id, _json_object(prompt)),
                     )
 
-            if not same_recipe and (recipe["steps"] or recipe["name"] or previous is not None):
+            if not same_plan and (recipe["steps"] or recipe["name"] or previous is not None):
                 record({
-                    "event": "recipe_observed", "recipe": recipe,
+                    "event": "recipe_observed", "recipe": recipe, **({"settings_changed": True} if same_recipe else {}),
                     "timing_note": "State observed by BrewScribe, not a reconstruction of earlier transitions.",
                 })
+                if not same_recipe:
+                    self._follow_unstarted(db, day_id, recipe, reading)
             for step in recipe["steps"]:
                 old = old_steps.get(step["id"])
                 if old is not None and old["status"] == step["status"]:
@@ -1072,6 +1092,37 @@ class BrewDayStore:
             )
             return day_id
 
+    def _follow_unstarted(self, db, day_id, recipe, reading):
+        """Link the log to `recipe`, newly seen, when the recipe the log follows is another one and nothing has
+        happened with it in this log: none of its steps was under way when it was linked (all waiting, or all done
+        before the log), none has moved on since, and no entry names the link. That's a recipe loaded after the log
+        started, as when the brewer starts the log first. The link is marked automatic. A log with no link, or one the
+        brewer unlinked, is left as it is, as is a recipe with no steps."""
+        link = self._latest_recipe_link(db, day_id)
+        if link is None or link["recipe"] is None or not recipe["steps"]:
+            return
+        linked = link["recipe"]
+        if recipe_identity(linked) == recipe_identity(recipe):
+            return
+        statuses = {step["status"] for step in linked["steps"]}
+        if statuses - {"I"} and statuses != {"D"}:
+            return
+        ids = {step["id"] for step in linked["steps"]}
+        for row in db.execute("SELECT kind, data FROM entries WHERE day_id=? AND sequence>?",
+                              (day_id, link["sequence"])):
+            data = json.loads(row["data"])
+            if _same_identifier(data.get("recipe_link_id"), link["entry_id"]):
+                return
+            step = data.get("step") if data.get("event") == "step_state_observed" else None
+            if row["kind"] == "step" and isinstance(step, dict) and step.get("id") in ids and step.get("status") != "I":
+                return
+        self._insert_entry(
+            db, day_id, Entry(
+                str(uuid4()), "step", reading.wall_time, "server",
+                {"event": "recipe_link_confirmed", "recipe": recipe, "automatic": True}, reading.context(),
+            ), reading, source_clock_trusted=True,
+        )
+
     @staticmethod
     def _recipe_prompts(db, day_id):
         manual = [
@@ -1092,7 +1143,7 @@ class BrewDayStore:
         boundaries = [
             row["sequence"] for row in db.execute(
                 "SELECT sequence, data FROM entries WHERE day_id=? AND kind='step' ORDER BY sequence", (day_id,),
-            ) if json.loads(row["data"]).get("event") == "recipe_observed"
+            ) if _another_recipe(json.loads(row["data"]))
         ]
         prompts, latest = [], {}
         boundary = 0

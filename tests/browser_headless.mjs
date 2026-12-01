@@ -481,7 +481,7 @@ try {
     await call("Page.navigate", {url: origin + "/"});
     await waitFor('document.getElementById("status")?.textContent.startsWith("BrewScribe server: connected.")', "Hop-plan app did not load");
     let result;
-    for (const name of ["recipe-plan", "draft-and-whirlpool", "new-definition"]) {
+    for (const name of ["recipe-plan", "draft-and-whirlpool", "changed-plan"]) {
       result = await evaluate(`(async()=>{const suite=await import("/__tests__/hops.js");return suite.runHopCase(${JSON.stringify(name)});})()`);
       await evaluate('document.getElementById("hops-area").scrollIntoView({block:"start"});true');
       await shot(`recipe-hops-${name}`);
@@ -715,7 +715,7 @@ try {
       return views;
     };
     let spargeViews;
-    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "sparge-held", "prepare-offline"]) {
+    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "sparge-held", "loaded-after-start", "prepare-offline"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/recipe.js");return suite.runRecipeCase(${JSON.stringify(name)});})()`);
       await shot(`recipe-${name}`);
       if (name === "sparge-held") spargeViews = await spargeLayouts();

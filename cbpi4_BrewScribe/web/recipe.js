@@ -1,23 +1,15 @@
 import {parseQuantity, QuantityError} from "./math.js";
 
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
-  }
-  return value;
-}
-
+/* Which recipe this is, for following it (recipe_identity in recipes.py): its name, and its steps' IDs, names and types
+   in order. Not the steps' settings or states, nor the planned reference values: a strike temperature, a start time or
+   a kettle can change while the recipe is brewed, and it's still the recipe being brewed. LOAD gives every step a new
+   ID, so a recipe loaded again is another recipe. */
 export function recipeIdentity(recipe) {
   if (!recipe || !Array.isArray(recipe.steps)) return "";
-  const definition = {
+  return JSON.stringify({
     name: recipe.name || "",
-    steps: recipe.steps.map(({id, name, type, props}) => ({id, name, type: type ?? null, props: props || {}})),
-  };
-  for (const key of ["reference_values", "reference_input"]) {
-    if (recipe[key] !== undefined) definition[key] = recipe[key];
-  }
-  return JSON.stringify(canonical(definition));
+    steps: recipe.steps.map(({id, name, type}) => ({id, name, type: type ?? null})),
+  });
 }
 
 export function availableRecipe(recipe) {

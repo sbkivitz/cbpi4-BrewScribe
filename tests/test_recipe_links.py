@@ -194,13 +194,17 @@ class RecipeLinkTests(unittest.TestCase):
         self.assert_api_error(409, self.intent(), service=restarted)
         self.assert_api_error(409, {"entry_id": str(uuid4()), "recipe": None}, service=restarted)
 
-    def test_reused_id_conflicts_for_changed_definition_intent_other_day_and_other_kind(self):
+    def test_reused_id_conflicts_for_another_recipe_intent_other_day_and_other_kind(self):
         body = self.intent()
-        self.confirm(body)
+        receipt = self.confirm(body)["recipe_link"]
         self.assert_api_error(409, {**body, "recipe": None})
+        # The same recipe with a setting changed since is the same confirmation sent again, not another one
         changed = copy.deepcopy(body)
         changed["recipe"]["steps"][0]["props"]["Temp"] = 68
-        self.assert_api_error(409, changed)
+        self.assertEqual(self.confirm(changed)["recipe_link"], receipt)
+        renamed = copy.deepcopy(body)
+        renamed["recipe"]["steps"][0]["name"] = "Another mash"
+        self.assert_api_error(409, renamed)
         manual = self.manual()
         self.service.handle("POST", self.target + "/entries", {"entries": [manual]})
         self.assert_api_error(409, {**body, "entry_id": manual["entry_id"]})
@@ -211,22 +215,94 @@ class RecipeLinkTests(unittest.TestCase):
         self.assert_api_error(409, body, target=f"/api/days/{second.day_id}/recipe-link")
         self.assertEqual(self.host.call_count, 1)
 
-    def test_stale_definition_returns_409_without_saving_or_observing_it(self):
+    def test_another_recipe_returns_409_without_saving_but_a_changed_setting_links_the_recipe_as_it_is_now(self):
         body = self.intent()
         before = self.store.snapshot(self.day.day_id)
+        self.raw["basic"]["name"] = "Another recipe"
+        self.assert_api_error(409, body)
+        self.raw = host_recipe()
+        self.raw["steps"].append({"id": "chill", "name": "Chill", "type": "CooldownStep", "status": "I", "props": {}})
+        self.assert_api_error(409, body)
+        self.assertEqual(self.store.snapshot(self.day.day_id), before)
+        # A temperature or a planned amount changed since the page read the recipe leaves it the same recipe
+        self.raw = host_recipe()
         self.raw["steps"][0]["props"]["Temp"] = 68
-        self.assert_api_error(409, body)
-        self.assertEqual(self.store.snapshot(self.day.day_id), before)
-        self.raw = host_recipe()
-        self.raw["steps"][0]["props"]["Temp"] = True
-        expected = copy.deepcopy(body)
-        expected["recipe"]["steps"][0]["props"]["Temp"] = 1
-        self.assert_api_error(409, expected)
-        self.assertEqual(self.store.snapshot(self.day.day_id), before)
-        self.raw = host_recipe()
         self.raw["basic"]["brewing_reference"]["grist"]["value"] = 6
-        self.assert_api_error(409, body)
-        self.assertEqual(self.store.snapshot(self.day.day_id), before)
+        self.assertEqual(self.confirm(body)["recipe_link"]["recipe"], recipe_state(self.raw))
+
+    def new_day(self):
+        self.store.finish_day(self.day.day_id)
+        self.day = self.store.start_day()
+        self.target = f"/api/days/{self.day.day_id}"
+
+    @staticmethod
+    def loaded(name, statuses):
+        """CraftBeerPi's recipe after LOAD of `name`: steps with new IDs, one for each state in statuses."""
+        return {"basic": {"name": name}, "steps": [
+            {"id": uuid4().hex[:22], "name": f"Rest {number}", "type": "MashStep", "status": status,
+             "props": {"Kettle": "mash-id", "Temp": 67}} for number, status in enumerate(statuses, 1)]}
+
+    def link_then_load(self, statuses, before_load=None, loaded="II"):
+        """A new log linked to CraftBeerPi's recipe, its steps in the states given; before_load(link) for what happens
+        next; then another recipe loaded, its steps in the states `loaded`. Returns the link the log was given, and
+        the one it has once BrewScribe has seen the other recipe."""
+        self.new_day()
+        self.raw = self.loaded("Old recipe", statuses)
+        link = self.confirm()["recipe_link"]
+        self.service.observe_recipe()
+        if before_load is not None:
+            before_load(link)
+        self.raw = self.loaded("New recipe", loaded)
+        self.service.observe_recipe()
+        return link, self.service.handle("GET", self.target)[1]["recipe_link"]
+
+    def test_a_recipe_loaded_before_anything_happened_with_the_followed_one_is_followed_in_its_place(self):
+        # The log started first, linked to what CraftBeerPi had: steps waiting, or all done before the log
+        for statuses in ("II", "DD"):
+            with self.subTest(statuses=statuses):
+                link, followed = self.link_then_load(statuses)
+                self.assertNotEqual(followed["entry_id"], link["entry_id"])
+                self.assertGreater(followed["sequence"], link["sequence"])
+                self.assertEqual(followed["recipe"], recipe_state(self.raw))
+                entry = next(item for item in self.store.entries(self.day.day_id)
+                             if item.entry_id == followed["entry_id"])
+                self.assertEqual(entry.data, {"event": "recipe_link_confirmed", "recipe": recipe_state(self.raw),
+                                              "automatic": True})
+        # A reading names the new link, and the report says why the brew follows it
+        self.service.handle("POST", self.target + "/entries", {"entries": [self.manual(link_id=followed["entry_id"])]})
+        self.store.finish_day(self.day.day_id)
+        with zipfile.ZipFile(self.service.summaries.download(self.day.day_id).path) as bundle:
+            shown = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", bundle.read("summary.html").decode()))
+        self.assertIn("Following recipe: Old recipe", shown)
+        self.assertIn("Following recipe: New recipe, loaded before any step had run", shown)
+
+    def test_a_recipe_loaded_once_something_happened_with_the_followed_one_waits_for_the_brewer(self):
+        def step_ran(link):
+            self.raw["steps"][0]["status"] = "A"
+            self.service.observe_recipe()
+
+        def reading(link):
+            entry = self.manual(link_id=link["entry_id"].upper())
+            self.service.handle("POST", self.target + "/entries", {"entries": [entry]})
+
+        def unlinked(link):
+            self.confirm({"entry_id": str(uuid4()), "recipe": None})
+
+        for case, statuses, before_load, loaded in (
+            ("a step ran while the log watched", "II", step_ran, "II"),
+            ("part done when linked", "DI", None, "II"),
+            ("running when linked", "AI", None, "II"),
+            ("a reading names the link", "II", reading, "II"),
+            ("the brewer unlinked it", "II", unlinked, "II"),
+            ("the recipe loaded has no steps", "II", None, ""),
+        ):
+            with self.subTest(case=case):
+                link, now = self.link_then_load(statuses, before_load, loaded)
+                if before_load is unlinked:
+                    self.assertIsNone(now["recipe"])
+                else:
+                    self.assertEqual(now["entry_id"], link["entry_id"])
+                self.assertFalse(any(entry.data.get("automatic") for entry in self.store.entries(self.day.day_id)))
 
     def test_new_confirmation_needs_host_and_rejects_empty_or_malformed_host(self):
         body = self.intent()

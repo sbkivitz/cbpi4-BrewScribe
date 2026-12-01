@@ -7,7 +7,7 @@ import logging
 import math
 from uuid import UUID, uuid4
 
-from .recipes import recipe_definition, recipe_state, step_phase
+from .recipes import recipe_identity, recipe_state, step_phase
 from .summary import _atomic_json
 
 logger = logging.getLogger(__name__)
@@ -299,7 +299,8 @@ class NativeReminders:
             if mash_run_id is not None and (not isinstance(mash_run_id, str) or not mash_run_id or len(mash_run_id) > 128):
                 raise ValueError("Invalid native mash-in run identity")
             recipe = recipe_state({"basic": snapshot["basic"], "steps": snapshot["steps"]})
-            profile = hashlib.sha256(json.dumps(recipe_definition(recipe), sort_keys=True).encode()).hexdigest()
+            # A setting changed while the recipe is brewed leaves it the same recipe: what was answered stays so.
+            profile = hashlib.sha256(json.dumps(recipe_identity(recipe), sort_keys=True).encode()).hexdigest()
             statuses = {step["id"]: step["status"] for step in recipe["steps"]}
             all_initial = bool(statuses) and all(status == "I" for status in statuses.values())
             was_used = self.state and any(status != "I" for status in self.state["statuses"].values())

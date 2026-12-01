@@ -257,6 +257,35 @@ class RecipeTests(unittest.TestCase):
         self.observe()
         self.assertEqual(self.store.recipe_prompts(self.day.day_id)[0]["measurement_stage"], "strike_water")
 
+    def test_a_setting_changed_while_a_step_runs_is_recorded_without_asking_anything_again(self):
+        self.raw["steps"] = [
+            {"id": "start", "name": "BrewStart", "type": "BrewStart", "status": "A",
+             "props": {"Ready_Temp": 165, "StartTime": "11:00"}},
+            {"id": "mash", "name": "Mash", "type": "MashStep", "status": "I", "props": {"Kettle": "mash"}},
+        ]
+        self.observe()
+        events = self.step_events()
+        # As Brew Day's strike box and BrewStart's start time change them while BrewStart heats the HLT
+        self.raw["steps"][0]["props"].update(Ready_Temp=167.5, StartTime="10:45")
+        self.observe()
+        added = self.step_events()[len(events):]
+        self.assertEqual([(entry.data["event"], entry.data.get("settings_changed")) for entry in added],
+                         [("recipe_observed", True)])
+        self.assertEqual(added[0].data["recipe"]["steps"][0]["props"]["Ready_Temp"], 167.5)
+        # The strike water asked as it heated isn't asked again when it's done
+        self.raw["steps"][0]["status"] = "D"
+        self.observe()
+        asked = [(prompt["step_id"], prompt["phase"]) for prompt in self.store.recipe_prompts(self.day.day_id)]
+        self.assertEqual(asked, [("start", "A")])
+        self.assertEqual(self.step_events()[-1].data["previous_status"], "A")
+        # A reset and START ask again, in place of the unanswered question from before the setting changed
+        for status in ("I", "A"):
+            self.raw["steps"][0]["status"] = status
+            self.observe()
+        prompts = self.store.recipe_prompts(self.day.day_id)
+        self.assertEqual(len(prompts), 2)
+        self.assertEqual(prompts[0]["superseded_by"], prompts[1]["prompt_id"])
+
     def test_reset_heat_cycle_does_not_borrow_an_earlier_active_reminder(self):
         self.raw["steps"][0]["type"] = "HeatStep"
         self.raw["steps"][1]["type"] = "MashStep"

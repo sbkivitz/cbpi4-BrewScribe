@@ -1977,10 +1977,13 @@ class Page:
                 return esc(f"{label}{text(step.get('name'))} {STEP_WORDS.get(step.get('status'), 'changed')}")
             if event == "recipe_link_confirmed":
                 recipe = data.get("recipe") if isinstance(data.get("recipe"), dict) else {}
-                return esc(f"Following recipe: {text(recipe.get('name')) or 'Unnamed recipe'}")
+                why = ", loaded before any step had run" if data.get("automatic") is True else ""
+                return esc(f"Following recipe: {text(recipe.get('name')) or 'Unnamed recipe'}{why}")
             if event == "recipe_link_removed":
                 name = text(data.get("recipe_name"))
                 return esc(f"Stopped following {name}" if name else "Stopped following the recipe")
+            if event == "recipe_observed" and data.get("settings_changed") is True:
+                return "Recipe settings changed in CraftBeerPi"
             return {
                 "recipe_observed": "Recipe read from CraftBeerPi", "recipe_complete_observed": "Recipe finished",
                 "checkpoint_dismissal_received": "Reminder dismissed",

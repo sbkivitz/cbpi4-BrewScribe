@@ -135,8 +135,11 @@ recognition heuristics above.
   that, following the recipe's steps is the normal way of working, not
   something to confirm reminder by reminder.
 - Manual stage choices, unfinished samples and explicit vessel choices stay
-  under the brewer's control. A changed recipe needs a new confirmation, and
-  several active steps are explained rather than guessed.
+  under the brewer's control. Settings changed during the brew leave it the
+  same recipe. A different recipe needs a new confirmation once a step of the
+  followed one has run or a reading names it; before that, the page follows
+  the newly loaded recipe and says so. Several active steps are explained
+  rather than guessed.
 - Reminders come from CraftBeerPi, timed on its brewing clock. Acknowledging
   one is not a reading and never operates equipment.
 - The page always says whether it is following the recipe, in words.
