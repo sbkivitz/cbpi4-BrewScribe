@@ -14,7 +14,7 @@ Everything it saves stays on the machine that runs CraftBeerPi, and it needs no
 internet connection.
 
 BrewScribe is pre-release software. This README describes version
-`0.1.0.dev61`; the badge at the top of BrewScribe's page shows the
+`0.1.0.dev62`; the badge at the top of BrewScribe's page shows the
 version you have installed.
 
 ## Features
