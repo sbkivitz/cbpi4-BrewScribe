@@ -246,37 +246,34 @@ function keptLevelShown() {
   return box.dataset.kept !== undefined && box.value === box.dataset.kept;
 }
 // What's typed in a box in this tab: the Before box showing the kept level holds nothing typed, nor the SG box holding
-// only the "1.0" it was given (sgStartOnly).
+// "1.0" alone (sgStartOnly).
 function typedValue(id) {
   return (id === "level-before" && keptLevelShown()) || sgStartOnly($(id)) ? "" : $(id).value;
 }
 /* An SG always starts "1.0", so the SG box, empty with no gravity typed in any scale, gets "1.0" as the cursor goes in,
-   and the brewer types the rest: "40" for 1.040. Until something more is typed it isn't a reading, and it goes again as
-   the cursor leaves. A figure typed in full anyway ("1.040") takes the place of the "1.0" once its point is typed.
-   sgStarted is the box given "1.0", and what's been typed in it since (null once it's edited some other way). */
+   and the brewer types the rest: "40" for 1.040. "1.0" alone in the SG box is no reading however it got there (given,
+   deleted back to or typed), and the cursor leaving empties it; "1.000" typed in full is a reading. The browser does
+   the typing, selections included. BrewScribe steps in only where a number box can't do what's meant: the beforeinput
+   and input listeners on the gravity boxes, below. */
 const SG_START = "1.0";
-let sgStarted;
+// The SG box and the digit just put after its "1.0": a point typed next is the point of a figure typed in full.
+let sgPoint;
+const gravityBoxes = () => [$("gravity"), ...gravityEquivalentIds.map(id => $(id))];
+function isSgBox(input) {
+  if (input?.id === "gravity") return $("scale").value === "sg";
+  return gravityEquivalentIds.includes(input?.id) && input.dataset.scale === "sg";
+}
 function sgBox() {
-  return [$("gravity"), ...gravityEquivalentIds.map(id => $(id))]
-    .find(input => (input.id === "gravity" ? $("scale").value : input.dataset.scale) === "sg");
+  return gravityBoxes().find(isSgBox);
 }
 function sgStartOnly(input) {
-  return !!input && sgStarted?.input === input && sgStarted.typed === "" && input.value === SG_START;
-}
-/* The SG box's text for what's typed after its "1.0": the rest of the figure ("40" gives 1.040), or, once a point is
-   typed, the whole figure in its place ("1.040"). A number box can't show a figure ending in its point, so "1." shows
-   "1" until the next digit. */
-function sgText(typed) {
-  if (!typed.includes(".")) return SG_START + typed;
-  return typed.endsWith(".") ? typed.slice(0, -1) : typed;
+  return !!input && input.value === SG_START && isSgBox(input);
 }
 // Gives the SG box its "1.0" while the cursor is in it and no gravity is typed in any scale.
 function startSg(input) {
-  const boxes = [$("gravity"), ...gravityEquivalentIds.map(id => $(id))];
-  if (!input || input !== sgBox() || document.activeElement !== input || !canRecord || saving ||
-      boxes.some(box => box.value || box.validity.badInput)) return;
+  if (!isSgBox(input) || document.activeElement !== input || !canRecord || saving ||
+      gravityBoxes().some(box => box.value || box.validity.badInput)) return;
   input.value = SG_START;
-  sgStarted = {input, typed: ""};
   // A click, tap or Tab can leave the cursor before the "1.0", or select it: putting it in again puts the cursor after.
   const toEnd = () => {
     if (sgStartOnly(input) && document.activeElement === input) { input.value = ""; input.value = SG_START; }
@@ -1550,7 +1547,7 @@ function enterEquivalentGravity(input) {
 function syncReadingControls() {
   for (const [id, control] of readingControls) {
     const config = readingRange(id), input = $(id);
-    // The SG box's "1.0", with nothing more typed, is no reading yet.
+    // "1.0" alone in the SG box is no reading.
     const value = sgStartOnly(input) ? "" : input.value;
     const entered = value !== "" || input.validity.badInput, number = Number(value);
     if (control.unit && control.unit !== config.label) {
@@ -4370,39 +4367,44 @@ $("level-before").addEventListener("blur", () => {
 for (const id of ["ph-temperature-unit", "gravity-temperature-unit"]) $(id).addEventListener("change", syncReadingControls);
 for (const id of gravityEquivalentIds) $(id).addEventListener("input", () => enterEquivalentGravity($(id)));
 $("gravity-scale-fields").addEventListener("focusin", event => startSg(event.target));
+// The cursor leaving the SG box empties "1.0" alone, however it got there.
 $("gravity-scale-fields").addEventListener("focusout", event => {
-  if (sgStarted?.input !== event.target) return;
-  const untouched = sgStartOnly(event.target);
-  sgStarted = undefined;
-  if (untouched) {
-    event.target.value = "";
-    syncGravityScales();
-  }
-});
-// Before the boxes' own listeners, so they see the figure meant. While the box holds the "1.0" and what's typed after it,
-// BrewScribe puts each digit or point in itself (sgText): wherever the cursor is, and though the browser takes no second
-// point in a number box.
-$("gravity-scale-fields").addEventListener("beforeinput", event => {
-  const started = sgStarted, input = event.target;
-  if (started?.input !== input || started.typed === null || event.inputType !== "insertText" ||
-      !/^[0-9.]+$/.test(event.data || "") || !event.cancelable) return;
-  event.preventDefault();
-  if (event.data.includes(".") && started.typed.includes(".") || (event.data.match(/\./g) || []).length > 1) return;
-  started.typed += event.data;
-  input.value = sgText(started.typed);
-  input.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText", data: event.data}));
-}, true);
-// Edited some other way (deleted, pasted), what's in the box is the brewer's own; deleted back to "1.0", it's untouched.
-$("gravity-scale-fields").addEventListener("input", event => {
-  const started = sgStarted;
-  if (started?.input !== event.target || !event.isTrusted) return;
-  started.typed = event.target.value === SG_START ? "" : null;
-}, true);
-// A figure pasted into the "1.0" takes its place.
-$("gravity-scale-fields").addEventListener("paste", event => {
+  if (sgPoint?.input === event.target) sgPoint = undefined;
   if (!sgStartOnly(event.target)) return;
   event.target.value = "";
-  sgStarted.typed = null;
+  syncGravityScales();
+});
+/* Before the boxes' own listeners, so they see the figure meant. Digits typed into "1.0" alone go after it, wherever
+   the cursor is and whatever is selected ("52" gives 1.052), and a figure arriving whole takes its place. A point typed
+   straight after the first digit is the point of a figure typed in full ("1.052", "0.998"): the box is put back to that
+   digit for the browser to add the point, as a number box refuses a second one. */
+$("gravity-scale-fields").addEventListener("beforeinput", event => {
+  const input = event.target, data = event.data || "", point = sgPoint?.input === input && sgPoint;
+  sgPoint = undefined;
+  if (!isSgBox(input) || event.inputType !== "insertText" || !event.cancelable) return;
+  if (point && data === ".") {
+    input.value = point.digit;
+    return;
+  }
+  if (input.value !== SG_START || !/^(\d+|\d*\.\d+)$/.test(data)) return;
+  event.preventDefault();
+  input.value = data.includes(".") ? data : SG_START + data;
+  if (/^\d$/.test(data)) sgPoint = {input, digit: data};
+  input.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText", data}));
+}, true);
+// Digits typed into the empty SG box, or over everything in it, are what comes after "1.0": select all and type "52"
+// for 1.052. Any other edit, a partial selection replaced included, is the browser's alone.
+$("gravity-scale-fields").addEventListener("input", event => {
+  const input = event.target;
+  if (!event.isTrusted || !isSgBox(input)) return;
+  sgPoint = undefined;
+  if (event.inputType !== "insertText" || !/^\d+$/.test(input.value) || input.value !== event.data) return;
+  input.value = SG_START + event.data;
+  if (/^\d$/.test(event.data)) sgPoint = {input, digit: event.data};
+}, true);
+// A figure pasted into "1.0" alone takes its place.
+$("gravity-scale-fields").addEventListener("paste", event => {
+  if (sgStartOnly(event.target)) event.target.value = "";
 });
 for (const event of ["input", "change"]) {
   $("recording-fields").addEventListener(event, event => {

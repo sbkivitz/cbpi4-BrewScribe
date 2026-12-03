@@ -283,6 +283,63 @@ try {
     seen = await gravityState(sg.id);
     check(seen.sg === "1.067" && seen.boxes.every(Boolean), `1.067 typed in full after the 1.0 didn't stay 1.067: ${JSON.stringify(seen)}`);
     await leave(sg.id);
+    // The keyboard's own keys: a selection, whole or part, is replaced; "1.0" alone is no reading however it got there
+    // and leaving empties it; a figure typed in full keeps its point, so 1.000 and 0.998 can be typed.
+    const press = async (key, modifiers = 0) => {
+      const [code, keyCode] = {a: ["KeyA", 65], ArrowLeft: ["ArrowLeft", 37], Backspace: ["Backspace", 8]}[key];
+      await call("Input.dispatchKeyEvent", {type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers});
+      await call("Input.dispatchKeyEvent", {type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers});
+    };
+    const keyIn = async text => {
+      for (const character of text) {
+        const code = character === "." ? "Period" : "Digit" + character, keyCode = character === "." ? 190 : 48 + Number(character);
+        await call("Input.dispatchKeyEvent", {type: "keyDown", key: character, code, windowsVirtualKeyCode: keyCode, text: character, unmodifiedText: character});
+        await call("Input.dispatchKeyEvent", {type: "keyUp", key: character, code, windowsVirtualKeyCode: keyCode});
+      }
+    };
+    const selectAll = () => press("a", 2);
+    const typed = async (expected, problem) => {
+      const state = await gravityState(sg.id);
+      check(state.sg === expected && state.boxes.every(Boolean) && !state.unentered, `${problem}: ${JSON.stringify(state)}`);
+    };
+    const notReading = async problem => {
+      const state = await gravityState(sg.id);
+      check(state.boxes.join() === "1.0,," && state.unentered && state.status.startsWith("SG starts at 1.0"),
+        `${problem}: ${JSON.stringify(state)}`);
+    };
+    await startsAt1(sg, "The SG box didn't start with 1.0 for the keyboard checks");
+    await keyIn("40");
+    await typed("1.040", "Keys 4 and 0 after the 1.0 didn't give 1.040");
+    await selectAll();
+    await keyIn("1.052");
+    await typed("1.052", "1.052 typed over all of 1.040 didn't replace it");
+    await press("ArrowLeft", 8);
+    await press("ArrowLeft", 8);
+    await keyIn("40");
+    await typed("1.040", "40 typed over the 52 selected in 1.052 didn't replace it");
+    await selectAll();
+    await keyIn("52");
+    await typed("1.052", "52 typed over all of 1.040 didn't give 1.052");
+    await press("Backspace");
+    await press("Backspace");
+    await notReading("1.052 deleted back to 1.0 was taken for a reading");
+    await keyIn("52");
+    await typed("1.052", "52 typed after 1.052 was deleted back to 1.0 didn't give 1.052");
+    await selectAll();
+    await keyIn("1.0");
+    await notReading("1.0 typed in full was taken for a reading");
+    await tab();
+    await waitFor(`document.activeElement?.id!==${JSON.stringify(sg.id)}`, "Tab didn't leave the SG box holding 1.0 typed");
+    seen = await gravityState(sg.id);
+    check(seen.boxes.every(box => !box) && seen.status.startsWith("Enter SG"), `Leaving 1.0 typed in full left it behind: ${JSON.stringify(seen)}`);
+    await startsAt1(sg, "The SG box didn't start with 1.0 for 1.000 typed in full");
+    await keyIn("1.000");
+    await typed("1.000", "1.000 typed in full after the 1.0 wasn't the reading 1.000");
+    check((await gravityState(sg.id)).status.includes("1.000 SG"), "1.000 typed in full isn't the gravity entered");
+    await selectAll();
+    await keyIn("0.998");
+    check((await gravityState(sg.id)).sg === "0.998", "0.998 typed over all of 1.000 didn't give 0.998");
+    await leave(sg.id);
     sg = await sgBox("brix");
     await startsAt1(sg, "The linked SG box didn't start with 1.0");
     await redraw();
@@ -291,6 +348,11 @@ try {
     seen = await gravityState(sg.id);
     check(seen.sg === "1.052" && Number(seen.boxes[1]) > 12 && Number(seen.boxes[1]) < 14,
       `Typing 52 in the linked SG box didn't give 1.052 SG and its Brix: ${JSON.stringify(seen)}`);
+    await selectAll();
+    await keyIn("48");
+    seen = await gravityState(sg.id);
+    check(seen.sg === "1.048" && Number(seen.boxes[1]) > 11 && Number(seen.boxes[1]) < 12.5,
+      `48 typed over all of the linked SG box's 1.052 didn't give 1.048 SG and its Brix: ${JSON.stringify(seen)}`);
     await leave(sg.id);
     seen = await gravityState(sg.id);
     check(seen.boxes.every(box => !box), `The SG checks left a gravity behind: ${JSON.stringify(seen)}`);
