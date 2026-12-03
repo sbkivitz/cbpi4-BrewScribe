@@ -245,9 +245,45 @@ function keptLevelShown() {
   const box = $("level-before");
   return box.dataset.kept !== undefined && box.value === box.dataset.kept;
 }
-// What's typed in a box in this tab: the Before box showing the kept level holds nothing typed.
+// What's typed in a box in this tab: the Before box showing the kept level holds nothing typed, nor the SG box holding
+// only the "1.0" it was given (sgStartOnly).
 function typedValue(id) {
-  return id === "level-before" && keptLevelShown() ? "" : $(id).value;
+  return (id === "level-before" && keptLevelShown()) || sgStartOnly($(id)) ? "" : $(id).value;
+}
+/* An SG always starts "1.0", so the SG box, empty with no gravity typed in any scale, gets "1.0" as the cursor goes in,
+   and the brewer types the rest: "40" for 1.040. Until something more is typed it isn't a reading, and it goes again as
+   the cursor leaves. A figure typed in full anyway ("1.040") takes the place of the "1.0" once its point is typed.
+   sgStarted is the box given "1.0", and what's been typed in it since (null once it's edited some other way). */
+const SG_START = "1.0";
+let sgStarted;
+function sgBox() {
+  return [$("gravity"), ...gravityEquivalentIds.map(id => $(id))]
+    .find(input => (input.id === "gravity" ? $("scale").value : input.dataset.scale) === "sg");
+}
+function sgStartOnly(input) {
+  return !!input && sgStarted?.input === input && sgStarted.typed === "" && input.value === SG_START;
+}
+/* The SG box's text for what's typed after its "1.0": the rest of the figure ("40" gives 1.040), or, once a point is
+   typed, the whole figure in its place ("1.040"). A number box can't show a figure ending in its point, so "1." shows
+   "1" until the next digit. */
+function sgText(typed) {
+  if (!typed.includes(".")) return SG_START + typed;
+  return typed.endsWith(".") ? typed.slice(0, -1) : typed;
+}
+// Gives the SG box its "1.0" while the cursor is in it and no gravity is typed in any scale.
+function startSg(input) {
+  const boxes = [$("gravity"), ...gravityEquivalentIds.map(id => $(id))];
+  if (!input || input !== sgBox() || document.activeElement !== input || !canRecord || saving ||
+      boxes.some(box => box.value || box.validity.badInput)) return;
+  input.value = SG_START;
+  sgStarted = {input, typed: ""};
+  // A click, tap or Tab can leave the cursor before the "1.0", or select it: putting it in again puts the cursor after.
+  const toEnd = () => {
+    if (sgStartOnly(input) && document.activeElement === input) { input.value = ""; input.value = SG_START; }
+  };
+  setTimeout(toEnd);
+  input.addEventListener("click", toEnd, {once: true});
+  syncGravityScales();
 }
 /* The kept level in the Before box at Sparge water while nothing is typed there, and gone from it once nothing is kept.
    It shows only in its own unit, as BrewScribe never converts a level: in another one the line under the levels says
@@ -536,6 +572,8 @@ function restoreDraft() {
     control.sampleConfirmed = draft?.sampleConfirmations?.[id];
   }
   syncReadingControls();
+  // The cursor may still be in the SG box, which the stage's own boxes have just emptied.
+  startSg(document.activeElement);
   // Undo clear belongs to the stage it emptied; elsewhere Clear is what's needed.
   if (clearedReadings && clearedReadings.worksheet !== worksheetKey()) offerUndoClear(undefined);
   return !!draft && draftHasValues(draft);
@@ -1428,7 +1466,7 @@ function gravityObservation() {
       invalid: gravityOrigin.invalid || !field || $(field).validity.badInput};
   }
   gravityOrigin = undefined;
-  return {scale: $("scale").value, raw: $("gravity").value, field: "gravity",
+  return {scale: $("scale").value, raw: typedValue("gravity"), field: "gravity",
     invalid: $("gravity").validity.badInput};
 }
 
@@ -1456,7 +1494,7 @@ function syncGravityScales() {
     setText(`${id}-label`, gravityLabel(scale));
     input.min = scale === "sg" ? ".9" : "0";
     input.max = scale === "sg" ? "1.5" : "100";
-    if (gravityOrigin?.scale !== scale) {
+    if (gravityOrigin?.scale !== scale && !sgStartOnly(input)) {
       input.value = !converted ? "" : scale === "sg"
         ? converted.sg.toFixed(3) : String(Number(converted[scale].toFixed(3)));
     }
@@ -1468,6 +1506,7 @@ function syncGravityScales() {
   const sourceDescription = source.raw.trim() || source.invalid
     ? source.invalid ? "Finish or clear the entered gravity number."
       : `Entered ${source.raw} ${gravityLabel(source.scale)}; the other scales are calculated.`
+    : sgStartOnly(sgBox()) ? "SG starts at 1.0: type the rest, such as 40 for 1.040."
     : "Enter SG, °Bx or °P. The other scales are calculated.";
   setText("gravity-linked-status", unavailable ? `${sourceDescription} ${unavailable}` : sourceDescription);
   const control = readingControls.get("gravity");
@@ -1481,7 +1520,7 @@ function syncGravityScales() {
 }
 
 function enterEquivalentGravity(input) {
-  const scale = input.dataset.scale, raw = input.value;
+  const scale = input.dataset.scale, raw = typedValue(input.id);
   if (!raw.trim() && !input.validity.badInput) {
     $("gravity").value = "";
     gravityOrigin = undefined;
@@ -1511,7 +1550,9 @@ function enterEquivalentGravity(input) {
 function syncReadingControls() {
   for (const [id, control] of readingControls) {
     const config = readingRange(id), input = $(id);
-    const entered = input.value !== "" || input.validity.badInput, number = Number(input.value);
+    // The SG box's "1.0", with nothing more typed, is no reading yet.
+    const value = sgStartOnly(input) ? "" : input.value;
+    const entered = value !== "" || input.validity.badInput, number = Number(value);
     if (control.unit && control.unit !== config.label) {
       input.removeAttribute("aria-invalid");
       const error = $(`${id}-error`);
@@ -1531,14 +1572,14 @@ function syncReadingControls() {
     const sampleWarning = valid ? readingWarning(id) : "";
     const sampleConfirmed = control.sampleConfirmed === readingConfirmationKey(id);
     const observed = id === "gravity" ? gravityObservation() : null;
-    const sampleDescription = observed ? `${observed.raw} ${gravityLabel(observed.scale)}` : `${input.value} ${config.label}`;
+    const sampleDescription = observed ? `${observed.raw} ${gravityLabel(observed.scale)}` : `${value} ${config.label}`;
     const min = valid ? Math.min(config.min, number) : config.min;
     const max = valid ? Math.max(config.max, number) : config.max;
-    const step = valid ? Math.min(config.step, 10 ** -Math.min(15, decimalPlaces(input.value))) : config.step;
+    const step = valid ? Math.min(config.step, 10 ** -Math.min(15, decimalPlaces(value))) : config.step;
     control.range.min = String(min);
     control.range.max = String(max);
     control.range.step = String(step);
-    control.range.value = valid ? input.value : String(config.anchor);
+    control.range.value = valid ? value : String(config.anchor);
     control.range.setAttribute("aria-label", `${config.label} quick adjustment`);
     const unknownTemperatureUnit = id.endsWith("-temperature") && !["c", "f"].includes($(`${id}-unit`).value);
     if (id.endsWith("-temperature")) {
@@ -1548,7 +1589,7 @@ function syncReadingControls() {
     control.range.disabled = control.minus.disabled = control.plus.disabled = unknownTemperatureUnit || entered && !valid;
     control.range.setAttribute("aria-valuetext", !entered ? "No reading entered. Use this slider or the fine-adjustment buttons to choose a value."
       : input.validity.badInput ? "Incomplete number. Finish typing or clear the reading."
-      : valid ? `${input.value} ${config.label}` : `Typed value ${input.value} is outside the supported range`);
+      : valid ? `${value} ${config.label}` : `Typed value ${value} is outside the supported range`);
     control.wrapper.classList.toggle("unentered", !entered);
     control.minus.setAttribute("aria-label", `Decrease ${config.label} by ${config.nudge}`);
     control.plus.setAttribute("aria-label", `Increase ${config.label} by ${config.nudge}`);
@@ -1563,7 +1604,7 @@ function syncReadingControls() {
         : sampleWarning
       : `Fine adjustment: ${config.nudge}. Exact typed values are retained.`;
     control.confirm.hidden = !valid || !control.unitChanged;
-    control.confirm.textContent = `Keep ${input.value} as ${config.label}`;
+    control.confirm.textContent = `Keep ${value} as ${config.label}`;
     control.help.classList.toggle("unit-warning", !!control.unitChanged);
     control.sampleConfirm.hidden = !sampleWarning || sampleConfirmed || !!control.unitChanged;
     control.sampleConfirm.textContent = `I checked: keep ${sampleDescription}`;
@@ -4328,12 +4369,47 @@ $("level-before").addEventListener("blur", () => {
 });
 for (const id of ["ph-temperature-unit", "gravity-temperature-unit"]) $(id).addEventListener("change", syncReadingControls);
 for (const id of gravityEquivalentIds) $(id).addEventListener("input", () => enterEquivalentGravity($(id)));
+$("gravity-scale-fields").addEventListener("focusin", event => startSg(event.target));
+$("gravity-scale-fields").addEventListener("focusout", event => {
+  if (sgStarted?.input !== event.target) return;
+  const untouched = sgStartOnly(event.target);
+  sgStarted = undefined;
+  if (untouched) {
+    event.target.value = "";
+    syncGravityScales();
+  }
+});
+// Before the boxes' own listeners, so they see the figure meant. While the box holds the "1.0" and what's typed after it,
+// BrewScribe puts each digit or point in itself (sgText): wherever the cursor is, and though the browser takes no second
+// point in a number box.
+$("gravity-scale-fields").addEventListener("beforeinput", event => {
+  const started = sgStarted, input = event.target;
+  if (started?.input !== input || started.typed === null || event.inputType !== "insertText" ||
+      !/^[0-9.]+$/.test(event.data || "") || !event.cancelable) return;
+  event.preventDefault();
+  if (event.data.includes(".") && started.typed.includes(".") || (event.data.match(/\./g) || []).length > 1) return;
+  started.typed += event.data;
+  input.value = sgText(started.typed);
+  input.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText", data: event.data}));
+}, true);
+// Edited some other way (deleted, pasted), what's in the box is the brewer's own; deleted back to "1.0", it's untouched.
+$("gravity-scale-fields").addEventListener("input", event => {
+  const started = sgStarted;
+  if (started?.input !== event.target || !event.isTrusted) return;
+  started.typed = event.target.value === SG_START ? "" : null;
+}, true);
+// A figure pasted into the "1.0" takes its place.
+$("gravity-scale-fields").addEventListener("paste", event => {
+  if (!sgStartOnly(event.target)) return;
+  event.target.value = "";
+  sgStarted.typed = null;
+});
 for (const event of ["input", "change"]) {
   $("recording-fields").addEventListener(event, event => {
     if (!draftFields.includes(event.target.id) && !draftPreferences.includes(event.target.id) && event.target.id !== "atc-range") return;
     clearSaveReceipt(event.target.form);
     // Something new in the boxes: Clear is useful again, and Undo clear could no longer put the old readings back.
-    if (clearedReadings && readingFields.some(id => $(id).value)) offerUndoClear(undefined);
+    if (clearedReadings && readingFields.some(id => typedValue(id))) offerUndoClear(undefined);
     stashDraft(false);
     updateGravityPreview();
     if (event.type === "change" && levelIds.includes(event.target.id)) levelsLeft = true;

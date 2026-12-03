@@ -258,7 +258,9 @@ In the open stage:
   saved, and if one reading is invalid, nothing is saved and the problem is
   marked beside it.
 - **Gravity** can be typed as SG, °Bx (Brix) or °P (Plato). Choose
-  Hydrometer or Refractometer as the instrument.
+  Hydrometer or Refractometer as the instrument. The empty SG box starts with
+  `1.0` when you click into it, so you type the rest: `40` for 1.040. Typing
+  the whole figure also works, and `1.0` on its own is never saved.
 - **Treatments & additions** takes salts, acids, Campden tablets, finings and
   extra water, each with an amount and unit such as `3 g`, `2.5 mL` or
   `1 tablet`. Shortcuts fill in the name and the usual unit, never an amount.

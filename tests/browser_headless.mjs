@@ -228,6 +228,72 @@ try {
     await call("Input.dispatchKeyEvent", {type:"keyUp", key:"ArrowRight", code:"ArrowRight", windowsVirtualKeyCode:39});
     await shot("logger-linked-gravity-scales");
     result = await suite("linked-slider");
+    // SG starts "1.0": a real click into the empty SG box puts it there, even at the box's left edge, and only what's
+    // typed after it is a reading. Checked with the SG box as the slider's own and as a linked one.
+    const sgBox = async scale => evaluate(`(async()=>{const s=document.getElementById("scale");if(s.value!==${JSON.stringify(scale)}){s.value=${JSON.stringify(scale)};s.dispatchEvent(new Event("change",{bubbles:true}));}
+      const e=[...document.querySelectorAll("#gravity-scale-fields input")].find(i=>(i.id==="gravity"?s.value:i.dataset.scale)==="sg");
+      e.scrollIntoView({block:"center"});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const b=e.getBoundingClientRect(),x=b.x+4,y=b.y+b.height/2;
+      if(document.elementFromPoint(x,y)!==e)throw new Error("The SG box can't be clicked at its left edge");return {id:e.id,x,y};})()`);
+    const typeText = async text => { for (const character of text) await call("Input.insertText", {text: character}); };
+    const tab = async () => { for (const type of ["keyDown", "keyUp"]) await call("Input.dispatchKeyEvent", {type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9}); };
+    const redraw = async () => {
+      await evaluate('window.dispatchEvent(new Event("online"));true');
+      await sleep(400);
+      await waitFor('document.getElementById("status").textContent.startsWith("BrewScribe server: connected.") && document.getElementById("status").getAttribute("aria-busy")==="false"', "The page didn't redraw");
+    };
+    // The SG box's text, the three boxes in the order shown (SG, °Bx, °P), the line under them, and whether the slider
+    // takes it that nothing is entered.
+    const gravityState = id => evaluate(`(()=>{const g=id=>document.getElementById(id);return {sg:g(${JSON.stringify(id)}).value,
+      boxes:[...document.querySelectorAll("#gravity-scale-fields input")].map(i=>i.value),
+      status:g("gravity-linked-status").textContent,unentered:g("gravity-range").closest(".unentered")!==null};})()`);
+    const startsAt1 = async (sg, problem) => {
+      await click(sg);
+      await waitFor(`document.activeElement?.id===${JSON.stringify(sg.id)} && document.activeElement.value==="1.0"`, problem);
+    };
+    const leave = async id => {
+      await evaluate(`(()=>{const e=document.getElementById(${JSON.stringify(id)});e.value="";e.dispatchEvent(new Event("input",{bubbles:true}));return true;})()`);
+      await tab();
+      await waitFor(`document.activeElement?.id!==${JSON.stringify(id)}`, "Tab didn't move the cursor out of the SG box");
+    };
+    let sg = await sgBox("sg");
+    await startsAt1(sg, "The empty SG box didn't start with 1.0");
+    await redraw();
+    let seen = await gravityState(sg.id);
+    check(seen.boxes.join() === "1.0,," && seen.unentered && seen.status.startsWith("SG starts at 1.0"),
+      `The SG box's 1.0 was taken for a reading, or its line doesn't say to type the rest: ${JSON.stringify(seen)}`);
+    await shot("logger-sg-starts-at-1.0");
+    await typeText("40");
+    seen = await gravityState(sg.id);
+    check(seen.sg === "1.040" && seen.boxes.every(Boolean) && !seen.unentered && seen.status.includes("1.040 SG"),
+      `Typing 40 after the 1.0 didn't give 1.040 SG and its linked scales: ${JSON.stringify(seen)}`);
+    await leave(sg.id);
+    await startsAt1(sg, "The SG box didn't start with 1.0 again");
+    await tab();
+    await waitFor(`document.activeElement?.id!==${JSON.stringify(sg.id)}`, "Tab didn't leave the SG box");
+    seen = await gravityState(sg.id);
+    check(seen.boxes.every(box => !box) && seen.status.startsWith("Enter SG"),
+      `Leaving with only the 1.0 left something behind: ${JSON.stringify(seen)}`);
+    await startsAt1(sg, "The SG box didn't start with 1.0 for the rest typed straight after a click");
+    await typeText("67");
+    seen = await gravityState(sg.id);
+    check(seen.sg === "1.067" && seen.boxes.every(Boolean), `67 typed straight after a click didn't give 1.067: ${JSON.stringify(seen)}`);
+    await leave(sg.id);
+    await startsAt1(sg, "The SG box didn't start with 1.0 for a figure typed in full");
+    await typeText("1.067");
+    seen = await gravityState(sg.id);
+    check(seen.sg === "1.067" && seen.boxes.every(Boolean), `1.067 typed in full after the 1.0 didn't stay 1.067: ${JSON.stringify(seen)}`);
+    await leave(sg.id);
+    sg = await sgBox("brix");
+    await startsAt1(sg, "The linked SG box didn't start with 1.0");
+    await redraw();
+    check((await gravityState(sg.id)).sg === "1.0", "A redraw took the linked SG box's 1.0 away under the cursor");
+    await typeText("52");
+    seen = await gravityState(sg.id);
+    check(seen.sg === "1.052" && Number(seen.boxes[1]) > 12 && Number(seen.boxes[1]) < 14,
+      `Typing 52 in the linked SG box didn't give 1.052 SG and its Brix: ${JSON.stringify(seen)}`);
+    await leave(sg.id);
+    seen = await gravityState(sg.id);
+    check(seen.boxes.every(box => !box), `The SG checks left a gravity behind: ${JSON.stringify(seen)}`);
     await viewport(320, 480);
     await evaluate('document.getElementById("ph").focus();document.getElementById("ph").scrollIntoView({block:"start"});new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
     const location = await evaluate('(()=>{const b=document.getElementById("ph").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()');
