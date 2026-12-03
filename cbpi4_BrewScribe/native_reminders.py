@@ -100,7 +100,8 @@ def _checkpoints(snapshot, plan=None):
         # until it's answered, and once answered it isn't asked again.
         first = next(step for step in steps if step["type"] in STRIKE_WATER_STEPS)
         now.append(("strike_water:" + first["id"], "Record strike water",
-                    "Record the measured strike-water total and any treatments you actually added. This does not confirm that grain has been mixed in."))
+                    "Read the HLT once it's filled, before any water goes to the mash tun, and record all the water "
+                    "in it, not just the strike."))
     elif current["type"] == "BoilStep":
         now.append(("before_boil:" + current["id"], "Record before-boil readings",
                     "Before a rolling boil, record the actual kettle volume and gravity. If boiling has already begun, record the actual sample now; do not backdate it. Record actual additions as you make them."))

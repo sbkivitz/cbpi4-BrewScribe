@@ -937,6 +937,19 @@ class SpargeWaterTests(SheetTestCase):
         self.assertIn(f"{self.PLANNED} 5.4 gal HLT 10.0 → 4.6 gal, 1:00 (8:00 PM) HLT filled",
                       self.liquor(self.brew(levels, typed, then=withdraw)))
 
+    def test_the_hlts_fill_is_the_latest_hlt_water_prep_volume_that_stands(self):
+        def again(brew, readings):
+            brew.reading("volume", 20, 420, vessel="HLT", vessel_id="hlt", stage="strike_water")
+
+        def withdrawn(brew, readings):
+            gone = brew.reading("volume", 20, 420, vessel="HLT", vessel_id="hlt", stage="strike_water")
+            brew.add("withdrawal", {"withdraws": [gone["entry_id"]]}, 480)
+
+        # A new reading is kept as the latest, as Brew Day says; once it's withdrawn, the one before it stands again.
+        self.assertIn("HLT filled with 20.0 gal at HLT water prep, 0:07 (7:07 PM)", self.liquor(self.brew(then=again)))
+        self.assertIn("HLT filled with 15.0 gal at HLT water prep, 0:05 (7:05 PM)",
+                      self.liquor(self.brew(then=withdrawn)))
+
     def test_the_mash_liquor_never_takes_the_sparge_water_for_the_strike(self):
         brew = self.brew((3900, {"value": 5.4, "level_before": 10, "level_after": 4.6}), mashed_in=("Kettle", "k"))
         text = self.liquor(brew)

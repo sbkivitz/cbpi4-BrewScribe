@@ -119,7 +119,8 @@ runnings", "HLT level after the sparge", "Record before-boil readings",
 "Record after-boil readings" and "Record final volume and OG". "Record strike
 water" comes with the first step that prepares the strike water before the
 first mash rest (BrewStart, a heating step or MashIn), and stays up through the
-others until it's answered. "Check mash pH
+others until it's answered. It asks for all the water in the HLT once it's
+filled, before any goes to the mash tun, not just the strike. "Check mash pH
 before mash-out" comes five brewing minutes before the last mash rest's timer
 runs out. "HLT level before the sparge" comes as the sparge step starts, just
 before "Check first runnings", and asks for the HLT's level before the sparge

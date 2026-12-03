@@ -1369,7 +1369,8 @@ class Page:
         parts = []
         filled = sheet.stage_readings("strike_water", "volume")
         if filled:
-            reading = filled[0]
+            # The latest that stands, as Brew Day and CraftBeerPi's figures take the HLT's fill.
+            reading = filled[-1]
             value, shown = self.volume(reading.value, reading.unit)
             sentence = (f'{esc(reading.vessel)} filled with {value:.1f} {esc(shown)} at {stage("HLT water prep")}, '
                         f'{self.since(reading.t)}')
