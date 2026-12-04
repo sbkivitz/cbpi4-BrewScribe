@@ -376,6 +376,9 @@ input:disabled, select:disabled, textarea:disabled { background: var(--surface-m
 .reading-group .gravity-scale-fields input, .reading-group .gravity-scale-fields #gravity { font-size: 1rem; padding: .45rem .25rem; min-height: 48px; }
 .gravity-pair > div > label { margin-bottom: .35rem; }
 #gravity-linked-status { font-size: .8rem; margin-block: .4rem; }
+/* The SG box's "1.0" alone, which is no reading yet: the hint grey (7:1 on the box) and slanted, so it reads as a hint
+   without the colour. */
+.gravity-scale-fields input.sg-start { color: var(--placeholder); font-style: italic; }
 @container (min-width: 340px) {
   .reading-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

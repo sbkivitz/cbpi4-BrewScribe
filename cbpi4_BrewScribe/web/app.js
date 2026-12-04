@@ -1500,6 +1500,8 @@ function syncGravityScales() {
   if ([...$("gravity-scale-fields").children].some((cell, index) => cell !== cells[index])) {
     $("gravity-scale-fields").append(...cells);
   }
+  // "1.0" alone is no reading, so it shows as a hint does, grey and slanted, until the rest of the figure is typed.
+  for (const box of gravityBoxes()) box.classList.toggle("sg-start", sgStartOnly(box));
   const sourceDescription = source.raw.trim() || source.invalid
     ? source.invalid ? "Finish or clear the entered gravity number."
       : `Entered ${source.raw} ${gravityLabel(source.scale)}; the other scales are calculated.`

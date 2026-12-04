@@ -245,6 +245,8 @@ try {
     // takes it that nothing is entered.
     const gravityState = id => evaluate(`(()=>{const g=id=>document.getElementById(id);return {sg:g(${JSON.stringify(id)}).value,
       boxes:[...document.querySelectorAll("#gravity-scale-fields input")].map(i=>i.value),
+      hint:[...document.querySelectorAll("#gravity-scale-fields input")].filter(i=>i.classList.contains("sg-start")).map(i=>i.id),
+      slant:getComputedStyle(g(${JSON.stringify(id)})).fontStyle,
       status:g("gravity-linked-status").textContent,unentered:g("gravity-range").closest(".unentered")!==null};})()`);
     const startsAt1 = async (sg, problem) => {
       await click(sg);
@@ -259,13 +261,15 @@ try {
     await startsAt1(sg, "The empty SG box didn't start with 1.0");
     await redraw();
     let seen = await gravityState(sg.id);
-    check(seen.boxes.join() === "1.0,," && seen.unentered && seen.status.startsWith("SG starts at 1.0"),
-      `The SG box's 1.0 was taken for a reading, or its line doesn't say to type the rest: ${JSON.stringify(seen)}`);
+    check(seen.boxes.join() === "1.0,," && seen.unentered && seen.status.startsWith("SG starts at 1.0") &&
+      seen.hint.join() === sg.id && seen.slant === "italic",
+      `The SG box's 1.0 was taken for a reading, isn't shown as a hint, or its line doesn't say to type the rest: ${JSON.stringify(seen)}`);
     await shot("logger-sg-starts-at-1.0");
     await typeText("40");
     seen = await gravityState(sg.id);
-    check(seen.sg === "1.040" && seen.boxes.every(Boolean) && !seen.unentered && seen.status.includes("1.040 SG"),
-      `Typing 40 after the 1.0 didn't give 1.040 SG and its linked scales: ${JSON.stringify(seen)}`);
+    check(seen.sg === "1.040" && seen.boxes.every(Boolean) && !seen.unentered && seen.status.includes("1.040 SG") &&
+      !seen.hint.length && seen.slant === "normal",
+      `Typing 40 after the 1.0 didn't give 1.040 SG and its linked scales in the usual look: ${JSON.stringify(seen)}`);
     await leave(sg.id);
     await startsAt1(sg, "The SG box didn't start with 1.0 again");
     await tab();
@@ -300,12 +304,13 @@ try {
     const selectAll = () => press("a", 2);
     const typed = async (expected, problem) => {
       const state = await gravityState(sg.id);
-      check(state.sg === expected && state.boxes.every(Boolean) && !state.unentered, `${problem}: ${JSON.stringify(state)}`);
+      check(state.sg === expected && state.boxes.every(Boolean) && !state.unentered && !state.hint.length,
+        `${problem}: ${JSON.stringify(state)}`);
     };
     const notReading = async problem => {
       const state = await gravityState(sg.id);
-      check(state.boxes.join() === "1.0,," && state.unentered && state.status.startsWith("SG starts at 1.0"),
-        `${problem}: ${JSON.stringify(state)}`);
+      check(state.boxes.join() === "1.0,," && state.unentered && state.status.startsWith("SG starts at 1.0") &&
+        state.hint.join() === sg.id, `${problem}: ${JSON.stringify(state)}`);
     };
     await startsAt1(sg, "The SG box didn't start with 1.0 for the keyboard checks");
     await keyIn("40");
@@ -354,6 +359,13 @@ try {
     check(seen.sg === "1.048" && Number(seen.boxes[1]) > 11 && Number(seen.boxes[1]) < 12.5,
       `48 typed over all of the linked SG box's 1.052 didn't give 1.048 SG and its Brix: ${JSON.stringify(seen)}`);
     await leave(sg.id);
+    // With °Bx chosen, 1.0 typed in its box is a reading like any other: nothing shows as the SG's hint.
+    await evaluate('(()=>{const e=document.getElementById("gravity");e.focus();e.value="";return true;})()');
+    await keyIn("1.0");
+    seen = await gravityState("gravity");
+    check(seen.sg === "1.0" && !seen.hint.length && seen.slant === "normal" && !seen.unentered,
+      `1.0 typed in the °Bx box wasn't a reading in the usual look: ${JSON.stringify(seen)}`);
+    await leave("gravity");
     seen = await gravityState(sg.id);
     check(seen.boxes.every(box => !box), `The SG checks left a gravity behind: ${JSON.stringify(seen)}`);
     await viewport(320, 480);
