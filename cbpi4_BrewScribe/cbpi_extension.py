@@ -175,7 +175,7 @@ class BrewScribeExtension(CBPiExtension):
             return self._response(error.status, error.body())
         except (sqlite3.Error, OSError):
             logger.exception("BrewScribe could not access its local storage")
-            return self._response(503, {"error": "BrewScribe storage is unavailable; retry the operation"})
+            return self._response(503, {"error": "BrewScribe couldn't use its storage. Try again."})
         except ValueError as error:
             return self._response(400, {"error": str(error)})
 

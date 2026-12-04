@@ -12,9 +12,10 @@ from .summary import _atomic_json
 
 logger = logging.getLogger(__name__)
 END_MASH_LEAD_SECONDS = 300
-PERSISTENCE_ERROR = "A checkpoint acknowledgement could not be saved. It may return after a restart; your measured readings are unchanged."
-SOURCE_ERROR = "BrewScribe could not interpret this recipe checkpoint safely. Use the recording page manually; no stage or reading was guessed."
-SCHEDULED_ERROR = "A scheduled BrewScribe checkpoint could not be shown. Check the recording page manually."
+PERSISTENCE_ERROR = ("BrewScribe couldn't save your OK, so the reminder may come back after a restart. Your readings "
+                     "are unchanged.")
+SOURCE_ERROR = "BrewScribe can't follow the recipe's steps right now, so its reminders are down. Use BrewScribe's page."
+SCHEDULED_ERROR = "A timed BrewScribe reminder couldn't appear. Check BrewScribe's page."
 FINISH_KEY = "finish"
 FINISH_TITLE = "Record final volume and OG"
 # The steps that prepare the strike water before the first mash rest: BrewStart heats the HLT and holds it until the
@@ -81,34 +82,40 @@ def _checkpoints(snapshot, plan=None):
     after_boil = any(step["type"] == "BoilStep" and step["status"] == "D" for step in before)
     phase = step_phase(current) if not after_boil else None
     mash_end = ("mash_ph_end", "Check mash pH before mash-out",
-                "Check mash pH again before mash-out or transfer. Cool a separate sample and record its actual temperature.")
+                "Check the mash pH again before mash-out or transfer. Cool a separate sample and record its "
+                "temperature.")
     rests = [step for step in steps if step["type"] == "MashStep" and step_phase(step) is None]
     if phase in {"mash_out", "sparge"} or (
             current["id"] == snapshot.get("held_id") and current["type"] == "BoilStep"
             and any(step["status"] == "D" for step in rests)):
+        # Mash-out, the sparge or the boil's hold has begun, so unless it's up already it asks for the pH now.
         now.append((mash_end[0], mash_end[1],
-                    mash_end[2] + " If that stage has already begun, record the actual sampling time; no earlier measurement is assumed."))
+                    "Check the mash pH now, as mash-out or transfer has begun. Cool a separate sample and record its "
+                    "temperature."))
     if sparges and position == sparges[-1] + 1 and steps[sparges[-1]]["status"] == "D":
         now.append(sparge_after)
     if phase == "sparge":
         if sparges and position == sparges[0]:
             now.append(("sparge_level_before:" + current["id"], *SPARGE_BEFORE))
         now.append(("first_runnings:" + current["id"], "Check first runnings",
-                    "Once wort is flowing into the boil kettle, sample the incoming stream for first runnings. Check last runnings before collection ends. A timed later alert needs a running sparge timer."))
+                    "Once wort flows into the boil kettle, sample the stream coming in. The last runnings reminder "
+                    "comes only if the sparge timer is running."))
     elif current["type"] in STRIKE_WATER_STEPS and not any(step["type"] == "MashStep" for step in before):
         # One reminder for the strike water, from the first step that prepares it: it stays up through the later ones
         # until it's answered, and once answered it isn't asked again.
         first = next(step for step in steps if step["type"] in STRIKE_WATER_STEPS)
         now.append(("strike_water:" + first["id"], "Record strike water",
-                    "Read the HLT once it's filled, before any water goes to the mash tun, and record all the water "
-                    "in it, not just the strike."))
+                    "Once the HLT is filled, record all the water in it, not just the strike. Read it before any goes "
+                    "to the mash tun."))
     elif current["type"] == "BoilStep":
         now.append(("before_boil:" + current["id"], "Record before-boil readings",
-                    "Before a rolling boil, record the actual kettle volume and gravity. If boiling has already begun, record the actual sample now; do not backdate it. Record actual additions as you make them."))
+                    "Record the kettle's volume and gravity before it reaches a rolling boil. If it's already boiling, "
+                    "record them now. Record each addition as you make it."))
     elif after_boil:
         boil = next(step for step in reversed(before) if step["type"] == "BoilStep" and step["status"] == "D")
         now.append(("after_boil:" + boil["id"], "Record after-boil readings",
-                    "Record the actual after-boil volume, gravity and any pH sample you take. Keep each sample's own temperature."))
+                    "Record the after-boil volume, gravity and any pH you take, each sample with its own "
+                    "temperature."))
     timed = []
     next_phase = step_phase(steps[position + 1]) if position + 1 < len(steps) else None
     before_known_exit = phase is None and next_phase in {"mash_out", "sparge"}
@@ -116,7 +123,8 @@ def _checkpoints(snapshot, plan=None):
         timed.append(mash_end)
     if phase == "sparge":
         timed.append(("last_runnings:" + current["id"], "Check last runnings",
-                      "Check the last incoming runnings before finishing collection, while you can still decide whether to continue. Sample the stream, not the mixed kettle."))
+                      "Sample the stream coming in, not the kettle, while you can still decide whether to keep "
+                      "collecting."))
     timer = current.get("timer")
     if current.get("status") == "A" and isinstance(timer, dict) and timer.get("counting") is True:
         end = timer.get("ends_at")
@@ -152,10 +160,11 @@ class NativeReminders:
             return
         controller = self.cbpi.step
         if not all(callable(getattr(controller, name, None)) for name in ("add_listener", "remove_listener", "snapshot")):
-            self._failure("This CraftBeerPi version cannot deliver all BrewScribe checkpoint reminders. Check the recording page manually until the host is updated.")
+            self._failure("This CraftBeerPi version can't show all of BrewScribe's reminders. Use BrewScribe's page "
+                          "until it's updated.")
             return
         if not callable(getattr(self.cbpi, "notify", None)) or not callable(getattr(getattr(self.cbpi, "notification", None), "retire", None)):
-            self._failure("CraftBeerPi's retained checkpoint notifications are unavailable. Check the recording page manually.")
+            self._failure("This CraftBeerPi version can't show BrewScribe's reminders. Use BrewScribe's page instead.")
             return
         from cbpi.api import clock
         self.clock = clock
@@ -184,7 +193,8 @@ class NativeReminders:
             if self.started:
                 controller.remove_listener(self.on_event)
                 self.started = False
-            self._failure("BrewScribe checkpoint reminders could not initialize. Check the host and saved reminder state; no measured readings were changed.")
+            self._failure("BrewScribe's reminders couldn't start. CraftBeerPi's log says why. Your readings are "
+                          "unchanged.")
 
     def _failure(self, message):
         if self.error != message:

@@ -216,7 +216,7 @@ class ReminderReadingTests(unittest.TestCase):
                          ["optional", "asked"])
         # BrewScribe's end-of-mash reminder says to record the sample's temperature. CraftBeerPi's early one doesn't.
         now, _ = checkpoint_plan({"steps": [step("rest", "Rest", "MashStep", "D"), step("out", "Mash out", "HeatStep", "A")]})
-        self.assertIn("record its actual temperature",
+        self.assertIn("record its temperature",
                       next(message for _, title, message in now if f"BrewScribe: {title}" == LATE))
         # Asked or not, a temperature is taken and never needed.
         for title, sample in ((EARLY, {"temperature": 68, "temperature_unit": "f"}), (LATE, {})):
@@ -311,10 +311,12 @@ class ReminderReadingTests(unittest.TestCase):
             ("the recipe's kettle", [{"Kettle": "copper-id"}], self.vessels, "Copper", None),
             ("the only Mash Tun", [{}], self.vessels, "Mash Tun", None),
             ("ambiguous", [{"Kettle": "copper-id"}, {"Kettle": "mash-id"}], self.vessels, None,
-             "The recipe has ambiguous actual mash step vessels. Choose the actual vessel."),
-            ("no Mash Tun", [{}], VESSELS[::2], None, "No unique Mash Tun is identified. Choose the actual vessel."),
+             "BrewScribe can't tell which kettle: the recipe's mash steps don't all name the same one."),
+            ("a kettle gone from both rests", [{"Kettle": "gone-id"}, {"Kettle": "gone-id"}], self.vessels, None,
+             "BrewScribe can't tell which kettle: the recipe's mash steps name one CraftBeerPi no longer has."),
+            ("no Mash Tun", [{}], VESSELS[::2], None, "BrewScribe can't tell which kettle: none is called Mash Tun."),
             ("two Mash Tuns", [{}], [*VESSELS, {"id": "mash-two", "name": " mash  TUN "}], None,
-             "More than one configured vessel matches Mash Tun. Choose the actual vessel."),
+             "BrewScribe can't tell which kettle: more than one is called Mash Tun."),
         )
         for case, props, vessels, vessel, problem in cases:
             with self.subTest(case=case):
@@ -414,8 +416,8 @@ class ReminderReadingTests(unittest.TestCase):
                             {"entry_id": str(uuid4()), "recipe": None})
         error = self.refused({**body, "entry_id": str(uuid4()), "title": LATE})
         self.assertEqual((error.status, error.reason, str(error)), (409, "vessel_unknown", (
-            "The recipe has ambiguous actual mash step vessels. Choose the actual vessel. This reading wasn't saved: "
-            "record it on BrewScribe's page.")))
+            "BrewScribe can't tell which kettle: the recipe's mash steps don't all name the same one. This reading "
+            "wasn't saved. Record it on BrewScribe's page.")))
         self.assertEqual(self.service.handle("POST", "/api/brew-day/readings", body)[0], 200)
         self.service.handle("POST", f"/api/days/{day_id}/finish", {})
         error = self.refused({**body, "entry_id": str(uuid4())})
@@ -483,8 +485,7 @@ class ReminderReadingTests(unittest.TestCase):
 
     def test_brewscribe_without_craftbeerpi_cant_tell_the_vessel(self):
         day_id = self.start(link=False)
-        problem = ("BrewScribe can't read CraftBeerPi's kettles and recipe just now, so it can't tell which vessel to "
-                   "save the reading against.")
+        problem = "BrewScribe can't tell which kettle: it can't read CraftBeerPi's kettles and recipe right now."
         self.service.vessels = None
         answer = self.reminder(EARLY)
         self.assertEqual((answer["vessel"], answer["vessel_problem"]), (None, problem))
@@ -832,12 +833,13 @@ class EveryReminderTests(unittest.TestCase):
                          [(" hot  liquor TANK ", None)] * 2 + [("Boil Kettle", None)] * 5)
         cases = (
             ("no HLT", [VESSELS[1], VESSELS[2]], {}, "strike_water",
-             "No unique HLT / Hot Liquor Tank is identified. Choose the actual vessel."),
+             "BrewScribe can't tell which kettle: none is called HLT or Hot Liquor Tank."),
             ("two HLTs", [*VESSELS, {"id": "hlt-two", "name": "Hot Liquor Tank"}], {}, "sparge_water",
-             "More than one configured vessel matches HLT / Hot Liquor Tank. Choose the actual vessel."),
-            ("no Boil Kettle", VESSELS[:2], {}, "pre_boil", "No unique Boil Kettle is identified. Choose the actual vessel."),
+             "BrewScribe can't tell which kettle: more than one is called HLT or Hot Liquor Tank."),
+            ("no Boil Kettle", VESSELS[:2], {}, "pre_boil",
+             "BrewScribe can't tell which kettle: none is called Boil Kettle."),
             ("a kettle gone", VESSELS, {"Kettle": "gone-id"}, "first_runnings",
-             "The recipe's boil step (receiving kettle) vessel is no longer configured. Choose the actual vessel."),
+             "BrewScribe can't tell which kettle: the recipe's boil step names one CraftBeerPi no longer has."),
         )
         for case, configured, props, stage, problem in cases:
             with self.subTest(case=case):
@@ -920,8 +922,8 @@ class EveryReminderTests(unittest.TestCase):
         self.vessels = VESSELS[:2]
         error = self.refused({"day_id": day_id, "title": PRE, "readings": [{"entry_id": str(uuid4()), **volume}]})
         self.assertEqual((error.status, error.reason, str(error)), (409, "vessel_unknown", (
-            "The recipe's boil step vessel is no longer configured. Choose the actual vessel. This reading wasn't "
-            "saved: record it on BrewScribe's page.")))
+            "BrewScribe can't tell which kettle: the recipe's boil step names one CraftBeerPi no longer has. This "
+            "reading wasn't saved. Record it on BrewScribe's page.")))
         self.vessels = copy.deepcopy(VESSELS)
         self.finish(day_id)
         self.assertEqual(self.refused({"day_id": day_id, "title": PRE,

@@ -116,6 +116,15 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(checkpoint_plan(value)[1][0][0], 4300)
         self.assertEqual(checkpoint_plan(value)[1][0][3][0], "mash_ph_end")
 
+    def test_the_end_of_mash_ph_is_asked_for_now_once_mash_out_or_the_sparge_has_begun(self):
+        # Timed before the last rest ends, it asks for the pH before mash-out; going up only once the sparge has begun,
+        # it asks for it now.
+        timed = checkpoint_plan(snapshot())[1][0][3][2]
+        late = next(message for key, _, message in checkpoint_plan(snapshot("out"))[0] if key == "mash_ph_end")
+        self.assertIn("again before mash-out or transfer", timed)
+        self.assertIn("now, as mash-out or transfer has begun", late)
+        self.assertNotIn("before", late)
+
     def test_the_last_reminder_asks_for_the_kettle_volume_and_the_og_against_the_recipes_plan(self):
         done = snapshot("cool")
         for step in done["steps"]:
@@ -598,7 +607,7 @@ class NativeCheckpointTests(unittest.IsolatedAsyncioTestCase):
             if self.native.writer:
                 await self.native.writer
         self.assertIsNotNone(self.native.error)
-        self.assertTrue(any("could not be saved" in message["message"] for message in self.messages))
+        self.assertTrue(any("couldn't save your OK" in message["message"] for message in self.messages))
         self.assertEqual(len(self.open), 3)
         self.steps.value["steps"][2]["status"] = "S"
         self.steps.emit("stopped")

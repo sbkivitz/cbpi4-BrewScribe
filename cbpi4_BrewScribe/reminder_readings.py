@@ -186,6 +186,12 @@ def _configured(vessels, vessel_id):
     return next((vessel for vessel in vessels if vessel["id"] == vessel_id), None)
 
 
+def which_kettle(reason):
+    """Why BrewScribe can't tell a reading's kettle, in words Brew Day shows as they are. Brew Day adds its own advice
+    to record the reading on BrewScribe's page, which has its own words for the same problems (web/vessels.js)."""
+    return f"BrewScribe can't tell which kettle: {reason}."
+
+
 def _recipe_vessel(vessels, recipe, stage, prompt, step_id):
     """The vessel the recipe gives a stage in the mash or the boil kettle (vessels.js recipeVessel): (vessel, None),
     (None, why it can't tell), or None when the recipe doesn't say. HLT water prep and Sparge water never ask it."""
@@ -194,15 +200,16 @@ def _recipe_vessel(vessels, recipe, stage, prompt, step_id):
     linked = next((step for step in steps if step["id"] == context_step_id), None) if context_step_id else None
     if context_step_id and (
             linked is None or (prompt or {}).get("recipe_name") and prompt["recipe_name"] != recipe["name"]):
-        return None, ("The linked reminder is not an available step of the current recipe. Choose the actual vessel; "
-                      "the reminder link has not been changed.")
+        return None, which_kettle("this reminder's step isn't in the loaded recipe")
     role = stage_role(stage)
+    # The steps whose kettle counts, and what to call one of them and several.
     if role == "mash" and linked is not None and linked["type"] != "MashStep" and step_phase(linked) == "mash_out":
+        # The sample comes from the mash, not from the kettle heating the mash-out.
         applicable = [step for step in steps[:steps.index(linked)]
                       if step["type"] == "MashStep" and step_phase(step) != "sparge"]
-        description = "mash steps before mash-out (sample vessel, not the heating vessel)"
+        named = ("mash step before mash-out", "mash steps before mash-out")
     elif stage == "post_boil" and linked is not None and _kettle(linked):
-        applicable, description = [linked], "linked after-boil step"
+        applicable, named = [linked], ("after-boil step", "after-boil steps")
     else:
         kind = {"mash": "MashStep", "boil": "BoilStep"}.get(role)
         applicable = ([step for step in steps if step["type"] == kind] if kind
@@ -210,21 +217,22 @@ def _recipe_vessel(vessels, recipe, stage, prompt, step_id):
         # The runnings, after the boil and the transfer take any boil step's kettle; the others the linked step's.
         if linked is not None and stage not in ("first_runnings", "last_runnings", "post_boil", "transfer"):
             applicable = [step for step in applicable if step["id"] == linked["id"]]
-        description = ("boil step (receiving kettle)" if stage in ("first_runnings", "last_runnings")
-                       else "boil step (suggested transfer source)" if stage == "transfer"
-                       else "actual mash step" if kind == "MashStep" else "boil step" if kind == "BoilStep"
-                       else "linked step")
+        named = (("mash step", "mash steps") if kind == "MashStep"
+                 else ("boil step", "boil steps") if kind == "BoilStep"
+                 else ("step for this reminder", "steps for this reminder"))
     if not applicable:
-        return ((None, "The linked recipe step does not identify this stage's vessel. Choose the actual vessel.")
+        return ((None, which_kettle("the recipe's step for this reminder doesn't name one"))
                 if linked is not None and stage not in ("first_runnings", "last_runnings", "transfer") else None)
     kettles = {_kettle(step) for step in applicable}
     if not any(kettles):
         return None
     if len(kettles) != 1:
-        return None, f"The recipe has ambiguous {description} vessels. Choose the actual vessel."
+        return None, which_kettle(f"the recipe's {named[1]} don't all name the same one")
     vessel = _configured(vessels, kettles.pop())
+    several = len(applicable) > 1
     return ((vessel, None) if vessel is not None
-            else (None, f"The recipe's {description} vessel is no longer configured. Choose the actual vessel."))
+            else (None, which_kettle(f"the recipe's {named[several]} {'name' if several else 'names'} one "
+                                     "CraftBeerPi no longer has")))
 
 
 def stage_role(stage: str) -> Optional[str]:
@@ -234,20 +242,20 @@ def stage_role(stage: str) -> Optional[str]:
 
 def _named_vessel(vessels, stage):
     """The only kettle named as the stage's role usually is (vessels.js defaultVessel, without equipment roles):
-    (vessel, None), or (None, why not). The page's words, without its advice to save an Equipment role: a role stays in
-    the browser it's saved in, so it never decides the vessel of a reading from Brew Day."""
+    (vessel, None), or (None, why not), in Brew Day's words. An equipment role saved on BrewScribe's page stays in the
+    browser it's saved in, so it never decides the vessel of a reading from Brew Day."""
     role = ROLES[stage_role(stage)]
     named = [vessel for vessel in vessels if re.sub(r"\s+", " ", vessel["name"].strip()).lower() in role["aliases"]]
     if len(named) == 1:
         return named[0], None
-    return None, (f"More than one configured vessel matches {role['name']}. Choose the actual vessel." if named
-                  else f"No unique {role['name']} is identified. Choose the actual vessel.")
+    called = role["name"].replace(" / ", " or ")
+    return None, which_kettle(f"more than one is called {called}" if named else f"none is called {called}")
 
 
 def suggested_vessel(vessels: list, recipe: dict, stage: str, prompt: Optional[dict] = None,
                      follow_step: Optional[dict] = None) -> tuple:
     """The vessel BrewScribe's page suggests for a reading in a stage (app.js resolveVessel, with vessels.js
-    defaultVessel and recipeVessel): (vessel, None), or (None, why it can't tell, in the page's words). The page also
+    defaultVessel and recipeVessel): (vessel, None), or (None, why it can't tell, for Brew Day to show). The page also
     keeps equipment roles, and vessels a brewer chose, in each browser; the server can't see those, so only the recipe
     and the kettles' names count here, as on a browser with none saved."""
     if stage in ROLES["hlt"]["stages"]:
@@ -262,7 +270,8 @@ def suggested_vessel(vessels: list, recipe: dict, stage: str, prompt: Optional[d
         if kettle:
             vessel = _configured(vessels, kettle)
             return ((vessel, None) if vessel is not None
-                    else (None, "The confirmed recipe step's vessel is no longer configured. Choose the actual vessel."))
+                    else (None, which_kettle("the recipe step BrewScribe is following names one CraftBeerPi no longer "
+                                             "has")))
     from_recipe = _recipe_vessel(vessels, recipe, stage, prompt, follow_step["id"] if follow_step is not None else None)
     if from_recipe is not None:
         return from_recipe

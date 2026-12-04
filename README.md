@@ -140,8 +140,8 @@ Without them, BrewScribe follows the recipe by reading CraftBeerPi's steps once
 a second, so a step that lasts less than that can be missed. BrewScribe's own
 page still shows its step reminders, but none appear in CraftBeerPi. When
 CraftBeerPi starts, BrewScribe logs and sends a notification, "BrewScribe
-reminder warning", saying "This CraftBeerPi version cannot deliver all
-BrewScribe checkpoint reminders."
+reminder warning", saying "This CraftBeerPi version can't show all of
+BrewScribe's reminders."
 
 **The mash pH reminder.** With `cbpi.step.enable_mash_ph_reminder()` and
 `cbpi.step.mash_ph_reminder_status()`, BrewScribe switches on CraftBeerPi's
@@ -1206,7 +1206,8 @@ Inside CraftBeerPi, BrewScribe's page is at `/brewscribe/` and its API under
   CraftBeerPi uses °F and litres when it uses °C, else `null`.
   - Each of `reminders` gives its `title`, `stage` and `stage_name`, the
     `vessel` BrewScribe would save its readings against or `vessel_problem`
-    saying why it can't tell, a `page` link to that stage on BrewScribe's page
+    saying why it can't tell ("BrewScribe can't tell which kettle: none is
+    called Mash Tun."), a `page` link to that stage on BrewScribe's page
     with the cursor in its first reading, and its `readings`, in the order the
     reminder asks for them.
   - Each reading has its `kind` (`ph`, `gravity`, `volume`, `level` or

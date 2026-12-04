@@ -18,7 +18,7 @@ from .recipes import recipe_identity, recipe_state
 from .reminder_readings import (
     BREW_DAY_SOURCE, GRAVITY_CHOICES, NAMES, READING_REMINDERS, VOLUME_UNITS, entry_fields, gravity_choice, joined,
     level_receipt, log_recipe, most_used_volume_unit, newest_reading, reading_context, reading_data, reading_receipt,
-    readings_receipt, refractometer_setup, reminder_answer, vessel_volumes,
+    readings_receipt, refractometer_setup, reminder_answer, vessel_volumes, which_kettle,
 )
 from .store import (
     BrewDayStore, ConflictError, Entry, NotFoundError, NotOpenError, SPARGE_WATER, _identifier, _same_json,
@@ -32,9 +32,8 @@ _RECIPE_NOT_SUPPLIED = object()
 NO_OPEN_LOG = "No BrewScribe log is open, so there's nowhere to save it. Start one on BrewScribe's page."
 LOG_CHANGED = "BrewScribe's open log has changed, so this reading wasn't saved. Check BrewScribe's page, then try again."
 ENTRY_ID_REUSED = "BrewScribe already has a different reading saved under this one's ID, so this one wasn't saved."
-HOST_UNREADABLE = ("BrewScribe can't read CraftBeerPi's kettles and recipe just now, so it can't tell which vessel to "
-                   "save the reading against.")
-VESSEL_UNKNOWN = "This reading wasn't saved: record it on BrewScribe's page."
+HOST_UNREADABLE = which_kettle("it can't read CraftBeerPi's kettles and recipe right now")
+VESSEL_UNKNOWN = "This reading wasn't saved. Record it on BrewScribe's page."
 # How far a Sparge water volume may be from the HLT's level before the sparge less its level after, for each unit of
 # the level before: floating-point rounding, nothing more.
 SPARGE_TOLERANCE = 1e-9
