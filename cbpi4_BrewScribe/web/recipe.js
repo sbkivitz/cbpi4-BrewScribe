@@ -16,6 +16,18 @@ export function availableRecipe(recipe) {
   return !!recipe && Array.isArray(recipe.steps) && recipe.steps.length > 0;
 }
 
+/* Another brew begun in a log that already holds one: the newest "recipe finished" entry the server recorded, and the
+   first step it then saw running. Null while no step has run since the recipe finished, as when the brewer is still
+   reading the final volume and OG. Entries only on this device aren't the server's observations, so they don't count. */
+export function brewAgain(entries) {
+  const observed = entries.filter(entry => entry.kind === "step" && Number.isSafeInteger(entry.sequence))
+    .sort((a, b) => a.sequence - b.sequence);
+  const finished = observed.findLast(entry => entry.data?.event === "recipe_complete_observed");
+  const started = finished && observed.find(entry => entry.sequence > finished.sequence &&
+    entry.data?.event === "step_state_observed" && entry.data.step?.status === "A");
+  return started ? {finished, started} : null;
+}
+
 export function recipeStepPhase(step) {
   const type = step?.type || "";
   if (["SpargeStep", "FlySpargeStep", "BatchSpargeStep", "LauterStep", "LauteringStep"].includes(type)) return "sparge";

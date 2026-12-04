@@ -2,10 +2,10 @@ import {
   openDatabase, localState, sourceId, selectDay, startDay, addEntries, changeDay, initializeBrewDayNavigation,
   acknowledge, mergeSnapshot, cacheVessels, cacheRecipe, dismissPrompt, uuid,
   rememberVessel, vesselChoiceKey, saveInstrumentSetup, rememberContext, cacheTemperatureUnit, cacheClockFormat, savePreferredVolumeUnit, savePreferredGravity, saveEquipmentRoles,
-  confirmRecipeLink, keepLevel,
+  confirmRecipeLink, keepLevel, keepLog,
   rememberIngredientShortcut, resetIngredientShortcuts, supersededEntries,
 } from "./storage.js";
-import {availableRecipe, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
+import {availableRecipe, brewAgain, recipeIdentity, currentRecipeContext, stageRecipePrompt, worksheetNavigation, recipeHopsForStage, recipeFiningsForStage, recipeStepPhase} from "./recipe.js";
 import {equipmentRoles, defaultVessel, recipeVessel, vesselOptionLabel} from "./vessels.js";
 import {flowTrend, dilutionWater, refractometerEstimate, gravityScales, parseQuantity, quantityHasUnit, QuantityError, waterAdditions, additionPreset, waterShortcutNames, sampleTemperatureWarning, gravityScaleWarning, formatDuration, recipeQuantityText, fixed3, ogAgainstPlan, ogText, readingSg, readingNumber, PH_DECIMALS, mashPhTarget, DEFAULT_CLOCK_FORMAT, readClockFormat, stampText, timeOfDay, decimalPlaces, spargeWater, SPARGE_WATER} from "./math.js";
 import {alarmQueue, alarmSocketURL, alarmUpdate, alarmsDisconnected, brewDayURL, craftBeerPiRoot, dismissNotice, emptyAlarms, newestEntry, reminderRecorded, reminderStillNeeded, shout, stageLink} from "./alarms.js";
@@ -63,6 +63,9 @@ let recipePlans = {};
 let keptLevels = {};
 // The open brew's kept level, for its reminders.
 let openKeptLevel = null;
+/* Another brew begun in the selected log after its recipe ran to the end there (brewAgain), while the brewer hasn't
+   said to keep using the log for it: {dayId, finished, started, name}, name being the new log's, or null. */
+let newBrew = null;
 /* Counts stage choices (and pauses or unlinks of recipe following), each counted as its storage write starts. A redraw
    notes it as its storage read starts, and the browser applies the two in that order, so a redraw that read before a
    choice knows its copy is old and leaves the stage alone. Otherwise a refresh landing between a choice and its write
@@ -2683,6 +2686,7 @@ async function render() {
   const pendingCount = entries.filter(entry => entry.pending).length;
   updateStageNavigation(standing, recipe);
   renderBrewSequence(state, standing);
+  renderNewBrew(state, entries, standing);
   setText("entry-count", entries.length ? `${counted(entries.length, "entry", "entries")}${pendingCount ? ` · ${pendingCount} waiting to send` : ""}` : "No entries yet");
   $("history-empty").hidden = !!entries.length;
   $("history-order").hidden = !entries.length;
@@ -2785,6 +2789,41 @@ async function render() {
         !(active?.matches("input, textarea, select") || active?.closest("#tools-panel"))) showOpenStage();
     setText("stage-announce", `Following the recipe: now ${$("stage-title").textContent}.`);
   }
+}
+
+// "today at 9:34 AM", or "on Thu, Dec 3 at 9:34 AM": the day in this browser's own form, the time in CraftBeerPi's.
+function dayAndTime(instant) {
+  const time = new Date(instant);
+  const day = time.toDateString() === new Date().toDateString() ? "today"
+    : `on ${new Intl.DateTimeFormat(undefined, {weekday: "short", month: "short", day: "numeric"}).format(time)}`;
+  return `${day} at ${clockTime(time)}`;
+}
+function newBrewProblem(text) {
+  setText("new-brew-error", text);
+  $("new-brew-error").hidden = !text;
+}
+/* Another brew begun in an open log whose recipe already ran to the end in it, as when a recipe is started again the
+   next day without finishing the log: what ran to the end and when, what Start a new log does, and the entries saved
+   since, which stay where they are. Asked again for each brew begun this way until the brewer answers it. */
+function renderNewBrew(state, entries, standing) {
+  const again = canRecord && !browsingBrewDays ? brewAgain(entries) : null;
+  const recipe = availableRecipe(state.recipe) ? state.recipe : undefined;
+  const wasShown = !$("new-brew").hidden;
+  newBrew = again && state.keptLogs[selected] !== again.started.entry_id
+    ? {...again, dayId: selected, name: defaultBrewName(recipe)} : null;
+  $("new-brew").hidden = !newBrew;
+  if (!newBrew) {
+    newBrewProblem("");
+    return;
+  }
+  const since = standing.filter(entry => Object.hasOwn(kindNames, entry.kind) &&
+    (entry.pending || entry.sequence > newBrew.started.sequence)).length;
+  setText("new-brew-text", [
+    `${newBrew.finished.data.recipe_name || "The recipe"} ran to the end in this log ${dayAndTime(newBrew.finished.occurred_at)}.`,
+    `Start a new log finishes this one and opens "${newBrew.name}" for this brew.`,
+    since ? `The ${counted(since, "entry", "entries")} saved since this brew began ${since === 1 ? "stays" : "stay"} in this log.` : "",
+  ].filter(Boolean).join(" "));
+  if (!wasShown) setText("stage-announce", "CraftBeerPi is brewing again, and this log already holds a finished brew.");
 }
 
 function clearReportTimer() {
@@ -3338,25 +3377,28 @@ $("start-form").addEventListener("submit", event => {
   run(async () => {
     stashDraft();
     const state = await localState(db);
-    const recipe = startRecipe(state.recipe);
-    const recipeLink = recipe ? {entry_id: uuid(), recipe} : undefined;
-    const startedAt = new Date();
-    const payload = {day_id: uuid(), started_at: startedAt.toISOString(), name: $("brew-name").value.trim() || defaultBrewName(recipe, startedAt)};
-    await startDay(db, payload, recipeLink);
-    $("start-notice").hidden = true;
-    selected = payload.day_id;
-    activeRecipeLink = recipeLink || null;
-    recipeForFollowing = state.recipe;
-    followingStep = undefined;
-    recordingPrompt = undefined;
-    manualStage = undefined;
-    restoreDraft();
-    $("brew-name").value = "";
-    await render();
-    $("log-title").focus();
-    await syncCommittedChanges();
+    await beginLog(state, startRecipe(state.recipe), $("brew-name").value.trim(), "log-title");
   });
 });
+// Starts a log following `recipe` (or none) and shows it, with the cursor at `focus`. A blank name gets the default.
+async function beginLog(state, recipe, name, focus) {
+  const recipeLink = recipe ? {entry_id: uuid(), recipe} : undefined;
+  const startedAt = new Date();
+  const payload = {day_id: uuid(), started_at: startedAt.toISOString(), name: name || defaultBrewName(recipe, startedAt)};
+  await startDay(db, payload, recipeLink);
+  $("start-notice").hidden = true;
+  selected = payload.day_id;
+  activeRecipeLink = recipeLink || null;
+  recipeForFollowing = state.recipe;
+  followingStep = undefined;
+  recordingPrompt = undefined;
+  manualStage = undefined;
+  restoreDraft();
+  $("brew-name").value = "";
+  await render();
+  $(focus).focus();
+  await syncCommittedChanges();
+}
 async function saveEntries(kinds, recipeAddition) {
     if (saving) return;
     if (!canRecord) throw new Error("Select an open brew log before recording.");
@@ -3796,6 +3838,30 @@ $("resume").addEventListener("click", () => run(async () => {
   await changeDay(db, selected, "resume");
   await render();
   await syncCommittedChanges();
+}));
+/* Finishes the open log and starts another for the brew begun in it, following the recipe CraftBeerPi has. Saved entries
+   never move, so anything typed here and not saved holds it back: saved, it would stay in this log. */
+$("start-new-log").addEventListener("click", () => run(async () => {
+  newBrewProblem("");
+  const again = newBrew;
+  if (!again || again.dayId !== selected || !canRecord) return;
+  if (saving) return newBrewProblem("Wait for the save under way to finish, then start the new log.");
+  stashDraft(false);
+  if ([...drafts.values()].some(draft => draft.dayId === selected && (draft.badInput || draftHasValues(draft)))) {
+    return newBrewProblem("Something is typed here but not saved. Save it to keep it in this log, or clear it. Then start the new log.");
+  }
+  const state = await localState(db);
+  await changeDay(db, again.dayId, "finish");
+  selected = "";
+  await beginLog(state, availableRecipe(state.recipe) ? state.recipe : undefined, again.name, "stage-title");
+  setText("stage-announce", `Started "${again.name}". The earlier log is finished.`);
+}));
+$("keep-log").addEventListener("click", () => run(async () => {
+  const again = newBrew;
+  if (!again) return;
+  await keepLog(db, again.dayId, again.started.entry_id);
+  await render();
+  $("stage-title").focus();
 }));
 async function downloadSummary(dayId) {
   await sync();

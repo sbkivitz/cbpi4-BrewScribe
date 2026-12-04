@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
-import {availableRecipe, currentRecipeContext, recipeIdentity, stageRecipePrompt, worksheetNavigation, recipeHopPlan, recipeHopsForStage, parseRecipeHop, parseRecipeAddition, recipeFiningsForStage, recipeStepPhase} from "../cbpi4_BrewScribe/web/recipe.js";
+import {availableRecipe, brewAgain, currentRecipeContext, recipeIdentity, stageRecipePrompt, worksheetNavigation, recipeHopPlan, recipeHopsForStage, parseRecipeHop, parseRecipeAddition, recipeFiningsForStage, recipeStepPhase} from "../cbpi4_BrewScribe/web/recipe.js";
+
+test("another brew is begun in a log once a step runs after the newest time its recipe ran to the end", () => {
+  const step = (sequence, status, id = "rest") => ({entry_id: `s${sequence}`, sequence, kind: "step",
+    data: {event: "step_state_observed", step: {id, name: id, status}}});
+  const done = sequence => ({entry_id: `d${sequence}`, sequence, kind: "step",
+    data: {event: "recipe_complete_observed", recipe_name: "Test recipe"}});
+  const reading = sequence => ({entry_id: `r${sequence}`, sequence, kind: "ph", data: {value: 5.3}});
+  // A brew still going, and one whose recipe finished while its final readings are taken: no other brew.
+  assert.equal(brewAgain([step(1, "A"), step(2, "D"), reading(3)]), null);
+  assert.equal(brewAgain([step(1, "A"), step(2, "D"), done(3), reading(4), step(5, "I")]), null);
+  // A step running after the end is another brew; its first running step is the one answered for. Order of arrival
+  // doesn't matter, only the server's sequence.
+  const again = brewAgain([step(7, "A", "boil"), done(3), step(1, "A"), step(6, "A"), step(5, "I")]);
+  assert.deepEqual([again.finished.entry_id, again.started.entry_id], ["d3", "s6"]);
+  // Only the newest end counts: a brew begun after an earlier end, which ran to the end in turn, isn't asked about.
+  assert.equal(brewAgain([done(3), step(4, "A"), done(5)]), null);
+  assert.equal(brewAgain([done(3), step(4, "A"), done(5), step(6, "A")]).started.entry_id, "s6");
+  // An entry only on this device has no sequence and isn't one of the server's observations.
+  assert.equal(brewAgain([done(3), {...step(4, "A"), sequence: undefined, pending: true}]), null);
+});
 
 test("shared phase cases recognize sparge aliases and types, not hot water preparation or temperature guesses", () => {
   const cases = JSON.parse(readFileSync(new URL("./recipe_phase_cases.json", import.meta.url), "utf8"));

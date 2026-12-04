@@ -241,7 +241,8 @@ colours, black input faces, amber for attention and red for errors.
   (in the alarm line and on the Brew Day button), BrewScribe's server out of
   reach (the offline bar), unsaved fields and other drafts, entries waiting to
   send, a recipe not being followed, a server clock known to be out of sync, a
-  reminder status that can't be read, and the wrong-vessel warning. Text is
+  reminder status that can't be read, the wrong-vessel warning, and another
+  brew begun in a log that already holds one. Text is
   light amber (`amber`) on dark amber (`amber-soft`), edged in `amber-line`.
   Guidance, "clock not verified", the Finish button and a probe whose oldest
   readings CraftBeerPi has already deleted are not amber: amber used for
@@ -654,6 +655,18 @@ withdrawn ones. **Clear** sits at the far end of the Save row, away from Save.
 For 10 seconds after a clear, **Undo clear** takes its place: there's nothing
 left to clear, and typing again brings Clear back. Short phone layouts keep
 these states whole rather than breaking inside a word.
+
+### Another brew in the open log
+
+When a step runs again after the open log's recipe ran to the end in it, an
+amber box under the stage's title asks, in a few sentences, whether this is a
+new brew: what ran to the end and when, what **Start a new log** does (it
+finishes this log and opens one named after the recipe and the date), and how
+many entries saved since stay in this log. **Start a new log** is blue, and
+**Keep using this log** secondary. BrewScribe never starts or finishes a log
+by itself. Something typed and not saved holds **Start a new log** back, with
+a reason in the box. Answered, the box goes and the cursor goes to the stage's
+title.
 
 ### Past brews
 

@@ -272,6 +272,12 @@ button.brew-name::after { content: ""; position: absolute; inset: -.55rem -.3rem
 .other-drafts { margin: .35rem 0 .55rem; padding: .2rem .65rem; color: var(--amber); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 4px; }
 .other-drafts p { margin: 0; }
 .other-drafts button.quiet { min-height: 44px; padding-inline: .35rem; }
+/* Another brew begun in a log that already holds one: amber, as it needs an answer, under the stage's title. */
+.new-brew { margin: 0 0 .75rem; padding: .6rem .85rem .75rem; color: var(--amber); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 4px; }
+.new-brew h3 { margin: 0 0 .3rem; color: var(--amber); font-size: 1.1rem; }
+.new-brew p { margin: 0 0 .5rem; max-width: 70ch; }
+.new-brew .actions { margin-top: .5rem; }
+.new-brew .field-error { margin: .5rem 0 0; }
 /* Following CraftBeerPi's recipe, said in words, with one button that goes back to it. */
 .follow-control { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .75rem; margin: 0 0 .5rem; }
 .follow-state { margin: 0; color: var(--muted); }

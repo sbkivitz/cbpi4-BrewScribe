@@ -210,6 +210,15 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
           <div><h2 id="stage-title" tabindex="-1">General entry</h2></div>
           <a id="jump-history" class="secondary-link" href="#history-heading">Recent activity</a>
         </div>
+        <section id="new-brew" class="new-brew" aria-labelledby="new-brew-title" hidden>
+          <h3 id="new-brew-title">CraftBeerPi is brewing again</h3>
+          <p id="new-brew-text"></p>
+          <div class="actions">
+            <button id="start-new-log" type="button">Start a new log</button>
+            <button id="keep-log" class="secondary" type="button">Keep using this log</button>
+          </div>
+          <p id="new-brew-error" class="field-error" role="alert" hidden></p>
+        </section>
         <p id="recording-availability" class="guidance">Start a brew log above to record your first entry.</p>
           <fieldset id="recording-fields" disabled>
             <legend class="sr-only">Stage readings, additions and notes</legend>

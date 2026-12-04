@@ -599,6 +599,9 @@ try {
     // A link, on arrival, to a finished brew this device hasn't seen: fetched from BrewScribe's server, then opened. The
     // brew is made while no BrewScribe page is open, so no update can bring it here before the link is followed.
     await call("Page.navigate", {url: "about:blank"});
+    // An earlier case leaves a volume typed and not saved, so leaving asks first and the check answers it. The next
+    // page waits until this one has gone: opened while the question is answered, the browser refuses it.
+    await waitFor('location.href==="about:blank"', "The page didn't leave for a blank one");
     const unseen = randomUUID();
     for (const [path, body] of [["/api/days", {day_id: unseen, name: "Linked from Figures", started_at: "2024-03-04T18:00:00Z"}],
       [`/api/days/${unseen}/finish`, {}]]) {
@@ -855,7 +858,7 @@ try {
       return views;
     };
     let spargeViews;
-    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "sparge-held", "loaded-after-start", "prepare-offline"]) {
+    for (const name of ["initial-and-progress", "manual-and-change", "auto-sparge", "reminder-stage-until-next-step", "sparge-held", "loaded-after-start", "brew-again", "brew-again-answered", "prepare-offline"]) {
       matrix = await evaluate(`(async()=>{const suite=await import("/__tests__/recipe.js");return suite.runRecipeCase(${JSON.stringify(name)});})()`);
       await shot(`recipe-${name}`);
       if (name === "sparge-held") spargeViews = await spargeLayouts();

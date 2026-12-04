@@ -63,6 +63,22 @@ async function save(form = "entry-form") {
   protectedEntries.push(...fresh.map(entry => ({entry_id: entry.entry_id, data: entry.data})));
   return fresh;
 }
+// loaded-after-start's recipe with its two steps in the given states, for running it again (brew-again).
+const todayRun = statuses => ({basic: {name: "Today's recipe"}, steps: [
+  {id: "today-rest", name: "Saccharification", type: "MashStep", status: statuses[0], props: {Kettle: "recipe-mash", Temp: 154}},
+  {id: "today-boil", name: "Boil", type: "BoilStep", status: statuses[1], props: {Kettle: "recipe-bk"}},
+]});
+const asked = () => !!$("new-brew").checkVisibility();
+const ended = async () => (await state()).entries.filter(entry => entry.day_id === dayId &&
+  entry.data?.event === "recipe_complete_observed").length;
+// Waits for the server's observations of CraftBeerPi to reach the page, asking it to sync now and then.
+async function observed(condition, message) {
+  let nudged = 0;
+  await wait(async () => {
+    if (performance.now() - nudged > 400) { nudged = performance.now(); window.dispatchEvent(new Event("online")); }
+    return await condition() && await synced();
+  }, message);
+}
 export async function runRecipeCase(name) {
   db ||= await storage.openDatabase("brewscribe:/");
   if (name === "initial-and-progress") {
@@ -428,6 +444,70 @@ export async function runRecipeCase(name) {
     today.steps[0].status = "D"; today.steps[1].status = "A"; await host(today);
     await wait(() => currentStage() === "boil" && $("follow-state").dataset.state === "following",
       "Following did not carry on to the boil after a setting changed");
+  } else if (name === "brew-again") {
+    // The log from loaded-after-start, its recipe at the boil. Once it has run to the end, starting it again is another
+    // brew: BrewScribe asks whether to finish the log and start a new one, and never does either by itself.
+    await host(todayRun(["D", "D"]));
+    await observed(async () => await ended() === 1, "The recipe running to the end wasn't recorded");
+    check(!asked(), "Another brew was asked about before any step ran again");
+    // Reset and started again: another brew in the same log.
+    await host(todayRun(["I", "I"]));
+    await host(todayRun(["A", "I"]));
+    await observed(asked, "Starting the recipe again after it ran to the end didn't ask about another brew");
+    check($("new-brew-text").textContent.startsWith("Today's recipe ran to the end in this log today at ") &&
+      $("new-brew-text").textContent.includes(` opens "Today's recipe · `) && !$("new-brew-text").textContent.includes("saved since") &&
+      !(await state()).days.some(day => day.day_id !== dayId && day.status !== "finished"),
+      `Asking about another brew said the wrong thing, or started a log by itself: ${$("new-brew-text").textContent}`);
+    // What's saved before answering stays in this log, and the question says so.
+    input("note", "First note of the second brew");
+    await save("note-form");
+    await wait(() => $("new-brew-text").textContent.endsWith("The 1 entry saved since this brew began stays in this log."),
+      "Asking about another brew didn't say an entry saved since stays in this log");
+    $("new-brew").scrollIntoView({block: "center"});
+  } else if (name === "brew-again-answered") {
+    // Keep using this log: not asked again about this brew, here or after a redraw.
+    const logName = (await state()).days.find(day => day.day_id === dayId).name;
+    $("keep-log").click();
+    await wait(async () => !asked() && !!(await state()).keptLogs[dayId], "Keep using this log didn't stop the question");
+    check(document.activeElement === $("stage-title"), "The cursor wasn't put back at the stage after Keep using this log");
+    await observed(async () => !asked(), "A redraw asked again about a brew the brewer kept in this log");
+    const kept = (await state()).days.find(day => day.day_id === dayId);
+    check(!asked() && kept.status !== "finished" && kept.name === logName, "Keep using this log changed the log");
+    // That brew runs to the end in turn, and another is begun: asked again.
+    await host(todayRun(["D", "D"]));
+    await observed(async () => await ended() === 2, "The second run to the end wasn't recorded");
+    check(!asked(), "Asked about another brew while the second was only finishing");
+    await host(todayRun(["I", "I"]));
+    await host(todayRun(["A", "I"]));
+    await observed(asked, "A third brew in the log wasn't asked about");
+    // Something typed and not saved holds the new log back: saved, it would stay in this one.
+    input("ph", "5.31");
+    $("start-new-log").click();
+    await wait(() => !!$("new-brew-error").checkVisibility() && $("new-brew-error").textContent.startsWith("Something is typed here but not saved."),
+      "Start a new log didn't say what's typed and not saved holds it back");
+    check((await state()).selected === dayId && (await state()).days.find(day => day.day_id === dayId).status !== "finished",
+      "Start a new log finished the log with something typed and not saved");
+    input("ph", "");
+    // Start a new log: this one finished, a new one open, named and following the recipe CraftBeerPi has.
+    const before = dayId;
+    $("start-new-log").click();
+    await wait(async () => {
+      const now = await state();
+      return now.selected && now.selected !== before && now.days.find(day => day.day_id === before)?.status === "finished" &&
+        now.recipeLinks[now.selected]?.recipe?.name === "Today's recipe" && !now.recipeLinks[now.selected].pending && await synced();
+    }, "Start a new log didn't finish this log and open a new one following the recipe");
+    dayId = (await state()).selected;
+    confirmedId = (await state()).recipeLinks[dayId].entry_id;
+    const opened = (await state()).days.find(day => day.day_id === dayId);
+    check(opened.status === "active" && opened.name.startsWith("Today's recipe · ") && !asked() &&
+      document.activeElement === $("stage-title") && $("log-title").textContent === opened.name,
+      `The new log wasn't the one promised, or the page didn't show it: ${JSON.stringify(opened)}`);
+    await wait(() => currentStage() === "mash_start" && $("follow-state").dataset.state === "following",
+      "The new log didn't follow the running rest");
+    const remote = await (await fetch("/api/days")).json();
+    const days = remote.days || remote;
+    check(days.find(day => day.day_id === before)?.status === "finished" && days.find(day => day.day_id === dayId)?.status === "active",
+      "The server didn't finish the old log and open the new one");
   } else if (name === "prepare-offline") {
     finishBrewDay();
     await wait(async () => !$("start-panel").hidden && await synced(), "Recipe log did not finish normally");

@@ -477,6 +477,15 @@ when it finishes. Entries that a disconnected device sends later still join
 the finished brew. After that, BrewScribe records nothing more for the brew:
 the printed report has boxes to write in what you measure later.
 
+If a recipe that already ran to the end in the open log is started again, or
+another one is, BrewScribe asks under the stage's title whether this is a new
+brew. **Start a new log** finishes the open log and starts another, named
+after the recipe and the date and following it. **Keep using this log**
+carries on as before and isn't asked again for that brew. Entries never move
+between logs, so anything saved before you answer stays in the open log, and
+the question says how many there are. Something typed and not saved holds
+**Start a new log** back until it's saved or cleared.
+
 ### The finished-brew report
 
 **Review finished brew day** shows the report inside BrewScribe; it's the same

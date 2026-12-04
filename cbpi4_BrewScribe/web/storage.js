@@ -85,7 +85,16 @@ export async function localState(db) {
       .filter(item => item.id.startsWith("recipe-plan:")).map(item => [item.id.slice(12), item.value])),
     keptLevels: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
       .filter(item => item.id.startsWith("kept-level:")).map(item => [item.id.slice(11), item.value])),
+    keptLogs: Object.fromEntries((await requestResult(tx.objectStore("settings").getAll()))
+      .filter(item => item.id.startsWith("kept-log:")).map(item => [item.id.slice(9), item.value])),
   }));
+}
+
+/* The brewer's answer, on this browser, to "another brew has begun in this log": keep using it for the brew whose first
+   running step is this entry. A later brew in the same log is asked about again. */
+export async function keepLog(db, dayId, startedEntryId) {
+  return transact(db, ["settings"], "readwrite", tx =>
+    tx.objectStore("settings").put({id: `kept-log:${dayId}`, value: startedEntryId}));
 }
 
 /* The HLT's level before the sparge that BrewScribe's server keeps for a brew until the level after, as the server last
