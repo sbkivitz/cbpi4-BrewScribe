@@ -275,8 +275,14 @@ In the open stage:
 
 After each save, a receipt beside the Save button says what was saved, in
 which vessel and stage, at what time, and whether it has reached CraftBeerPi
-("on the server") or is waiting on this device. **Recent activity** lists every
-entry.
+("on the server") or is waiting on this device.
+
+The **Brew log** lists every entry in the brew: yours, and the steps
+CraftBeerPi ran. It runs oldest first with the newest at the bottom, like a
+paper log, and stays at the newest unless you scroll up to read; then a
+button counts what came in below. Select an entry for its details, or to
+correct it. On a screen 1600 pixels or wider it has its own column beside the
+worksheet; on narrower screens it's under the stages.
 
 Sample temperatures use CraftBeerPi's temperature unit setting. Volumes can be
 US gallons or liters; the browser remembers your choice.

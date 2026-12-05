@@ -32,20 +32,25 @@
   --stale: #6b7785;
   --display-font: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", "Segoe UI", sans-serif;
   --navigation-height: 3.75rem;
+  /* The page's width, shared by the top bars, the page and the footer. At 1600px and wider the brew log takes a
+     column of its own beside the worksheet, and the page widens by that column so the worksheet keeps its width. */
+  --page-width: 1440px;
+  --log-width: 24rem;
+  --log-gap: 1.5rem;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { scroll-padding-top: calc(var(--navigation-height) + 7rem); }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.45 "Barlow", "Segoe UI", system-ui, sans-serif; }
 ::selection { color: var(--on-action); background: var(--action); }
-header, main, footer { width: min(100%, 1440px); margin-inline: auto; padding: 1rem 2rem; }
+header, main, footer { width: min(100%, var(--page-width)); margin-inline: auto; padding: 1rem 2rem; }
 .app-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1rem .75rem; }
 h1 { margin: 0; font-family: var(--display-font); font-size: 1.75rem; line-height: 1.2; letter-spacing: .03em; }
 .app-header p { margin: .25rem 0 0; color: var(--muted); }
 .app-header .badge { overflow-wrap: anywhere; }
 .header-utilities { display: flex; align-items: center; justify-content: end; gap: .75rem; flex-wrap: wrap; }
 .app-top { position: sticky; top: 0; z-index: 5; }
-.app-navigation { display: flex; align-items: center; gap: .5rem; width: min(100%, 1440px); min-height: 3.75rem; margin-inline: auto; padding: .35rem 2rem; background: var(--bar); border-bottom: 1px solid var(--line); }
+.app-navigation { display: flex; align-items: center; gap: .5rem; width: min(100%, var(--page-width)); min-height: 3.75rem; margin-inline: auto; padding: .35rem 2rem; background: var(--bar); border-bottom: 1px solid var(--line); }
 .app-navigation > button { flex: 0 1 10rem; }
 .app-navigation button[aria-current="page"],
 .app-navigation button[aria-current="page"]:hover:not(:disabled) { color: var(--on-action); background: var(--action); border-color: var(--accent); }
@@ -73,14 +78,14 @@ h1 { margin: 0; font-family: var(--display-font); font-size: 1.75rem; line-heigh
 /* Brew Day's "opens in another tab" mark, the box and arrow its BREWSCRIBE tab uses. */
 .opens-tab { width: .8em; height: .8em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: -.05em; }
 /* Not connected to BrewScribe's server: said in the sticky top, so a save made now isn't taken for one on the server. */
-.offline-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; width: min(100%, 1440px); margin-inline: auto; padding: .3rem 2rem; color: var(--amber); background: var(--amber-soft); border-bottom: 2px solid var(--amber-line); }
+.offline-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; width: min(100%, var(--page-width)); margin-inline: auto; padding: .3rem 2rem; color: var(--amber); background: var(--amber-soft); border-bottom: 2px solid var(--amber-line); }
 .offline-bar p { flex: 1 1 18rem; margin: 0; font-weight: 600; }
 .offline-bar p::before { content: "\25F7\00a0"; content: "\25F7\00a0" / ""; }
 .offline-bar button { min-height: 40px; padding-block: .35rem; }
 /* What Brew Day is waiting for, first one in the line as its title bar shows it, in Brew Day's colours and icons: a
    bell on amber for a prompt, a triangle for a warning, and an error on red. Never a timer: it goes when CraftBeerPi
    says it was answered or withdrawn, or, for an error or warning, when dismissed here. */
-.cbpi-alarm { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; width: min(100%, 1440px); margin-inline: auto; padding: .45rem 2rem; color: var(--amber); background: var(--amber-soft); border: 2px solid var(--amber-line); }
+.cbpi-alarm { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; width: min(100%, var(--page-width)); margin-inline: auto; padding: .45rem 2rem; color: var(--amber); background: var(--amber-soft); border: 2px solid var(--amber-line); }
 .cbpi-alarm[data-tone="error"] { color: #fff; background: var(--alarm-bg); border-color: var(--error-line); }
 .cbpi-alarm-icon { flex: none; display: inline-flex; color: var(--amber-line); }
 .cbpi-alarm[data-tone="error"] > .cbpi-alarm-icon, .cbpi-alarm-list li[data-tone="error"] .cbpi-alarm-icon { color: #fff; }
@@ -246,6 +251,15 @@ button.brew-name::after { content: ""; position: absolute; inset: -.55rem -.3rem
 #start-form button { flex: 0 1 auto; }
 .brew-workspace { display: block; }
 .record-column, .support-column { min-width: 0; }
+@media (min-width: 1600px) {
+  /* A monitor: the brew log in a column of its own on the right, pinned under the top bar while the worksheet
+     scrolls, and as tall as the screen allows (the page sets --brew-log-height as the column comes up to the top). */
+  :root { --page-width: calc(1440px + var(--log-width) + var(--log-gap)); }
+  .brew-workspace { display: grid; grid-template-columns: minmax(0, 1fr) var(--log-width); column-gap: var(--log-gap); align-items: start; }
+  .brew-log { position: sticky; top: calc(var(--navigation-height) + .75rem); max-height: var(--brew-log-height, calc(100dvh - var(--navigation-height) - 1.5rem)); margin: .5rem 0 0; }
+  .brew-log #entries { max-height: none; }
+  .brew-log .log-return, .composer #jump-history { display: none; }
+}
 .support-column { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1rem; align-items: start; }
 .support-column > :first-child { grid-column: 1 / -1; }
 .tools-panel { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .5rem; }
@@ -570,23 +584,49 @@ output { display: block; margin: .75rem 0; overflow-wrap: anywhere; }
 #recipe-steps { padding-left: 1.25rem; }
 #recipe-steps li { padding-block: .3rem; overflow-wrap: anywhere; }
 .empty-state { color: var(--muted); padding: .75rem 0; }
-#entries { list-style: none; margin: 0; padding: 0; }
-#entries > li { padding: 1rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-#entries:not(.expanded) > li:nth-child(n+5) { display: none; }
-.entry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .5rem; margin-bottom: .35rem; }
-.entry-kind { font-weight: 700; font-size: .85rem; }
-.entry-sync { font-size: .8rem; color: var(--muted); }
-.entry-sync.pending { color: var(--amber); font-weight: 600; }
-.entry-time { margin-inline-start: auto; font-size: .8rem; color: var(--muted); }
-.entry-data { display: block; white-space: pre-wrap; }
-.entry-context { font-size: .85rem; color: var(--muted); margin: .4rem 0 0; }
-.entry-meta { font-size: .8rem; color: var(--muted); }
-.entry-raw { margin: .5rem 0 0; padding: .75rem; background: var(--face); border-radius: 4px; font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.entry-details summary { font-size: 1rem; font-weight: 400; }
-/* Replaced and withdrawn entries stay in the list, marked, and struck through so they don't read as standing. */
+/* The brew log: everything in this brew, oldest first, one compact row each, newest at the bottom like a paper log.
+   It scrolls inside its own box and stays at the newest unless you scroll up to read. */
+.brew-log { display: flex; flex-direction: column; min-height: 0; padding-bottom: .5rem; }
+.brew-log > .section-heading { align-items: baseline; }
+.brew-log > .log-return { align-self: start; }
+.brew-log .log-help { margin: .35rem 0 .5rem; }
+.log-scroll { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+#entries { flex: 1 1 auto; min-height: 0; max-height: min(40rem, 70dvh); margin: 0; padding: 0; overflow-y: auto; list-style: none; border-top: 1px solid var(--line); scroll-padding-top: 2rem; }
+#entries > li { overflow-wrap: anywhere; }
+/* A date line at the top and wherever the date changes; it stays at the top of the box while its day scrolls by. */
+.log-day { position: sticky; top: 0; z-index: 1; padding: .45rem .25rem .3rem; background: var(--surface); border-bottom: 1px solid var(--line); color: var(--muted); font: 600 .9rem/1.2 var(--display-font); letter-spacing: .04em; }
+.log-day h3 { margin: 0; font: inherit; }
+.log-row > summary { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr) .9rem; column-gap: .5rem; align-items: baseline; align-content: center; min-height: 44px; padding: .45rem .25rem; font-weight: 400; list-style: none; }
+.log-row > summary::-webkit-details-marker { display: none; }
+.log-row > summary::after { content: "\25B8"; color: var(--muted); font-size: .8rem; text-align: end; }
+.log-row[open] > summary::after { content: "\25BE"; }
+.log-row > summary:hover { background: var(--surface-muted); }
+.log-row[open] > summary { background: var(--surface-muted); }
+.entry-time { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.log-text { display: grid; gap: .1rem; min-width: 0; }
+.entry-data { color: var(--ink); font-variant-numeric: tabular-nums; white-space: pre-wrap; }
+.log-kind { margin-right: .1rem; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.entry-context { color: var(--muted); font-size: .85rem; }
+/* CraftBeerPi's steps and BrewScribe's own records: quieter, one line. A step starting is a rule across the log, so
+   readings group under the step they were taken in. */
+.log-auto .log-row > summary { padding-block: .3rem; }
+.log-auto .entry-data { color: var(--muted); font-size: .875rem; }
+.log-step-start { border-top: 1px solid var(--line); }
+.log-step-start .entry-data { color: var(--ink); font-weight: 600; }
+/* Replaced and withdrawn entries stay in the log, marked, and struck through so they don't read as standing. */
 #entries > li.superseded .entry-data { color: var(--muted); text-decoration: line-through; }
-.entry-fate { margin: .35rem 0 0; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.entry-fate { color: var(--muted); font-size: .85rem; font-weight: 600; }
+/* Saved on this device and not yet on the server: said in words, in amber. */
+#entries > li.pending { background: var(--amber-soft); }
+.entry-sync.pending { color: var(--amber); font-size: .85rem; font-weight: 600; }
+.log-more { padding: .1rem .25rem .75rem 4.9rem; background: var(--surface-muted); font-size: .9rem; }
+.log-more p { margin: .35rem 0 0; }
+.entry-meta { color: var(--muted); font-size: .8rem; }
+.entry-raw { margin: .5rem 0 0; padding: .75rem; background: var(--face); border-radius: 4px; font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry-details summary { min-height: 44px; font-size: .9rem; font-weight: 400; }
 .entry-correct { min-height: 44px; margin-top: .25rem; padding-inline: 0; }
+/* While you read further up, entries that come in below are counted on a button that takes you down to them. */
+.log-newer { position: absolute; bottom: .75rem; left: 50%; z-index: 2; transform: translateX(-50%); min-height: 44px; padding: .5rem 1rem; white-space: nowrap; }
 #history-status:not(:empty) { margin: .5rem 0; }
 /* Correct... */
 .correct-original { font-weight: 600; }
@@ -595,7 +635,6 @@ output { display: block; margin: .75rem 0; overflow-wrap: anywhere; }
 .correct-choices button { text-align: start; }
 #correct-error { color: var(--error); background: var(--error-soft); border: 1px solid var(--error-line); border-radius: 4px; padding: .6rem .75rem; }
 .correct-withdraw { margin-top: 1.5rem; padding-top: .75rem; border-top: 1px solid var(--line); }
-#history-toggle { margin-top: 1rem; }
 footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
 .flow-trend { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
 .flow-graph { display: grid; grid-template-columns: minmax(3rem, max-content) minmax(0, 1fr); gap: .5rem; margin-top: .75rem; }
@@ -675,7 +714,7 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
   .reading-jumps { gap: .25rem; justify-content: space-between; }
   .reading-jumps a { padding-inline: .1rem; }
   /* The pinned Save row stays at two lines on a phone: Save, its Undo or Correct…, and Clear (or Undo clear) at the far
-     end; then where it goes, or the receipt in at most two lines (read out whole, and kept in Recent activity). */
+     end; then where it goes, or the receipt in at most two lines (read out whole, and kept in the brew log). */
   .save-row { gap: .25rem .5rem; }
   #save { min-width: 0; }
   .save-row .save-undo, .save-row .save-correct { order: 1; }

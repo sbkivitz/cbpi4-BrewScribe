@@ -94,6 +94,33 @@ try {
     dialog.close();
     results.push({width, passed: true, placements});
   }
+  // The brew log: a column of its own beside the worksheet from 1600px, with the worksheet as wide as on a 1440px page,
+  // pinned under the top bar and no taller than the window; narrower, it stays under the stages.
+  for (const width of [1366, 1600, 1920]) {
+    frame.width = width; frame.style.width = `${width}px`; frame.height = 1000;
+    view.scrollTo(0, 0);
+    await settle();
+    check(page.documentElement.scrollWidth <= width + 1, `Horizontal overflow at ${width}`);
+    const record = page.querySelector(".record-column").getBoundingClientRect(), log = $("brew-log");
+    let box = log.getBoundingClientRect();
+    if (width < 1600) {
+      check(box.top >= record.bottom - 1 && Math.abs(box.left - record.left) < 2 && view.getComputedStyle(log).position !== "sticky",
+        `The brew log isn't under the stages at ${width}`);
+      continue;
+    }
+    check(box.left >= record.right + 16 && Math.abs(box.width - 384) < 2 && Math.abs(box.top - record.top) < 12,
+      `The brew log isn't a column beside the worksheet at ${width}: ${JSON.stringify([record, box])}`);
+    if (width === 1920) check(Math.abs(record.width - 1376) < 2, `The worksheet isn't its 1440px-page width at 1920: ${record.width}`);
+    $("composer").scrollIntoView({block: "start", behavior: "instant"});
+    view.dispatchEvent(new Event("scroll")); await settle(); await settle();
+    box = log.getBoundingClientRect();
+    const nav = page.getElementById("app-top").getBoundingClientRect();
+    check(box.top >= nav.bottom && box.top - nav.bottom < 20 && box.bottom <= 1000,
+      `The brew log isn't pinned under the top bar within the window at ${width}: ${JSON.stringify([nav, box])}`);
+    check($("jump-history").getClientRects().length === 0 && log.querySelector(".log-return").getClientRects().length === 0,
+      `The jumps between the worksheet and the brew log still show beside it at ${width}`);
+    results.push({width, passed: true, log: [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height)]});
+  }
   window.brewscribeLayoutResult = {passed: true, viewports: results};
 } catch (error) {
   window.brewscribeLayoutResult = {passed: false, error: error.message, viewports: results}; throw error;

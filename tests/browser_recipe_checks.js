@@ -244,7 +244,7 @@ export async function runRecipeCase(name) {
     check(row?.querySelector(".entry-data").textContent === "Sparge water from HLT: 5.4 US gal (HLT 10.0 → 4.6)" &&
       $("save-status-brief").textContent.includes("5.4 US gal from HLT · Sparge water") &&
       !$("level-before").value && !$("level-after").value && !shown("sparge-line"),
-      "Recent activity or the receipt wrote the sparge water as what the HLT holds, or the levels stayed typed");
+      "The brew log or the receipt wrote the sparge water as what the HLT holds, or the levels stayed typed");
     $("next-stage").click();
     await wait(() => currentStage() === "first_runnings", "First runnings cannot be selected after Sparge water");
     $("next-stage").click();

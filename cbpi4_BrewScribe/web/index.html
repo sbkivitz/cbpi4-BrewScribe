@@ -208,7 +208,7 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
       <section id="composer" class="composer" aria-labelledby="stage-title" tabindex="-1">
         <div class="section-heading">
           <div><h2 id="stage-title" tabindex="-1">General entry</h2></div>
-          <a id="jump-history" class="secondary-link" href="#history-heading">Recent activity</a>
+          <a id="jump-history" class="secondary-link" href="#history-heading">Brew log</a>
         </div>
         <section id="new-brew" class="new-brew" aria-labelledby="new-brew-title" hidden>
           <h3 id="new-brew-title">CraftBeerPi is brewing again</h3>
@@ -502,18 +502,18 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
           </fieldset>
         <p id="draft-state" class="draft-state" hidden></p>
       </section>
-
-      <section class="card history" aria-labelledby="history-heading">
-        <div class="section-heading"><h2 id="history-heading" tabindex="-1">Recent activity</h2><span id="entry-count" class="muted">No entries yet</span></div>
-        <a class="secondary-link" href="#composer">Return to worksheet</a>
-        <p id="history-status" class="save-status" role="status"></p>
-        <p id="history-empty" class="empty-state">Your first reading belongs here. Record only what you actually measured or added.</p>
-        <p id="history-order" class="muted" hidden>Newest receipts first; entries waiting on this device appear at the top. Open entry details for original timestamps and clock confidence.</p>
-        <ol id="entries"></ol>
-        <button id="history-toggle" class="secondary" type="button" aria-expanded="false" aria-controls="entries" hidden>Show all entries</button>
-      </section>
     </div>
-
+    <section id="brew-log" class="card history brew-log" aria-labelledby="history-heading">
+      <div class="section-heading"><h2 id="history-heading" tabindex="-1">Brew log</h2><span id="entry-count" class="muted">No entries yet</span></div>
+      <a class="secondary-link log-return" href="#composer">Return to worksheet</a>
+      <p id="history-status" class="save-status" role="status"></p>
+      <p id="history-empty" class="empty-state">Your first reading belongs here. Record only what you actually measured or added.</p>
+      <p id="history-order" class="muted log-help" hidden>Oldest first, newest at the bottom. Select an entry for its details or to correct it.</p>
+      <div class="log-scroll">
+        <ol id="entries" aria-labelledby="history-heading"></ol>
+        <button id="log-newer" class="log-newer" type="button" hidden></button>
+      </div>
+    </section>
   </div>
   <details id="tools-panel" class="tools-panel">
     <summary>Tools &amp; setup</summary>

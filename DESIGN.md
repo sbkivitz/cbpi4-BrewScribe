@@ -291,7 +291,9 @@ controls never shrink with it.
 
 ## Layout
 
-The page is at most `1440px` wide. The stages run down the page in order; the
+The page is at most `1440px` wide, or `1848px` from `1600px` up, where the
+brew log takes a `24rem` column beside the worksheet (see Brew log). The
+stages run down the page in order; the
 open stage holds a single shared recording form. Other stages fold to one line
 each, showing every value saved there (no count, no cap) and never a
 completion state that wasn't recorded.
@@ -649,12 +651,41 @@ A large receipt sits beside Save, in words, naming the vessel, stage and time:
 "◷ Saved on this device · pH 5.42 in Mash Tun · Early mash · 2:28 PM · sends
 when connected". For 10 seconds **Undo** sits beside it (it withdraws the
 entry and puts the typed values back if their boxes are still empty), then
-**Correct…**. Receipt numbers appear only in Recent activity, which also
-offers Correct… on each standing entry of an open brew and marks replaced and
-withdrawn ones. **Clear** sits at the far end of the Save row, away from Save.
-For 10 seconds after a clear, **Undo clear** takes its place: there's nothing
-left to clear, and typing again brings Clear back. Short phone layouts keep
-these states whole rather than breaking inside a word.
+**Correct…**. Receipt numbers appear only in the brew log, where each
+standing entry of an open brew opens to Correct…, and replaced and withdrawn
+ones are marked. **Clear** sits at the far end of the Save row, away from
+Save. For 10 seconds after a clear, **Undo clear** takes its place: there's
+nothing left to clear, and typing again brings Clear back. Short phone
+layouts keep these states whole rather than breaking inside a word.
+
+### Brew log
+
+Every entry in the brew, in the order the server received them: oldest
+first, the newest at the bottom like a paper log, then any still waiting on
+this device in the order they were saved. A date line starts each day and
+stays at the top of the box while that day scrolls by. Each row is the time,
+as CraftBeerPi's clock setting writes it, then what was saved in the same
+words as before ("Mash Tun: pH 5.40 at 68 F") with its stage under it ("Early
+mash, during Protein Rest"). CraftBeerPi's steps and BrewScribe's own records
+are one quieter line ("Whirlpool done"). A step starting is bold with a rule
+above it, so readings group under their step. Replaced and withdrawn entries
+stay, struck through, with what happened to them. Entries waiting to send are
+tinted amber and say "◷ Waiting to send". Rows are at least 44px tall.
+
+Any row opens for the recipe and stage in full, **Correct…** while the brew
+is open, its receipt and its record. Opened rows stay open across redraws.
+The log scrolls in its own box and keeps to the newest entry. Scrolled up, it
+stays put, and a blue button at its foot counts what came in below ("↓ 2 new
+entries") and goes down to them. The heading's count says "41 entries, all
+on the server" or "41 entries, 3 waiting to send".
+
+From `1600px` it's a `24rem` column beside the worksheet, pinned under the
+sticky top and as tall as the window allows. The page widens by the column
+(`1848px`), so the worksheet keeps its width on a 1920 monitor, and Past
+brews widens with it so the top buttons don't move between views. The
+worksheet's **Brew log** link and the log's **Return to worksheet** are
+hidden there. Narrower, it sits under the stages in a box at most 70% of the
+screen tall.
 
 ### Another brew in the open log
 

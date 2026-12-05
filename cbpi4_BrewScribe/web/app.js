@@ -66,6 +66,11 @@ let openKeptLevel = null;
 /* Another brew begun in the selected log after its recipe ran to the end there (brewAgain), while the brewer hasn't
    said to keep using the log for it: {dayId, finished, started, name}, name being the new log's, or null. */
 let newBrew = null;
+/* The brew log (renderBrewLog): the log it last drew, the rows opened in it, and how many entries have come in below
+   while the brewer reads further up. */
+let logDay = "";
+const openLogRows = new Set();
+let logNewer = 0;
 /* Counts stage choices (and pauses or unlinks of recipe following), each counted as its storage write starts. A redraw
    notes it as its storage read starts, and the browser applies the two in that order, so a redraw that read before a
    choice knows its copy is old and leaves the stage alone. Otherwise a refresh landing between a choice and its write
@@ -2636,7 +2641,7 @@ async function render() {
       command.payload.entries?.some(item => item.entry_id === entry.entry_id))?.seq || 0;
     return order(b) - order(a);
   });
-  // Corrections and withdrawals add entries; nothing is edited. The stage views use what still stands; Recent activity
+  // Corrections and withdrawals add entries; nothing is edited. The stage views use what still stands; the brew log
   // keeps everything, marked.
   const gone = supersededEntries(entries);
   const standing = entries.filter(entry => entry.kind !== "withdrawal" && !gone.has(entry.entry_id));
@@ -2664,12 +2669,12 @@ async function render() {
     const synced = saved.every(entry => entry && !entry.pending && Number.isSafeInteger(entry.sequence));
     const stands = receipt.ids.filter(id => !gone.has(id));
     // Did it save, and where? Answered beside Save, large, by shape and words as well as colour; receipts name the
-    // vessel and stage. Receipt numbers stay in Recent activity's details.
+    // vessel and stage. Receipt numbers stay in the brew log's details.
     setText(status, "");
     brief.dataset.state = receipt.undone ? "undone" : synced ? "synced" : "local";
     const what = [`${receipt.names}${receipt.vessel ? ` ${receipt.from ? "from" : "in"} ${receipt.vessel}` : ""}`, receipt.stage].filter(Boolean).join(" · ");
     setText(`${status}-brief`, receipt.undone ? `\u21B6 Undone · ${receipt.names} withdrawn${receipt.restored ? " · back in the boxes to fix" : ""}`
-      : !stands.length ? `${receipt.names} · since replaced or withdrawn (see Recent activity)`
+      : !stands.length ? `${receipt.names} · since replaced or withdrawn (see the brew log)`
         : synced ? `\u2713 ${receipt.corrects ? "Corrected" : "Saved"} · ${what} · ${clockTime(receipt.at)} · on the server`
           : `\u25F7 ${receipt.corrects ? "Corrected" : "Saved"} on this device · ${what} · ${clockTime(receipt.at)} · sends when connected`);
     // A slip is fixed where it's seen: Undo for 10 seconds, then Correct... while the receipt shows.
@@ -2687,91 +2692,11 @@ async function render() {
   updateStageNavigation(standing, recipe);
   renderBrewSequence(state, standing);
   renderNewBrew(state, entries, standing);
-  setText("entry-count", entries.length ? `${counted(entries.length, "entry", "entries")}${pendingCount ? ` · ${pendingCount} waiting to send` : ""}` : "No entries yet");
+  setText("entry-count", entries.length ? `${counted(entries.length, "entry", "entries")}, ${pendingCount
+    ? `${pendingCount} waiting to send` : "all on the server"}` : "No entries yet");
   $("history-empty").hidden = !!entries.length;
   $("history-order").hidden = !entries.length;
-  $("history-toggle").hidden = entries.length <= 4;
-  setText("history-toggle", $("entries").classList.contains("expanded") ? "Show latest 4 entries" : `Show all ${counted(entries.length, "entry", "entries")}`);
-  const byId = new Map(entries.map(entry => [entry.entry_id, entry]));
-  const shortly = entry => entry ? `${entry.kind === "note" ? "note" : entryValue(entry, true)}, ${clockTime(entry.occurred_at)}` : "an entry not on this device";
-  paint("entries", [selected, entries, state.prompts[selected], correctable, clockFormat], list => {
-    for (const entry of entries) {
-    const row = document.createElement("li");
-    row.dataset.entryId = entry.entry_id;
-    const heading = document.createElement("div"), kind = document.createElement("span"), syncState = document.createElement("span");
-    heading.className = "entry-heading";
-    kind.className = "entry-kind";
-    kind.textContent = activityNames[entry.kind] || "Activity";
-    syncState.className = `entry-sync${entry.pending ? " pending" : ""}`;
-    syncState.textContent = entry.pending ? "\u25F7 On this device · waiting to send" : "\u2713 On the server";
-    heading.append(kind, syncState);
-    const occurred = new Date(entry.occurred_at);
-    if (Number.isFinite(occurred.getTime())) {
-      const time = document.createElement("time");
-      time.className = "entry-time";
-      time.dateTime = entry.occurred_at;
-      // The date in this browser's own short form; the time of day as CraftBeerPi's clock setting writes it.
-      time.textContent = stampText(occurred, clockFormat, {dateStyle: "short", timeStyle: "short"});
-      time.setAttribute("aria-label", `Reported time: ${time.textContent}`);
-      heading.append(time);
-    }
-    const text = document.createElement("span");
-    text.className = "entry-data";
-    text.textContent = entry.kind === "withdrawal"
-      ? `Took back: ${(entry.data.withdraws || []).map(id => shortly(byId.get(id))).join("; ")}`
-      : describe(entry);
-    const context = document.createElement("p");
-    context.className = "entry-context";
-    const metadata = document.createElement("details"), summary = document.createElement("summary"),
-      meta = document.createElement("p"), raw = document.createElement("pre");
-    metadata.className = "entry-details";
-    summary.textContent = "Record details";
-    meta.className = "entry-meta";
-    meta.textContent = `${entry.occurred_at} | ${entry.pending ? "Saved on this device; waiting to send" : `Server receipt ${entry.sequence}`} | ${entry.timing?.occurred_time_quality || "client-reported time"}`;
-    if (entry.timing?.estimated_occurred_at) {
-      meta.textContent += ` | Estimated time: ${entry.timing.estimated_occurred_at} (original unchanged)`;
-    }
-    if (entry.data.recipe_prompt_id) {
-      const prompt = (state.prompts[selected] || []).find(item => item.prompt_id === entry.data.recipe_prompt_id);
-      context.textContent = `Recipe: ${prompt?.step_name || entry.data.recipe_prompt_id}`;
-    }
-    if (entry.data.recipe_link_id) {
-      const link = state.entries.find(item => item.entry_id === entry.data.recipe_link_id);
-      const recipeName = link?.data.recipe?.name ||
-        (activeRecipeLink?.entry_id === entry.data.recipe_link_id ? activeRecipeLink.recipe?.name : "");
-      context.textContent = `Recipe: ${recipeName || "(confirmed recipe)"}${context.textContent ? ` / ${context.textContent.slice(8)}` : ""}`;
-    }
-    if (entry.data.measurement_stage) {
-      context.textContent += `${context.textContent ? " / " : "Manual stage: "}${stageName(entry.data.measurement_stage)}`;
-    }
-    raw.className = "entry-raw";
-    raw.textContent = JSON.stringify(entry, null, 2);
-    metadata.append(summary, meta, raw);
-    row.append(heading, text);
-    if (context.textContent) row.append(context);
-    const taken = gone.get(entry.entry_id);
-    if (entry.data.replaces || taken) {
-      const fate = document.createElement("p");
-      fate.className = "entry-fate";
-      fate.textContent = [entry.data.replaces ? `Corrects ${shortly(byId.get(entry.data.replaces))}.` : "",
-        taken ? `${taken.how === "replaced" ? "Replaced by a correction" : "Withdrawn"} at ${clockTime(taken.by.occurred_at)}. Left out of readings and calculations.` : ""]
-        .filter(Boolean).join(" ");
-      row.append(fate);
-    }
-    row.classList.toggle("superseded", !!taken);
-    if (correctable && !taken && Object.hasOwn(kindNames, entry.kind)) {
-      const correct = document.createElement("button");
-      correct.type = "button";
-      correct.className = "quiet entry-correct";
-      correct.dataset.correct = entry.entry_id;
-      correct.textContent = "Correct\u2026";
-      correct.setAttribute("aria-label", `Correct ${shortly(entry)}`);
-      row.append(correct);
-    }
-    row.append(metadata);
-    list.append(row);
-    }
-  });
+  renderBrewLog(state, entries, gone, correctable);
   volumeReadings = standing.filter(entry => entry.kind === "volume").reverse();
   renderIngredientShortcuts(state);
   renderRecipeAdditions(standing);
@@ -2797,6 +2722,207 @@ function dayAndTime(instant) {
   const day = time.toDateString() === new Date().toDateString() ? "today"
     : `on ${new Intl.DateTimeFormat(undefined, {weekday: "short", month: "short", day: "numeric"}).format(time)}`;
   return `${day} at ${clockTime(time)}`;
+}
+
+/* The brew log: every entry in this brew in the order the server received them, oldest first, so the newest is at the
+   bottom like a paper log; entries still waiting on this device come last. A date line starts each day. The brewer's
+   own entries say what was saved and in which stage; CraftBeerPi's steps and BrewScribe's own records are one quieter
+   line each. Every row opens for its details and, while the brew is open, Correct…. The log stays at the newest entry
+   unless the brewer has scrolled up to read; then new ones are counted on a button that goes down to them. */
+function renderBrewLog(state, entries, gone, correctable) {
+  const list = $("entries"), prompts = state.prompts[selected] || [];
+  // Waiting entries in the order they were saved, each save's entries as sent: the order the server will give them.
+  const saved = new Map();
+  state.commands.forEach(command => command.payload.entries?.forEach((item, index) =>
+    saved.set(item.entry_id, [command.seq, index])));
+  const ordered = [...entries].sort((a, b) => {
+    if (a.pending !== b.pending) return a.pending ? 1 : -1;
+    if (!a.pending) return a.sequence - b.sequence;
+    const [first, at] = saved.get(a.entry_id) || [0, 0], [second, to] = saved.get(b.entry_id) || [0, 0];
+    return first - second || at - to;
+  });
+  const byId = new Map(entries.map(entry => [entry.entry_id, entry]));
+  const shortly = entry => entry ? `${entry.kind === "note" ? "note" : entryValue(entry, true)}, ${clockTime(entry.occurred_at)}` : "an entry not on this device";
+  const sameLog = logDay === selected;
+  if (!sameLog) openLogRows.clear();
+  const atEnd = !sameLog || logAtEnd(list), kept = list.scrollTop;
+  const shown = new Set([...list.querySelectorAll("li[data-entry-id]")].map(row => row.dataset.entryId));
+  let repainted = false;
+  paint("entries", [selected, entries, prompts, correctable, clockFormat, new Date().toDateString()], list => {
+    repainted = true;
+    let day = "";
+    for (const entry of ordered) {
+      const occurred = new Date(entry.occurred_at), dated = Number.isFinite(occurred.getTime());
+      if (dated && occurred.toDateString() !== day) {
+        day = occurred.toDateString();
+        const line = document.createElement("li"), heading = document.createElement("h3");
+        line.className = "log-day";
+        heading.textContent = logDate(occurred);
+        line.append(heading);
+        list.append(line);
+      }
+      const own = Object.hasOwn(kindNames, entry.kind) || entry.kind === "withdrawal";
+      const taken = gone.get(entry.entry_id);
+      const row = document.createElement("li");
+      row.dataset.entryId = entry.entry_id;
+      row.className = own ? "log-entry" : "log-entry log-auto";
+      row.classList.toggle("log-step-start", entry.data.event === "step_state_observed" && entry.data.step?.status === "A");
+      row.classList.toggle("superseded", !!taken);
+      row.classList.toggle("pending", !!entry.pending);
+      const details = document.createElement("details"), summary = document.createElement("summary");
+      details.className = "log-row";
+      details.open = openLogRows.has(entry.entry_id);
+      const time = document.createElement("time");
+      time.className = "entry-time";
+      if (dated) {
+        time.dateTime = entry.occurred_at;
+        time.textContent = clockTime(occurred);
+        // Read out with its date, in this browser's own short form.
+        time.setAttribute("aria-label", `Reported time: ${stampText(occurred, clockFormat, {dateStyle: "short", timeStyle: "short"})}`);
+      }
+      const text = document.createElement("span"), data = document.createElement("span");
+      text.className = "log-text";
+      data.className = "entry-data";
+      if (entry.kind === "note") {
+        const kind = document.createElement("span");
+        kind.className = "log-kind";
+        kind.textContent = "Note";
+        data.append(kind, " ", entry.data.text);
+      } else {
+        data.textContent = entry.kind === "withdrawal"
+          ? `Took back: ${(entry.data.withdraws || []).map(id => shortly(byId.get(id))).join("; ")}`
+          : own ? describe(entry) : logLine(entry);
+      }
+      text.append(data);
+      const place = own ? entryPlace(entry, prompts) : "";
+      if (place) text.append(logPart("entry-context", place));
+      if (entry.data.replaces || taken) {
+        text.append(logPart("entry-fate", [entry.data.replaces ? `Corrects ${shortly(byId.get(entry.data.replaces))}.` : "",
+          taken ? `${taken.how === "replaced" ? "Replaced by a correction" : "Withdrawn"} at ${clockTime(taken.by.occurred_at)}. Left out of readings and calculations.` : ""]
+          .filter(Boolean).join(" ")));
+      }
+      if (entry.pending) text.append(logPart("entry-sync pending", "\u25F7 Waiting to send"));
+      summary.append(time, text);
+      details.append(summary, logDetails(state, entry, correctable && own && !taken && entry.kind !== "withdrawal", shortly));
+      row.append(details);
+      list.append(row);
+    }
+  });
+  fitBrewLog();
+  if (!repainted) return;
+  logDay = selected;
+  if (atEnd) {
+    list.scrollTop = list.scrollHeight;
+    logNewer = 0;
+  } else {
+    list.scrollTop = kept;
+    logNewer += ordered.filter(entry => !shown.has(entry.entry_id)).length;
+  }
+  showLogNewer();
+}
+function logPart(className, text) {
+  const part = document.createElement("span");
+  part.className = className;
+  part.textContent = text;
+  return part;
+}
+// A brew log's date line: "Thu, Dec 3", or "Fri, Dec 4 (today)", in this browser's own form.
+function logDate(time) {
+  const date = new Intl.DateTimeFormat(undefined, {weekday: "short", month: "short", day: "numeric"}).format(time);
+  return time.toDateString() === new Date().toDateString() ? `${date} (today)` : date;
+}
+// Where a reading was taken, under it in the brew log: "Early mash, during Protein Rest".
+function entryPlace(entry, prompts) {
+  const stage = entry.data.measurement_stage ? stageName(entry.data.measurement_stage) : "";
+  const step = entry.data.recipe_prompt_id
+    ? prompts.find(item => item.prompt_id === entry.data.recipe_prompt_id)?.step_name || "" : "";
+  return stage && step ? `${stage}, during ${step}` : stage || (step ? `During ${step}` : "");
+}
+// CraftBeerPi's steps and BrewScribe's own records as one line of the brew log: "Mash Out started".
+const stepWords = {A: "started", D: "done", S: "stopped", E: "stopped with an error", I: "reset"};
+function logLine(entry) {
+  const data = entry.data;
+  if (entry.kind === "step" && data.event === "step_state_observed") {
+    return `${data.step.name} ${stepWords[data.step.status] || stepStates[data.step.status] || "changed"}`;
+  }
+  if (entry.kind === "step" && data.event === "recipe_observed" && data.settings_changed !== true) {
+    return `Recipe read: ${data.recipe.name || "(unnamed recipe)"}`;
+  }
+  if (entry.kind === "step" && data.event === "recipe_complete_observed") return `${data.recipe_name} ran to the end`;
+  return describe(entry);
+}
+// An opened row of the brew log: the recipe and stage in full, Correct…, when and how it was saved, and the record.
+function logDetails(state, entry, correctable, shortly) {
+  const more = document.createElement("div");
+  more.className = "log-more";
+  let context = "";
+  if (entry.data.recipe_prompt_id) {
+    const prompt = (state.prompts[selected] || []).find(item => item.prompt_id === entry.data.recipe_prompt_id);
+    context = `Recipe: ${prompt?.step_name || entry.data.recipe_prompt_id}`;
+  }
+  if (entry.data.recipe_link_id) {
+    const link = state.entries.find(item => item.entry_id === entry.data.recipe_link_id);
+    const recipeName = link?.data.recipe?.name ||
+      (activeRecipeLink?.entry_id === entry.data.recipe_link_id ? activeRecipeLink.recipe?.name : "");
+    context = `Recipe: ${recipeName || "(confirmed recipe)"}${context ? ` / ${context.slice(8)}` : ""}`;
+  }
+  if (entry.data.measurement_stage) {
+    context += `${context ? " / " : "Manual stage: "}${stageName(entry.data.measurement_stage)}`;
+  }
+  if (context) {
+    const line = document.createElement("p");
+    line.className = "log-recipe";
+    line.textContent = context;
+    more.append(line);
+  }
+  if (correctable) {
+    const correct = document.createElement("button");
+    correct.type = "button";
+    correct.className = "quiet entry-correct";
+    correct.dataset.correct = entry.entry_id;
+    correct.textContent = "Correct\u2026";
+    correct.setAttribute("aria-label", `Correct ${shortly(entry)}`);
+    more.append(correct);
+  }
+  const meta = document.createElement("p"), record = document.createElement("details"),
+    title = document.createElement("summary"), raw = document.createElement("pre");
+  meta.className = "entry-meta";
+  meta.textContent = `${entry.occurred_at} | ${entry.pending ? "Saved on this device; waiting to send" : `Server receipt ${entry.sequence}`} | ${entry.timing?.occurred_time_quality || "client-reported time"}`;
+  if (entry.timing?.estimated_occurred_at) {
+    meta.textContent += ` | Estimated time: ${entry.timing.estimated_occurred_at} (original unchanged)`;
+  }
+  record.className = "entry-details";
+  record.dataset.record = entry.entry_id;
+  record.open = openLogRows.has(`${entry.entry_id}:record`);
+  title.textContent = "Record details";
+  raw.className = "entry-raw";
+  raw.textContent = JSON.stringify(entry, null, 2);
+  record.append(title, raw);
+  more.append(meta, record);
+  return more;
+}
+// Within a few pixels of the bottom: the brewer is reading the newest entries, so the log keeps to them.
+function logAtEnd(list) {
+  return list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+}
+function showLogNewer() {
+  $("log-newer").hidden = !logNewer;
+  setText("log-newer", logNewer ? `\u2193 ${counted(logNewer, "new entry", "new entries")}` : "");
+}
+/* Beside the worksheet, the log is as tall as the screen allows under the top bar: shorter while the page is scrolled
+   to its top and the column starts lower down, full height once the column is pinned. */
+const besideLog = matchMedia("(min-width: 1600px)");
+let logHeight = "";
+function fitBrewLog() {
+  const log = $("brew-log"), list = $("entries");
+  const height = besideLog.matches && !$("brew-workspace").hidden
+    ? `${Math.round(Math.max(240, innerHeight - Math.max(log.getBoundingClientRect().top, stickyTopHeight() + 12) - 12))}px` : "";
+  if (height === logHeight) return;
+  const atEnd = logAtEnd(list);
+  logHeight = height;
+  if (height) log.style.setProperty("--brew-log-height", height);
+  else log.style.removeProperty("--brew-log-height");
+  if (atEnd) list.scrollTop = list.scrollHeight;
 }
 function newBrewProblem(text) {
   setText("new-brew-error", text);
@@ -3588,7 +3714,7 @@ async function openCorrection(ids, origin = {}) {
   const dayEntries = state.entries.filter(entry => entry.day_id === selected), gone = supersededEntries(dayEntries);
   const candidates = ids.map(id => dayEntries.find(entry => entry.entry_id === id))
     .filter(entry => entry && Object.hasOwn(kindNames, entry.kind) && !gone.has(entry.entry_id));
-  if (!candidates.length) throw new Error("That entry has already been replaced or withdrawn. Recent activity shows what happened.");
+  if (!candidates.length) throw new Error("That entry has already been replaced or withdrawn. The brew log shows what happened.");
   correcting = {origin, candidates, entry: undefined, opener: document.activeElement};
   $("correct-choose").hidden = candidates.length === 1;
   $("correct-form").hidden = true;
@@ -4503,11 +4629,36 @@ $("clear-context").addEventListener("click", () => run(async () => {
     {associateStage: false, exactReminder: true});
   focusReading($("stage-title"));
 }));
-$("history-toggle").addEventListener("click", () => {
-  const expanded = $("entries").classList.toggle("expanded");
-  $("history-toggle").setAttribute("aria-expanded", String(expanded));
-  run(render);
+// The brew log keeps the rows the brewer opened across redraws, and stops counting new entries once they're read.
+$("entries").addEventListener("toggle", event => {
+  const row = event.target.closest?.("li[data-entry-id]");
+  if (!row || !event.target.matches("details")) return;
+  const key = event.target.dataset.record ? `${row.dataset.entryId}:record` : row.dataset.entryId;
+  if (event.target.open) openLogRows.add(key);
+  else openLogRows.delete(key);
+}, true);
+$("entries").addEventListener("scroll", () => {
+  if (logNewer && logAtEnd($("entries"))) {
+    logNewer = 0;
+    showLogNewer();
+  }
+}, {passive: true});
+$("log-newer").addEventListener("click", () => {
+  const list = $("entries");
+  list.scrollTo({top: list.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
+  logNewer = 0;
+  showLogNewer();
+  list.querySelector("li[data-entry-id]:last-child summary")?.focus({preventScroll: true});
 });
+let fitRequested = false;
+const requestFit = () => {
+  if (fitRequested) return;
+  fitRequested = true;
+  requestAnimationFrame(() => { fitRequested = false; fitBrewLog(); });
+};
+window.addEventListener("scroll", requestFit, {passive: true});
+window.addEventListener("resize", requestFit);
+besideLog.addEventListener("change", requestFit);
 
 function openInstrumentSetup() {
   $("wort-factor").value = instrumentSetup?.wort_correction_factor ?? "";

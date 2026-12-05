@@ -566,6 +566,17 @@ try {
     $("day-state").textContent.includes("1 saved change (3 entries) waiting to send") &&
     $("entry-count").textContent.includes("3 waiting to send"),
     "Offline status does not distinguish an atomic saved change from its entries");
+  // The brew log: the server's entries oldest first, then the waiting ones in the order they were saved, each saying
+  // so. It stays at its newest entry.
+  const logOrder = () => [...$("entries").querySelectorAll("li[data-entry-id]")];
+  const logged = logOrder(), onServer = (await state()).entries.filter(e => e.day_id === dayId && !e.pending);
+  check(JSON.stringify(logged.slice(-3).map(row => row.dataset.entryId)) === JSON.stringify(ids) &&
+    logged.slice(-3).every(row => row.classList.contains("pending") &&
+      row.querySelector(".entry-sync").textContent === "\u25F7 Waiting to send") &&
+    JSON.stringify(logged.slice(0, -3).map(row => row.dataset.entryId)) ===
+      JSON.stringify(onServer.sort((a, b) => a.sequence - b.sequence).map(e => e.entry_id)) &&
+    $("entries").scrollHeight - $("entries").scrollTop - $("entries").clientHeight < 24,
+    "The brew log isn't oldest first with the waiting entries last, or isn't at its newest entry");
   input("note", "Meaningful offline draft"); await choose("last_runnings");
   check($("ph-temperature-unit").value === "c" && !$("note").value, "Fresh offline stage inherited a prior sample/note");
   await choose("mash_start");
@@ -688,6 +699,43 @@ try {
     !$("recipe-reference-availability").textContent.includes("No explicit planned water facts"),
     "Sparge-only facts invented a mash ratio or contradicted their own availability");
   await host({recipe}); refresh(); await wait(synced, "Recipe fixture restoration failed");
+  // The brew log: an opened entry stays open across redraws. Reading further up, new entries are counted on a button
+  // below, which goes down to them; at the bottom the log keeps to the newest. Its first line is today's date.
+  const list = $("entries"), atNewest = () => list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+  list.style.maxHeight = "10rem";
+  try {
+    const first = logOrder()[0];
+    first.querySelector("summary").click();
+    await sleep(50);
+    list.scrollTop = 0;
+    list.dispatchEvent(new Event("scroll"));
+    // Whatever comes in from here on is new to the brewer: the note, and any step CraftBeerPi reports meanwhile.
+    const before = new Set(logOrder().map(row => row.dataset.entryId));
+    const added = () => logOrder().filter(row => !before.has(row.dataset.entryId)).length;
+    await save("note", {note: "Brew log check: read further up"});
+    const where = () => `button ${$("log-newer").hidden ? "hidden" : `"${$("log-newer").textContent}"`}, log at ` +
+      `${list.scrollTop} of ${list.scrollHeight} in ${list.clientHeight}, ${added()} added`;
+    await wait(() => added() >= 1 && !$("log-newer").hidden &&
+      $("log-newer").textContent === `\u2193 ${added()} new ${added() === 1 ? "entry" : "entries"}`,
+      "The brew log didn't count the new entries while it was scrolled up")
+      .catch(error => { throw new Error(`${error.message}: ${where()}`); });
+    check(list.scrollTop < 2 && logOrder()[0].dataset.entryId === first.dataset.entryId &&
+      logOrder()[0].querySelector("details").open,
+      "The brew log moved, or closed the opened entry, when a new one came in");
+    $("log-newer").click();
+    await wait(() => $("log-newer").hidden && atNewest(), "The new-entries button didn't go to the newest entry");
+    await save("note", {note: "Brew log check: at the newest"});
+    await wait(() => atNewest() && $("log-newer").hidden && logOrder().some(row =>
+      row.querySelector(".entry-data").textContent.endsWith("Brew log check: at the newest")),
+      "At its newest entry, the brew log didn't keep to the newest");
+    const today = `${new Intl.DateTimeFormat(undefined, {weekday: "short", month: "short", day: "numeric"})
+      .format(new Date())} (today)`;
+    check(list.firstElementChild.classList.contains("log-day") && list.firstElementChild.textContent === today,
+      `The brew log doesn't start with today's date line: "${list.firstElementChild.textContent}"`);
+  } finally {
+    list.style.maxHeight = "";
+    logOrder()[0]?.querySelector("details")?.removeAttribute("open");
+  }
   window.brewscribePrivateTest = {dayId, oldId, reminder, manualCount: (await manual()).length, checks: assertionCount};
   result.dataset.passed = "true";
   result.textContent = "PASS: fixed forms, local field feedback/focus, ingredient guard/custom units/typos, explicit unit confirmation, independent preferred samples/drafts, planned historical facts, one ordered stage choice, actual reminder responses, stable atomic offline queue/exact retry, return to open log, AA packet reset, precise SG/raw values and accessible controls.";

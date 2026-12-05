@@ -289,7 +289,7 @@ export async function runLoggerCase(which) {
       entry.data.value === Number(value));
     const row = [...$("entries").children].find(row => row.dataset.entryId === entry.entry_id);
     check(row.querySelector(".entry-data").textContent.includes(`${value} SG`),
-      `Recent activity rounds exact recorded SG ${value}`);
+      `The brew log rounds exact recorded SG ${value}`);
     check($("save-status-brief").textContent.includes(`${value} SG`), "Visible record and save receipt disagree");
   } else if (which === "timing") {
     recipe.steps[1].status = "D"; recipe.steps[2].status = "A";

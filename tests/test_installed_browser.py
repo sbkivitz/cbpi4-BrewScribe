@@ -898,11 +898,13 @@ class BrewDay:
         if not self.expect(await tab.reload(), "BrewScribe didn't load again after a reload."):
             return
         await tab.click("#show-current-brew")
-        kept = await tab.wait("() => { const states = [...document.querySelectorAll('#entries .entry-sync')];"
-                              " return states.length >= 3 && states.every(state => state.textContent.includes('On the server')); }", 20)
+        kept = await tab.wait("() => { const rows = [...document.querySelectorAll('#entries > li[data-entry-id]')];"
+                              " return rows.length >= 3 && !rows.some(row => row.classList.contains('pending'))"
+                              " && document.getElementById('entry-count').textContent"
+                              ".includes('all on the server'); }", 20)
         if not kept:
             shown = await tab.run("() => [...document.querySelectorAll('#entries > li')].map(item => item.innerText.replace(/\\s+/g, ' ').trim())")
-            self.expect(False, f"After a reload, Recent activity doesn't show the three readings on the server: {shown}.")
+            self.expect(False, f"After a reload, the brew log doesn't show the three readings on the server: {shown}.")
 
 
 class BrewDayAlarms:
