@@ -351,21 +351,19 @@ export async function runKettleCase(name) {
       input(gravityBox("sg").id, "1.061");
       input("note", "Example note at transfer");
       view = askToFinish();
-      check(JSON.stringify(view.missing) === JSON.stringify([
-        "The OG going into the fermenter. You've typed one but not saved it. If you finish now, the report will use the After " +
-        "boil gravity: ≈1.062, worked out from 15.3 °Bx. The recipe plans 1.049.", noVolume]) &&
-        $("finish-missing-list").textContent.includes("15.3\u00a0°Bx") &&
-        view.unsaved === "Typed in this tab but not saved: a note at Final volume / transfer. Finishing won't save it." &&
-        view.focus === "finish-record" && view.describedBy === "finish-missing finish-unsaved finish-closes",
+      check(JSON.stringify(view.missing) === JSON.stringify([noVolume]) &&
+        view.saved.includes("After boil gravity as OG: ≈1.062, worked out from 15.3 °Bx") &&
+        view.unsaved.includes("gravity") && view.unsaved.includes("a note at Final volume / transfer") &&
+        view.focus === "finish-record" && view.describedBy === "finish-missing finish-saved finish-unsaved finish-closes",
         `Finish with an OG and a note typed but not saved: ${JSON.stringify(view)}`);
       // Left open: the harness looks at it on a monitor and a phone, then carries on with finish-dialog-record
       evidence.finishDialog = view;
     } else if (name === "finish-dialog-record") {
       check($("finish-dialog").open, "Finish brew day… isn't open");
-      // Record them: Final volume / transfer, with the cursor in the box the SG was typed in
+      // The existing After boil reading supplies OG, so only the volume is missing.
       await answerFinish("finish-record");
-      await wait(() => currentStage() === "transfer" && document.activeElement === gravityBox("sg"),
-        "Record them didn't put the cursor in the SG box the OG was typed in");
+      await wait(() => currentStage() === "transfer" && document.activeElement === $("volume"),
+        "Record the volume didn't focus the missing volume");
       check(gravityBox("sg").value === "1.061" && $("note").value === "Example note at transfer", "Record them lost what was typed");
       rememberActual(await readings({}));
       // The note has its own Save
@@ -407,6 +405,28 @@ export async function runKettleCase(name) {
         "12.4 °Bx, about 1 point over the planned 1.049.", `Finish with a Brix OG saved: ${JSON.stringify(view)}`);
       await answerFinish("finish-cancel");
       await preserveActual();
+      await newLog("After boil gravity finish");
+      check($("close").parentElement.matches(".app-navigation") &&
+        getComputedStyle($("close")).backgroundColor !== getComputedStyle($("show-brew-days")).backgroundColor,
+        "Finish brew day must be beside the navigation with a distinct colour");
+      await choose("post_boil");
+      input("instrument", "hydrometer"); input("scale", "sg");
+      await readings({gravity: "1.067"});
+      await choose("transfer");
+      await readings({volume: "11.4"});
+      const beforeFinish = (await state()).entries.filter(entry => entry.day_id === dayId && entry.kind === "gravity");
+      view = askToFinish();
+      check(!view.missing.length && view.saved.includes("After boil gravity as OG: 1.067") &&
+        $("finish-record").hidden && $("finish-confirm").textContent === "Use After boil gravity and finish",
+        `After boil gravity still requires another OG: ${JSON.stringify(view)}`);
+      await answerFinish("finish-confirm");
+      await wait(async () => (await state()).days.find(day => day.day_id === dayId)?.status === "finished" && await synced(),
+        "Using After boil gravity did not finish in one confirmation");
+      const snapshot = await (await fetch(`/api/days/${dayId}`)).json();
+      check(snapshot.day.status === "finished" &&
+        snapshot.entries.filter(entry => entry.kind === "gravity").length === beforeFinish.length &&
+        !snapshot.entries.some(entry => entry.kind === "gravity" && entry.data.measurement_stage === "transfer"),
+        "Finishing invented a duplicate OG or failed to close the server log");
     } else if (name === "roles-and-stale") {
       const unfamiliar = conventional.map((v, index) => ({...v, name: `Copper ${String.fromCharCode(65 + index)}`}));
       await host({vessels: unfamiliar, recipe: emptyRecipe});

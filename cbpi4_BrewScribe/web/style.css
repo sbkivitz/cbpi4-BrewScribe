@@ -52,6 +52,8 @@ h1 { margin: 0; font-family: var(--display-font); font-size: 1.75rem; line-heigh
 .app-top { position: sticky; top: 0; z-index: 5; }
 .app-navigation { display: flex; align-items: center; gap: .5rem; width: min(100%, var(--page-width)); min-height: 3.75rem; margin-inline: auto; padding: .35rem 2rem; background: var(--bar); border-bottom: 1px solid var(--line); }
 .app-navigation > button { flex: 0 1 10rem; }
+.app-navigation .finish-brew { color: var(--amber); background: var(--amber-soft); border-color: var(--amber-line); }
+.app-navigation .finish-brew:hover:not(:disabled) { color: var(--amber); background: var(--amber-soft); border-color: var(--amber); }
 .app-navigation button[aria-current="page"],
 .app-navigation button[aria-current="page"]:hover:not(:disabled) { color: var(--on-action); background: var(--action); border-color: var(--accent); }
 /* The Brew Day link, which opens CraftBeerPi's own tab. The same size as the other buttons, but filled in the colours of
@@ -673,7 +675,8 @@ footer { color: var(--muted); font-size: .8rem; padding-bottom: 2rem; }
   header, main, footer { padding-inline: .85rem; }
   .app-navigation { padding-inline: .85rem; }
   .app-navigation > button { flex: 1 1 0; }
-  /* An equal third, like Current brew and Past brews: its padding and border add up to theirs. */
+  .app-navigation > button, .app-navigation .brew-day-link { flex: 1 1 calc(50% - .5rem); }
+  /* Match the navigation buttons' padding and border. */
   .brew-day-link { flex: 1 1 0; padding-inline: calc(.75rem - 1px); margin-left: 0; }
   #stage-actions button { min-width: 3.5rem; padding-inline: .3rem; }
   .stage-arrow { display: block; }

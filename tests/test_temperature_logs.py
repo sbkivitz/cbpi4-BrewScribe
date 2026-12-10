@@ -69,6 +69,17 @@ class TemperatureLogTests(unittest.TestCase):
         self.assertEqual(result["temperature_status"], "not_configured")
         self.assertEqual(result["point_count"], 0)
 
+    def test_clock_move_markers_are_retained_without_counting_as_invalid_measurements(self):
+        start = self.reader.capture_boundary()
+        with self.source.open("ab") as output:
+            output.write(b"2026-10-25 11:00:00.000,clock moved -3600.000\n"
+                         b"2026-10-25 11:00:01.000,141.0\n")
+        result = self.reader.copy_interval(start, self.reader.capture_boundary(), self.destination)
+        self.assertEqual((result["row_count"], result["point_count"]), (2, 1))
+        self.assertEqual(result["temperature_status"], "complete")
+        self.assertFalse(any("invalid temperature" in warning for warning in result["warnings"]))
+        self.assertIn("clock moved -3600.000", self.destination.read_text())
+
     def test_sensor_selection_rejects_duplicate_ids_and_ambiguous_units(self):
         with self.assertRaises(ValueError):
             TemperatureLogs(self.root, [{"sensor_id": "BK"}, {"sensor_id": "BK"}])

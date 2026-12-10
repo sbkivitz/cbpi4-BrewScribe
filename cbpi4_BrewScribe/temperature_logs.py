@@ -63,6 +63,15 @@ def _segment_lines(path, segment, original):
         raise SourceLogError("A retained source segment could not be read") from error
 
 
+def clock_move(value):
+    """Seconds in a CraftBeerPi clock-move marker, not a temperature measurement."""
+    match = re.fullmatch(r"clock moved\s+([+-]?\d+(?:\.\d+)?)", str(value).strip())
+    if match is None:
+        return None
+    seconds = float(match[1])
+    return seconds if math.isfinite(seconds) else None
+
+
 class TemperatureLogs:
     def __init__(self, directory: Path, sensors: list[dict]):
         self.directory = Path(directory)
@@ -194,9 +203,9 @@ class TemperatureLogs:
                                     number = parsed
                             except ValueError:
                                 pass
-                            if number == "":
+                            if number == "" and clock_move(raw_value) is None:
                                 invalid += 1
-                            else:
+                            elif number != "":
                                 points += 1
                             if not complete:
                                 warnings.append(f"Sensor {sensor_id} has a partial record at the closing boundary.")

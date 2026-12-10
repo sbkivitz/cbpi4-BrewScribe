@@ -1251,7 +1251,7 @@ try {
     await evaluate(`window.fetch=window.__nativeFetch;window.dispatchEvent(new Event("online"));true`);
     await waitFor('document.getElementById("status").textContent.startsWith("BrewScribe server: connected.") && document.getElementById("error").hidden', "Protocol recovery failed");
     // Finishing names what's typed but not saved, saves none of it, and says what it leaves running.
-    await evaluate(`(()=>{const $=id=>document.getElementById(id);$("note").value="Unsubmitted native finish draft";$("note").dispatchEvent(new Event("input",{bubbles:true}));$("close").scrollIntoView({block:"center"});return true;})()`);
+    await evaluate(`(()=>{const $=id=>document.getElementById(id);$("note").value="Unsubmitted native finish draft";$("note").dispatchEvent(new Event("input",{bubbles:true}));window.scrollTo({top:0,behavior:"instant"});return true;})()`);
     await sleep(100);
     const finish = await evaluate(`(()=>{const b=document.getElementById("close").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2};})()`);
     const finishedId = (await evaluate(stateExpression)).selected;

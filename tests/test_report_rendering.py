@@ -219,6 +219,34 @@ class SheetTestCase(unittest.TestCase):
 
 
 class ClockTests(SheetTestCase):
+    def test_explicit_clock_moves_align_old_and_new_temperature_rows_and_step_events(self):
+        brew = Brew()
+        brew.add("step", {"event": "snapshot"}, 0, "server", (40, "snapshot"))
+        brew.add("step", {"event": "snapshot"}, 30, "server", (30, "snapshot"))
+        for sensor, label in (("hlt", "HLT"), ("bk", "Boil Kettle")):
+            brew.probe(sensor, label, [(40, 68), (50, 70), (20, "clock moved -40"), (21, 71), (30, 75)])
+        brew.close(30)
+        sheet = self.sheet(brew)
+        self.assertAlmostEqual(sheet.close, 30, places=3)
+        for vessel in sheet.vessels:
+            self.assertEqual(list(vessel.times), [0, 10, 21, 30])
+            self.assertEqual(list(vessel.values), [68, 70, 71, 75])
+        self.assertEqual(len(sheet.clock_moves), 1, "The same marker in two probes must only move step times once")
+        observed = next(entry for entry in sheet.entries if entry.kind == "step")
+        self.assertAlmostEqual(sheet.at_brew_time(observed), 0, places=3)
+
+    def test_multiple_clock_moves_apply_only_to_the_rows_written_before_each_marker(self):
+        brew = Brew()
+        brew.add("step", {"event": "snapshot"}, 0, "server", (50, "snapshot"))
+        brew.add("step", {"event": "snapshot"}, 40, "server", (40, "snapshot"))
+        brew.probe("hlt", "HLT", [(50, 68), (60, 70), (20, "clock moved -40"),
+                                  (25, 72), (30, "clock moved -10"), (35, 75), (40, 78)])
+        brew.close(40)
+        sheet = self.sheet(brew)
+        self.assertEqual(list(sheet.vessels[0].times), [0, 10, 15, 35, 40])
+        self.assertEqual(list(sheet.vessels[0].values), [68, 70, 72, 75, 78])
+        self.assertAlmostEqual(sheet.close, 40, places=3)
+
     def test_entries_line_up_by_the_median_rate_of_the_step_changes_both_clocks_saw(self):
         brew = Brew(rate=60)
         brew.step("mash", "Rest", "MashStep", 600, 3600, Temp="150")

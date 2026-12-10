@@ -14,6 +14,7 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
   <meta name="theme-color" content="#0f161d">
   <meta name="brewscribe-craftbeerpi" content="{{craftbeerpi_root}}">
   <meta name="brewscribe-brew-day" content="{{brew_day_page}}">
+  <meta name="brewscribe-version" content="{{app_version}}">
   <title>BrewScribe</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="icon" href="./icon-32.png" sizes="32x32" type="image/png">
@@ -36,8 +37,13 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
 <nav class="app-navigation" aria-label="BrewScribe">
   <button id="show-current-brew" class="secondary" type="button" disabled>Current brew</button>
   <button id="show-brew-days" class="secondary" type="button" disabled>Past brews</button>
+  <button id="close" class="finish-brew" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
   <a id="brew-day-link" class="brew-day-link" href="#now" target="craftbeerpi" data-state="checking" hidden><span>Brew Day <svg class="opens-tab" viewBox="0 0 12 12" aria-hidden="true"><path d="M5 1.8H2.4a.6.6 0 0 0-.6.6v7.2c0 .3.3.6.6.6h7.2c.3 0 .6-.3.6-.6V7M7.2 1.8h3v3M10.2 1.8 5.6 6.4"/></svg></span><span class="sr-only">, opens in its own tab, </span><span class="brew-day-caption"><span id="brew-day-lamp" class="brew-day-lamp" aria-hidden="true"></span><small id="brew-day-alarms">checking…</small></span></a>
 </nav>
+<section id="shell-update" class="offline-bar" aria-label="BrewScribe update" hidden>
+  <p role="status">BrewScribe has updated. Save or clear unfinished fields before reloading.</p>
+  <button id="reload-shell" class="secondary" type="button">Reload BrewScribe</button>
+</section>
 <section id="offline-bar" class="offline-bar" aria-label="Not connected to BrewScribe's server" hidden>
   <p id="offline-text" role="status"></p>
   <button id="sync" class="secondary" type="button" disabled hidden>Retry now</button>
@@ -154,7 +160,6 @@ Brew Day dashboard: dark slate panels, blue actions, explicit units and save sta
       <p id="recipe-link-help" class="muted">The recipe is confirmed once for this brew day. New entries keep that association; stage arrows select recording worksheets without operating CraftBeerPi.</p>
     </section>
     <div class="actions">
-      <button id="close" type="button" disabled hidden aria-describedby="finish-help">Finish brew day...</button>
       <button id="resume" class="secondary" type="button" hidden>Resume brew log</button>
       <button id="download" class="secondary" type="button" disabled hidden aria-label="Download summary ZIP (optional)">Download ZIP</button>
     </div>

@@ -767,19 +767,16 @@ function askToFinish(unsaved) {
   const inKettle = kettleCheck(), volumes = at("transfer", "volume");
   const volume = newestEntry(volumes.filter(inKettle)), elsewhere = newestEntry(volumes.filter(entry => !inKettle(entry)));
   const gravity = newestEntry(at("transfer", "gravity")), afterBoil = newestEntry(at("post_boil", "gravity"));
+  const usingAfterBoil = !gravity && !!afterBoil, ogReading = gravity || afterBoil;
   const planned = plannedOg(), plan = planned === undefined ? "" : ` The recipe plans ${fixed3(planned)}.`;
   // The commonest slip: the reading is typed at Final volume / transfer, but Save readings was never pressed.
   const typedThere = unsaved.filter(draft => draft.stage === "transfer").flatMap(draft => typedKinds(draft).map(([kind]) => kind));
   const typedNote = "You've typed one but not saved it. ";
   const missing = [];
-  if (!gravity) {
-    const typed = typedThere.includes("gravity"), fallback = afterBoil && readingSg(afterBoil.data);
-    const value = afterBoil && (fallback
-      ? `${ogText(fallback)}${fallback.rough ? `, worked out from ${unbroken(entryValue(afterBoil))}` : ""}`
-      : unbroken(entryValue(afterBoil)));
-    missing.push(["The OG going into the fermenter.", afterBoil
-      ? `${typed ? `${typedNote}If you finish now, the report will use the After boil gravity: ` : "The report will use the After boil gravity instead: "}${value}.${plan}`
-      : `${typed ? `${typedNote}If you finish now, the report will have no OG, as there's no After boil gravity either.` : "There's no After boil gravity either, so the report will have no OG."}${plan}`]);
+  if (!ogReading) {
+    const typed = typedThere.includes("gravity");
+    missing.push(["The OG going into the fermenter.",
+      `${typed ? `${typedNote}If you finish now, the report will have no OG, as there's no After boil gravity either.` : "There's no After boil gravity either, so the report will have no OG."}${plan}`]);
   }
   if (!volume) {
     const where = elsewhere
@@ -796,14 +793,20 @@ function askToFinish(unsaved) {
   $("finish-missing").hidden = !missing.length;
   let saved = "";
   if (!missing.length) {
-    const reading = readingSg(gravity.data), against = ogAgainstPlan(gravity.data, planned);
-    const og = reading ? ogText(reading) : unbroken(entryValue(gravity));
-    saved = `Saved at Final volume / transfer: ${unbroken(entryValue(volume))} in the ${volume.data.vessel || "kettle"}, and an OG of ${og}${reading?.rough ? `, worked out from ${unbroken(entryValue(gravity))}` : ""}${against ? `, ${against.replace(/^≈[\d.]+ SG, /, "")}` : ""}.`;
+    const reading = readingSg(ogReading.data), against = ogAgainstPlan(ogReading.data, planned);
+    const og = reading ? ogText(reading) : unbroken(entryValue(ogReading));
+    saved = `Saved at Final volume / transfer: ${unbroken(entryValue(volume))} in the ${volume.data.vessel || "kettle"}, and an OG of ${og}${reading?.rough ? `, worked out from ${unbroken(entryValue(ogReading))}` : ""}${against ? `, ${against.replace(/^≈[\d.]+ SG, /, "")}` : ""}.`;
+    if (usingAfterBoil) {
+      saved = `The report will use the After boil gravity as OG: ${og}${reading?.rough ? `, worked out from ${unbroken(entryValue(afterBoil))}` : ""}.${plan} No duplicate reading will be added. Saved at Final volume / transfer: ${unbroken(entryValue(volume))} in the ${volume.data.vessel || "kettle"}.`;
+    }
+  } else if (usingAfterBoil) {
+    const reading = readingSg(afterBoil.data);
+    saved = `The report will use the After boil gravity as OG: ${reading ? ogText(reading) : unbroken(entryValue(afterBoil))}${reading?.rough ? `, worked out from ${unbroken(entryValue(afterBoil))}` : ""}.${plan} No duplicate reading will be added.`;
   }
   setText("finish-saved", saved);
   $("finish-saved").hidden = !saved;
   // Anything else typed but not saved, by kind and place; what the list above already names isn't repeated.
-  const covered = new Set([...(!gravity ? ["gravity"] : []), ...(!volume ? ["volume"] : [])]);
+  const covered = new Set([...(!ogReading ? ["gravity"] : []), ...(!volume ? ["volume"] : [])]);
   const and = new Intl.ListFormat("en", {type: "conjunction"});
   let count = 0;
   const places = unsaved.map(draft => {
@@ -832,8 +835,9 @@ function askToFinish(unsaved) {
   const record = $("finish-record"), confirmButton = $("finish-confirm"), cancel = $("finish-cancel");
   const one = missing.length === 1;
   record.hidden = !missing.length;
-  record.textContent = !missing.length ? "" : one ? (gravity ? "Record the volume" : "Record the OG") : "Record them";
-  confirmButton.textContent = !missing.length ? "Finish brew day" : one ? "Finish without it" : "Finish without them";
+  record.textContent = !missing.length ? "" : one ? (ogReading ? "Record the volume" : "Record the OG") : "Record them";
+  confirmButton.textContent = usingAfterBoil ? (missing.length ? "Use After boil gravity and finish without volume" : "Use After boil gravity and finish")
+    : !missing.length ? "Finish brew day" : one ? "Finish without it" : "Finish without them";
   confirmButton.className = missing.length ? "secondary" : "";
   cancel.textContent = missing.length ? "Cancel" : "Keep recording";
   cancel.className = missing.length ? "quiet" : "secondary";
@@ -843,7 +847,7 @@ function askToFinish(unsaved) {
     ["finish-missing", "finish-saved", "finish-unsaved", "finish-kept", "finish-closes"].filter(id => !$(id).hidden).join(" "));
   dialog.returnValue = "";
   return new Promise(resolve => {
-    dialog.addEventListener("close", () => resolve({action: dialog.returnValue, focus: gravity ? "volume" : "gravity"}), {once: true});
+    dialog.addEventListener("close", () => resolve({action: dialog.returnValue, focus: ogReading ? "volume" : "gravity"}), {once: true});
     dialog.showModal();
     /* Where it's taller than the screen, the dialog opens at its heading, with the cursor there, so what's missing is
        read first. showModal() has already put the cursor in the first button and scrolled down to it, so the scroll
@@ -2599,7 +2603,7 @@ async function render() {
     clearAllFormFeedback();
   }
   $("close").disabled = !day || day.status === "finished";
-  $("close").hidden = !canRecord;
+  $("close").hidden = browsingBrewDays || !canRecord;
   $("finish-help").hidden = !canRecord;
   $("resume").hidden = day?.status !== "interrupted";
   $("download").disabled = !day || day.status !== "finished";
@@ -5180,11 +5184,30 @@ if (craftBeerPi) {
 }
 
 updateFields();
+$("reload-shell").addEventListener("click", () => {
+  if (saving || currentHasDraft() || [...drafts.values()].some(draftHasValues)) {
+    showError(new Error("Save or clear unfinished readings, additions and notes before reloading BrewScribe."));
+    return;
+  }
+  location.reload();
+});
 async function enableOfflineReopening() {
   if (isSecureContext && "serviceWorker" in navigator) {
     try {
-      await navigator.serviceWorker.register(new URL("service-worker.js", base));
+      const version = document.querySelector('meta[name="brewscribe-version"]').content;
+      navigator.serviceWorker.addEventListener("message", event => {
+        if (event.data?.type === "brewscribe-shell-version" && event.data.version !== version) {
+          $("shell-update").hidden = false;
+        }
+      });
+      const checkVersion = () => navigator.serviceWorker.controller?.postMessage({type: "brewscribe-shell-version"});
+      navigator.serviceWorker.addEventListener("controllerchange", checkVersion);
+      const registration = await navigator.serviceWorker.register(new URL("service-worker.js", base), {updateViaCache: "none"});
       await navigator.serviceWorker.ready;
+      checkVersion();
+      const checkUpdate = () => registration.update().catch(error => console.warn("BrewScribe update check failed:", error));
+      window.addEventListener("online", checkUpdate);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) checkUpdate(); });
       $("offline-support").textContent = "Offline page reopening is available after this page finishes caching. Browser storage is device-specific; clearing site data removes unsynchronized entries.";
     } catch (error) {
       $("offline-support").textContent = `Offline reopening could not be enabled: ${error.message}. Keep this page open while disconnected.`;

@@ -14,7 +14,7 @@ Everything it saves stays on the machine that runs CraftBeerPi, and it needs no
 internet connection.
 
 BrewScribe is pre-release software. This README describes version
-`0.1.0.dev68`; the badge at the top of BrewScribe's page shows the
+`0.1.0.dev69`; the badge at the top of BrewScribe's page shows the
 version you have installed.
 
 ## Features
@@ -465,9 +465,16 @@ changes as a JSON file.
 Unsaved fields belong to the browser tab: reloading or closing the tab loses
 them, and BrewScribe asks before the tab closes while it has any.
 
+When connected, BrewScribe checks the server for its page files instead of
+keeping an older interface indefinitely. Offline, it uses a complete cached
+copy. An open tab shows **Reload BrewScribe** when its offline copy updates;
+save or clear unfinished fields first. Saved entries and queued sends stay
+on this device across the reload.
+
 ### Finishing a brew
 
-**Finish brew day…** asks first, in BrewScribe's own box, because a finished
+The amber **Finish brew day…** button sits in the top navigation beside
+**Current brew** and **Past brews**. It asks first because a finished
 brew is read-only. When the Boil Kettle's volume or the OG isn't saved at
 Final volume / transfer, it lists what's missing and what the report will do
 without it, along with anything typed but not saved. **Record them** (or
@@ -482,6 +489,15 @@ point the logs had reached when the brew started to the point they've reached
 when it finishes. Entries that a disconnected device sends later still join
 the finished brew. After that, BrewScribe records nothing more for the brew:
 the printed report has boxes to write in what you measure later.
+
+If an After boil gravity is already saved and no transfer gravity is saved,
+**Use After boil gravity and finish** closes the log in one confirmation.
+The report uses that original reading as its OG source; no duplicate is
+created. A typed but unsaved gravity is still listed as unsaved.
+
+On simulators, recorded clock-move markers keep temperature curves and step
+events aligned after a speed change. The archived timestamps and raw rows
+are preserved unchanged; only the report's time mapping is adjusted.
 
 If a recipe that already ran to the end in the open log is started again, or
 another one is, BrewScribe asks under the stage's title whether this is a new

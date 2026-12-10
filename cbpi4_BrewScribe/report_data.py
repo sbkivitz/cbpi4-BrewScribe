@@ -24,6 +24,7 @@ from .beerxml import KILOGRAMS, LITRES, leading, read_recipe, recipe_names
 from .recipe_reference import mash_ph_target
 from .recipes import recipe_identity, source_fields
 from .store import HISTORY_KIND, superseded_entries
+from .temperature_logs import clock_move
 
 # Long quiet stretches are left out of the graphs and drawn hatched. False draws the whole log on one scale.
 LEAVE_OUT_QUIET_STRETCHES = True
@@ -472,6 +473,8 @@ class Sheet:
             Entry(raw) for raw in raw_entries if isinstance(raw, dict) and raw.get("kind") != HISTORY_KIND
         ] if isinstance(raw_entries, list) else []
         self.gone = superseded_entries([entry.raw for entry in self.entries])
+        self.temperature_moves = self._read_clock_moves(temperatures)
+        self.clock_moves = sorted({move for moves in self.temperature_moves.values() for move in moves})
         self._clock()
         self.steps = self._steps()
         self._step_names()
@@ -509,7 +512,9 @@ class Sheet:
             native = entry.data.get("native_observation")
             brewing = number(native.get("brewing_at")) if isinstance(native, dict) else None
             if brewing is not None and entry.received is not None:
-                anchors.append((entry.received, brewing))
+                anchors.append((entry.received, self._moved_time(brewing, entry.received)))
+        # Simulator speed changes reset its clock to the host time, which the marker records.
+        anchors.extend((wall, self._moved_time(wall, wall)) for wall, _ in self.clock_moves)
         self.clock = BrewClock(anchors)
         self.anchor_count = len(anchors)
         self.rate = self.clock.rate
@@ -537,7 +542,29 @@ class Sheet:
     def at_brew_time(self, entry: Entry) -> Optional[float]:
         native = entry.data.get("native_observation")
         brewing = number(native.get("brewing_at")) if isinstance(native, dict) else None
-        return entry.t if brewing is None else brewing - self.t0
+        return entry.t if brewing is None else self._moved_time(brewing, entry.received) - self.t0
+
+    def _moved_time(self, brewing, wall):
+        return brewing + sum(delta for at, delta in self.clock_moves if wall is not None and at > wall)
+
+    def _read_clock_moves(self, path):
+        moves = {}
+        if path is None:
+            return moves
+        try:
+            source = open(path, encoding="utf-8", errors="replace", newline="")
+        except OSError:
+            return moves
+        with source:
+            for row in csv.DictReader(source):
+                delta = clock_move(row.get("raw_value", ""))
+                match = _LOG_TIME.fullmatch(row.get("raw_timestamp") or "")
+                if delta is None or match is None:
+                    continue
+                base = self._local_minute(match[1])
+                if base is not None:
+                    moves.setdefault(row.get("sensor_id"), []).append((base + float(match[2]), delta))
+        return moves
 
     @property
     def simulator(self) -> bool:
@@ -667,6 +694,7 @@ class Sheet:
             return
         by_key = {self._csv_text(vessel.sensor_id): vessel for vessel in self.vessels}
         bases, t0 = {}, self.t0
+        remaining = {key: sum(delta for _, delta in moves) for key, moves in self.temperature_moves.items()}
         unordered = set()
         try:
             source = open(path, encoding="utf-8", errors="replace", newline="")
@@ -685,7 +713,14 @@ class Sheet:
             width = max(sensor_at, label_at, unit_at, time_at, value_at)
             try:
                 for row in reader:
-                    if len(row) <= width or not row[value_at]:
+                    if len(row) <= width:
+                        continue
+                    raw_at = columns.get("raw_value")
+                    move = clock_move(row[raw_at]) if raw_at is not None and len(row) > raw_at else None
+                    if move is not None:
+                        remaining[row[sensor_at]] = remaining.get(row[sensor_at], 0) - move
+                        continue
+                    if not row[value_at]:
                         continue
                     vessel = by_key.get(row[sensor_at])
                     if vessel is None:
@@ -707,7 +742,7 @@ class Sheet:
                         continue
                     if not -TEMPERATURE_LIMIT <= value <= TEMPERATURE_LIMIT:
                         continue
-                    t = base + float(match.group(2)) - t0
+                    t = base + float(match.group(2)) + remaining.get(row[sensor_at], 0) - t0
                     if vessel.times and t < vessel.times[-1]:
                         unordered.add(vessel.sensor_id)
                     vessel.times.append(t)
