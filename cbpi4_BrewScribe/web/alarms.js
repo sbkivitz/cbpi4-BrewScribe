@@ -80,7 +80,7 @@ export function reminderRecorded(target, entries) {
   let newest = null;
   for (const entry of entries || []) {
     const data = entry?.data || {};
-    const matches = target.hop ? String(data.recipe_hop_key ?? "").endsWith(`:${target.hop}`)
+    const matches = target.hop ? String(data.recipe_hop_key ?? data.recipe_addition_key ?? "").endsWith(`:${target.hop}`)
       : data.measurement_stage === target.stage &&
         (target.kind || target.focus ? entry.kind === (target.kind || target.focus) : READINGS.includes(entry.kind));
     if (matches && (!newest || Date.parse(entry.occurred_at) > Date.parse(newest.occurred_at))) newest = entry;

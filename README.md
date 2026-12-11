@@ -14,7 +14,7 @@ Everything it saves stays on the machine that runs CraftBeerPi, and it needs no
 internet connection.
 
 BrewScribe is pre-release software. This README describes version
-`0.1.0.dev69`; the badge at the top of BrewScribe's page shows the
+`0.1.0.dev70`; the badge at the top of BrewScribe's page shows the
 version you have installed.
 
 ## Features
@@ -420,6 +420,12 @@ then warnings, then everything else. "N more waiting" opens the rest.
   a reminder shows here like any other.
 - **Record** on a hop alert opens Boil (Before boil for first-wort hops) at
   that hop's recipe button. It records nothing by itself.
+- In a Brew Day version that supports the addition box, **Record** on a
+  boil, first-wort or whirlpool reminder opens the box there. Check the
+  actual amount, edit it if needed, and choose **Save** to record it in the
+  open BrewScribe log. Hop alpha acid is optional; it is never copied from
+  the recipe as an actual reading. Dismissing a reminder does not record an
+  addition, and saving never starts equipment or advances a recipe step.
 - **Answer in Brew Day** switches to Brew Day, or to CraftBeerPi's usual start
   page where there's no Brew Day. BrewScribe never answers a question itself.
 - **OK** hides an error or warning in BrewScribe's tab only.

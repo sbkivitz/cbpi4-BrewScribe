@@ -1189,11 +1189,12 @@ class Sheet:
         for entry in self.additions:
             if entry.data.get("addition_type") == "water":
                 continue
-            name = text(entry.data.get("name")).strip().casefold()
+            name = text(entry.data.get("recipe_addition_name") or entry.data.get("name")).strip().casefold()
             key = text(entry.data.get("recipe_hop_key") or entry.data.get("recipe_addition_key"))
             candidates = []
             if ":" in key:
                 step_id, field = key.rsplit(":", 1)
+                field = field.split("#", 1)[0]
                 slot = props.get(step_id, {})
                 written = text(slot.get(field)).casefold()
                 slot_minutes = loose_number(slot.get(field[:-len("_text")])) if field.endswith("_text") else None

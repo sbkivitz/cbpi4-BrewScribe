@@ -13,10 +13,11 @@ from typing import Optional, Union
 
 from .clocks import normalize_instant, validate_clock_context
 from .assets import Asset, read_asset
+from .brew_day_additions import HOP_UNITS, UNITS, WHIRLFLOC, addition_offers, saved_addition
 from .host import vessel_list, reminder_status
 from .recipes import recipe_identity, recipe_state
 from .reminder_readings import (
-    BREW_DAY_SOURCE, GRAVITY_CHOICES, NAMES, READING_REMINDERS, VOLUME_UNITS, entry_fields, gravity_choice, joined,
+    BREW_DAY_SOURCE, GRAVITY_CHOICES, NAMES, READING_REMINDERS, STAGE_NAMES, VOLUME_UNITS, entry_fields, gravity_choice, joined,
     level_receipt, log_recipe, most_used_volume_unit, newest_reading, reading_context, reading_data, reading_receipt,
     readings_receipt, refractometer_setup, reminder_answer, vessel_volumes, which_kettle,
 )
@@ -40,14 +41,16 @@ SPARGE_TOLERANCE = 1e-9
 
 
 class APIError(ValueError):
-    def __init__(self, status: int, message: str, reason: Optional[str] = None):
+    def __init__(self, status: int, message: str, reason: Optional[str] = None, *, saved=None):
         super().__init__(message)
         self.status = status
         # Which conflict it is, for a caller that acts on it rather than showing the sentence.
         self.reason = reason
+        self.saved = saved
 
     def body(self) -> dict:
-        return {"error": str(self), **({"reason": self.reason} if self.reason else {})}
+        return {"error": str(self), **({"reason": self.reason} if self.reason else {}),
+                **({"saved": self.saved} if self.saved is not None else {})}
 
 
 def _object(value, allowed, required=()):
@@ -217,6 +220,7 @@ def validate_manual_data(kind, data):
         _object(data, {
             "vessel", "vessel_id", "recipe_prompt_id", "recipe_link_id", "measurement_stage", "name", "amount", "unit",
             "addition_type", "alpha_acid_percent", "quantity_input", "recipe_hop_key", "recipe_addition_key",
+            "recipe_addition_occurrence", "recipe_addition_name",
         } | correction, {"vessel", "name", "amount", "unit"})
         for field in ("vessel", "name", "unit"):
             _text(data[field], field)
@@ -224,7 +228,7 @@ def validate_manual_data(kind, data):
             raise ValueError("Addition amount must be positive")
         if "quantity_input" in data:
             _text(data["quantity_input"], "Original quantity", 128)
-        if "addition_type" in data and data["addition_type"] not in ("hops", "water", "fining"):
+        if "addition_type" in data and data["addition_type"] not in ("hops", "water", "fining", "other"):
             raise ValueError("Choose a supported addition type")
         if data.get("addition_type") == "hops" and data["unit"].casefold() not in ("oz", "g", "lb", "kg"):
             raise ValueError("Hop additions need a weight unit: oz, g, lb, or kg")
@@ -234,8 +238,16 @@ def validate_manual_data(kind, data):
                 raise ValueError("A recipe hop slot requires hops and a confirmed recipe link")
         if "recipe_addition_key" in data:
             _text(data["recipe_addition_key"], "Recipe addition slot", 256)
-            if data.get("addition_type") != "fining" or "recipe_link_id" not in data:
-                raise ValueError("A recipe fining slot requires a fining and a confirmed recipe link")
+            if data.get("addition_type") not in ("fining", "other") or "recipe_link_id" not in data:
+                raise ValueError("A recipe addition slot requires a non-hop addition and a confirmed recipe link")
+        if "recipe_addition_occurrence" in data:
+            _text(data["recipe_addition_occurrence"], "Addition occurrence", 64)
+            if not (data.get("recipe_hop_key") or data.get("recipe_addition_key")):
+                raise ValueError("An addition occurrence requires a recipe slot")
+        if "recipe_addition_name" in data:
+            _text(data["recipe_addition_name"], "Planned addition name", 256)
+            if "recipe_addition_occurrence" not in data:
+                raise ValueError("A planned addition name requires an addition occurrence")
         if "alpha_acid_percent" in data:
             if data.get("addition_type") != "hops":
                 raise ValueError("Alpha acid percentage is only supported for hop additions")
@@ -476,6 +488,80 @@ def _same_level(level, reading) -> bool:
             and level["unit"] == reading["unit"])
 
 
+def _addition_slot(kind):
+    return "recipe_hop_key" if kind == "hops" else "recipe_addition_key"
+
+
+def _addition_batch(body, single):
+    context = {"day_id", "recipe_link_id"}
+    fields = {"entry_id", "addition_key", "occurrence_id", "actual"}
+    keys = context | (fields if single else {"additions"})
+    _object(body, keys, keys)
+    rows = [{key: body[key] for key in fields}] if single else body["additions"]
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 50:
+        raise ValueError("Send between one and 50 additions.")
+    result = []
+    for row in rows:
+        _object(row, fields, fields)
+        actual = row["actual"]
+        required = {"type", "name", "amount", "unit"}
+        _object(actual, required | {"alpha_acid_percent"}, required)
+        kind = actual["type"]
+        if kind not in ("hops", "fining", "other"):
+            raise ValueError("Choose hops, fining or another boil addition.")
+        name = _text(actual["name"], "Addition name").strip()
+        amount = _finite(actual["amount"], "Addition amount")
+        if amount <= 0:
+            raise ValueError("Addition amount must be positive.")
+        unit = UNITS.get(_text(actual["unit"], "Addition unit").strip().casefold())
+        if unit is None or kind == "hops" and unit not in HOP_UNITS:
+            raise ValueError("Choose a supported unit for this addition.")
+        alpha = {}
+        if "alpha_acid_percent" in actual:
+            percent = _finite(actual["alpha_acid_percent"], "Alpha acid percentage")
+            if kind != "hops" or not 0 <= percent <= 100:
+                raise ValueError("Alpha acid must be between 0 and 100 percent and is only for hops.")
+            alpha["alpha_acid_percent"] = percent
+        result.append({
+            "entry_id": _uuid(row["entry_id"], "entry_id"),
+            "addition_key": _text(row["addition_key"], "Addition slot", 256),
+            "occurrence_id": _text(row["occurrence_id"], "Addition occurrence", 64),
+            "actual": {"type": kind, "name": name, "amount": amount, "unit": unit, **alpha},
+        })
+    if any(len({row[key] for row in result}) != len(result) for key in ("entry_id", "addition_key", "occurrence_id")):
+        raise ValueError("Send each addition and entry ID only once.")
+    return _uuid(body["day_id"], "day_id"), _uuid(body["recipe_link_id"], "recipe_link_id"), result
+
+
+def _same_addition(entry, row, day_id, link_id):
+    actual, data = row["actual"], entry.data
+    return (entry.day_id == day_id and entry.kind == "addition" and entry.source_id == BREW_DAY_SOURCE
+            and data.get("recipe_link_id") == link_id and data.get("recipe_addition_occurrence") == row["occurrence_id"]
+            and data.get(_addition_slot(actual["type"])) == row["addition_key"]
+            and data.get("addition_type") == actual["type"]
+            and all(_same_json(data.get(key), actual.get(key)) for key in ("name", "amount", "unit", "alpha_acid_percent")))
+
+
+def _addition_receipt(entries, single):
+    first = entries[0]
+    stage, vessel = first.data["measurement_stage"], first.data["vessel"]
+    step = (first.data.get("recipe_hop_key") or first.data["recipe_addition_key"]).rsplit(":", 1)[0]
+    if any(entry.data["measurement_stage"] != stage or entry.data["vessel_id"] != first.data["vessel_id"]
+           or (entry.data.get("recipe_hop_key") or entry.data["recipe_addition_key"]).rsplit(":", 1)[0] != step
+           for entry in entries):
+        raise ValueError("Send additions from one step and vessel at a time.")
+    saved = [{**saved_addition(entry),
+              "addition_key": entry.data[_addition_slot(entry.data["addition_type"])],
+              "occurrence_id": entry.data["recipe_addition_occurrence"]} for entry in entries]
+    result = {"day_id": first.day_id, "stage": stage, "vessel": vessel,
+              "text": f"{joined(item['text'] for item in saved)} recorded in BrewScribe ({STAGE_NAMES[stage]}, {vessel})"}
+    if single:
+        fields = ("entry_id", "addition_key", "occurrence_id")
+        return {**result, **{key: saved[0][key] for key in fields},
+                "saved": {key: value for key, value in saved[0].items() if key not in (*fields, "text")}}
+    return {**result, "saved": saved}
+
+
 class BrewDayService:
     def __init__(self, store: BrewDayStore, summaries=None, vessels=None, recipe=None, settings=None, reminder=None):
         self.store = store
@@ -645,6 +731,107 @@ class BrewDayService:
                       key=lambda day: day.started_at, reverse=True)
         for day in days:
             yield self.store.entries(day.day_id)
+
+    def _addition_context(self, snapshot, raw_recipe):
+        link = snapshot["recipe_link"]
+        current = self._current_recipe(raw_recipe)
+        if current is None or self.vessels is None:
+            raise APIError(503, "BrewScribe can't read the current CraftBeerPi recipe and kettles.")
+        if not link or not link["recipe"] or recipe_identity(link["recipe"]) != recipe_identity(current):
+            return None, [], "BrewScribe can't match this recipe to the open log. Check the recipe link on BrewScribe's page."
+        try:
+            vessels = vessel_list(self.vessels())
+        except (OSError, ValueError, TypeError) as error:
+            logger.exception("Could not read CraftBeerPi's kettles for Brew Day additions")
+            raise APIError(503, "BrewScribe can't read CraftBeerPi's kettles.") from error
+        day = snapshot["day"]
+        return link, addition_offers(day, link, current, self.summaries.addition_recipe(day.day_id, current),
+                                     vessels, snapshot["entries"]), None
+
+    def _brew_day_additions(self, raw_recipe):
+        day = self.store.open_day()
+        if day is None:
+            return 200, {"log": None, "why_not": NO_OPEN_LOG, "recipe_link_id": None, "additions": []}
+        link, offers, problem = self._addition_context(self.store.snapshot(day.day_id), raw_recipe)
+        return 200, {"log": {"day_id": day.day_id, "name": day.name}, "why_not": problem,
+                     "recipe_link_id": link["entry_id"] if link else None, "additions": offers}
+
+    def _save_brew_day_additions(self, body, raw_recipe):
+        single = isinstance(body, dict) and "additions" not in body
+        day_id, link_id, rows = _addition_batch(body, single)
+        previous = [self.store.entry(row["entry_id"]) for row in rows]
+        if any(entry and not _same_addition(entry, row, day_id, link_id) for row, entry in zip(rows, previous)):
+            raise APIError(409, "That entry ID already belongs to a different record. Nothing was saved.", "entry_id_reused")
+        if all(previous):
+            return 200, _addition_receipt(previous, single)
+        day = self.store.open_day()
+        if day is None or day.day_id != day_id:
+            raise _not_open(day.day_id if day else None)
+        snapshot = self.store.snapshot(day_id)
+        matching = {entry.entry_id: entry for entry in snapshot["entries"]}
+        previous = [entry or matching.get(row["entry_id"]) for row, entry in zip(rows, previous)]
+        if any(entry and not _same_addition(entry, row, day_id, link_id) for row, entry in zip(rows, previous)):
+            raise APIError(409, "That entry ID already belongs to a different record. Nothing was saved.", "entry_id_reused")
+        if all(previous):
+            return 200, _addition_receipt(previous, single)
+        link, offers, problem = self._addition_context(snapshot, raw_recipe)
+        if not link or link["entry_id"] != link_id:
+            raise APIError(409, problem or "The recipe link changed. Open RECORD again.", "recipe_changed")
+        by_occurrence = {(offer["addition_key"], offer["occurrence_id"]): offer for offer in offers}
+        chosen = [by_occurrence.get((row["addition_key"], row["occurrence_id"])) for row in rows]
+        if any(offer is None for offer in chosen):
+            raise APIError(409, "These recipe additions changed. Open RECORD again.", "occurrence_changed")
+        if len({(offer["step_id"], offer["stage"]) for offer in chosen}) != 1:
+            raise ValueError("Send additions from one step and stage at a time.")
+        items = []
+        if any(previous):
+            raise APIError(409, "Part of this batch was already saved. Reopen RECORD for the remaining additions.",
+                           "addition_recorded")
+        for row, offer in zip(rows, chosen):
+            if offer["saved"]:
+                raise APIError(409, "That addition is already recorded in BrewScribe.", "addition_recorded",
+                               saved=offer["saved"])
+            if offer["problem"]:
+                raise APIError(409, offer["problem"], "vessel_unknown" if not offer["vessel"] else "occurrence_changed")
+            actual, vessel = row["actual"], offer["vessel"]
+            if actual["type"] != offer["planned"]["type"]:
+                raise ValueError("The addition type must match the recipe slot.")
+            if WHIRLFLOC.search(offer["planned"]["name"]) and actual["unit"] != "tablet":
+                raise ValueError("Record Whirlfloc in tablets, not by weight.")
+            data = {
+                "vessel": vessel["name"], "vessel_id": vessel["id"], "measurement_stage": offer["stage"],
+                "recipe_link_id": link_id, _addition_slot(actual["type"]): row["addition_key"],
+                "recipe_addition_occurrence": row["occurrence_id"],
+                "addition_type": actual["type"], **{key: value for key, value in actual.items() if key != "type"},
+            }
+            if offer["planned"]["name"]:
+                data["recipe_addition_name"] = offer["planned"]["name"][:256]
+            validate_manual_data("addition", data)
+            items.append((row["entry_id"], "addition", data))
+        try:
+            entries, new = self.store.append_readings_on_receipt(
+                day_id, BREW_DAY_SOURCE, items, lambda entry, index: _same_addition(entry, rows[index], day_id, link_id),
+                expected_sequence=snapshot["last_sequence"],
+            )
+        except NotOpenError as error:
+            raise _not_open(error.open_day_id) from error
+        except ConflictError as error:
+            retry = [self.store.entry(row["entry_id"]) for row in rows]
+            if any(entry and not _same_addition(entry, row, day_id, link_id) for row, entry in zip(rows, retry)):
+                raise APIError(409, "That entry ID already belongs to a different record. Nothing was saved.",
+                               "entry_id_reused") from error
+            if all(retry):
+                return 200, _addition_receipt(retry, single)
+            fresh_snapshot = self.store.snapshot(day_id)
+            _, fresh_offers, _ = self._addition_context(fresh_snapshot, raw_recipe)
+            occurrences = {row["occurrence_id"] for row in rows}
+            saved = next((offer["saved"] for offer in fresh_offers
+                          if offer["occurrence_id"] in occurrences and offer["saved"]), None)
+            if saved:
+                raise APIError(409, "That addition is already recorded in BrewScribe.", "addition_recorded",
+                               saved=saved) from error
+            raise APIError(409, "The brew log changed while saving. Open RECORD again.", "occurrence_changed") from error
+        return (201 if new else 200), _addition_receipt(entries, single)
 
     def _brew_day_facts(self, day_id, entries) -> dict:
         """What every reminder's readings share in the answer to Brew Day: the temperature unit; the volume unit, as the
@@ -920,6 +1107,14 @@ class BrewDayService:
                 return self._brew_day_readings(recipe_snapshot)
             if method == "POST":
                 return self._save_brew_day_reading(body, recipe_snapshot)
+            raise APIError(405, "Method not allowed")
+        if parts == ["api", "brew-day", "additions"]:
+            if query:
+                raise ValueError("Brew Day's additions route does not accept query parameters")
+            if method == "GET":
+                return self._brew_day_additions(recipe_snapshot)
+            if method == "POST":
+                return self._save_brew_day_additions(body, recipe_snapshot)
             raise APIError(405, "Method not allowed")
         if parts == ["api", "days"]:
             if method == "GET":

@@ -366,6 +366,41 @@ class CraftBeerPiHTTPTests(unittest.IsolatedAsyncioTestCase):
                          (5.4, 10.0, 4.6, "hlt-id"))
         self.assertIsNone(store.kept_level(day.day_id))
 
+    async def test_brew_day_can_record_an_addition_but_get_and_other_origins_cannot(self):
+        from cbpi.api.dataclasses import Step, Props
+        from cbpi.api.step import StepState
+
+        bridge = self.extension.bridge
+        cbpi, store = bridge.cbpi, bridge.service.store
+        cbpi.kettle.data.append(SimpleNamespace(id="bk", name="Boil Kettle"))
+        cbpi.step.profile = [Step("boil", "Boil", type="BoilStep", status=StepState.ACTIVE,
+                                  props=Props({"Kettle": "bk", "Hop_1": 15, "Hop_1_text": "1 Whirlfloc Tablet"}))]
+        day = store.start_day()
+        link = str(uuid4())
+        response = await self.client.get("/brewscribe/api/recipe")
+        recipe = (await response.json())["recipe"]
+        response = await self.client.post(f"/brewscribe/api/days/{day.day_id}/recipe-link",
+                                          json={"entry_id": link, "recipe": recipe})
+        self.assertEqual(response.status, 200)
+        route = "/brewscribe/api/brew-day/additions"
+        response = await self.client.get(route)
+        self.assertEqual(response.status, 200)
+        offer, = (await response.json())["additions"]
+        entry_id = str(uuid4())
+        body = {"day_id": day.day_id, "recipe_link_id": link, "additions": [{
+            "addition_key": offer["addition_key"], "occurrence_id": offer["occurrence_id"], "entry_id": entry_id,
+            "actual": {"type": "fining", "name": "Whirlfloc", "amount": .5, "unit": "tablet"},
+        }]}
+        response = await self.client.post(route, json=body, headers={"Origin": "https://unrelated.invalid"})
+        self.assertEqual(response.status, 403)
+        self.assertIsNone(store.entry(entry_id))
+        response = await self.client.post(route, json=body)
+        self.assertEqual(response.status, 201)
+        self.assertEqual((await response.json())["saved"][0]["entry_id"], entry_id)
+        response = await self.client.post(route, json=body)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(store.entry(entry_id).data["amount"], .5)
+
     async def test_duplicate_json_keys_and_oversized_uploads_are_rejected(self):
         response = await self.client.post(
             "/brewscribe/api/days", data='{"day_id":"a","day_id":"b"}',

@@ -491,6 +491,7 @@ class BrewDayStore:
                 raise ConflictError("An entry ID was reused with different content")
             return self._entry(db, previous)
         self._check_references(db, day_id, entry_id, entry)
+        self._check_addition_slot(db, day_id, entry)
         name = entry.data.get("name")
         if entry.kind == "addition" and isinstance(name, str) and re.search(r"\bwhir(?:l)?floc\b", name, re.IGNORECASE):
             if entry.data.get("addition_type") not in (None, "fining"):
@@ -522,6 +523,43 @@ class BrewDayStore:
         return self._entry(
             db, db.execute("SELECT * FROM entries WHERE entry_id=?", (entry_id,)).fetchone()
         )
+
+    @staticmethod
+    def _check_addition_slot(db, day_id, entry):
+        """A worksheet save must not race a Brew Day confirmation of the same recipe slot."""
+        data = entry.data
+        key = data.get("recipe_hop_key") or data.get("recipe_addition_key")
+        if entry.kind != "addition" or not key or "replaces" in data or "recipe_addition_occurrence" in data:
+            return
+        step = key.rsplit(":", 1)[0]
+        link = data.get("recipe_link_id")
+        row = db.execute("SELECT sequence, data FROM entries WHERE entry_id=?", (link,)).fetchone()
+        start = row["sequence"]
+        steps = json.loads(row["data"])["recipe"]["steps"]
+        reset_steps = {step, steps[0]["id"]} if steps else {step}
+        rows = db.execute(
+            "SELECT sequence, entry_id, kind, data FROM entries WHERE day_id=? AND sequence>? AND "
+            "kind IN ('addition', 'withdrawal', 'step') ORDER BY sequence", (day_id, start),
+        )
+        entries = []
+        for row in rows:
+            entry_data = json.loads(row["data"])
+            if row["kind"] == "step":
+                observed = entry_data.get("step", {})
+                if (entry_data.get("event") == "step_state_observed" and observed.get("status") == "I"
+                        and observed.get("id") in reset_steps):
+                    entries.clear()
+                continue
+            entries.append({**dict(row), "data": entry_data})
+        gone = superseded_entries(entries)
+        for previous in entries:
+            saved = previous["data"]
+            saved_key = saved.get("recipe_hop_key") or saved.get("recipe_addition_key")
+            if (previous["kind"] == "addition" and previous["entry_id"] not in gone
+                    and saved.get("recipe_link_id") == link and saved.get("recipe_addition_occurrence")
+                    and saved_key in (key, key + "#1")
+                    and saved.get("recipe_addition_name", saved.get("name", "")).casefold() == data["name"].casefold()):
+                raise ConflictError("This recipe addition was already recorded in Brew Day.")
 
     @staticmethod
     def _check_references(db, day_id: str, entry_id: str, entry: Entry):
@@ -740,7 +778,7 @@ class BrewDayStore:
             return self._append(db, day_id, [entry], reading, source_clock_trusted=True)[0], True
 
     def append_readings_on_receipt(
-        self, day_id: str, source_id: str, readings: list, same: Callable,
+        self, day_id: str, source_id: str, readings: list, same: Callable, *, expected_sequence=None,
     ) -> tuple[list[StoredEntry], bool]:
         """Save several readings into the open brew log together, all or none, timed when the server receives them, by
         the same rules as append. readings is a list of (entry_id, kind, data). An entry ID already saved is kept as it
@@ -764,6 +802,12 @@ class BrewDayStore:
                 open_day = db.execute("SELECT day_id FROM brew_days WHERE status != 'finished'").fetchone()
                 if open_day is None or open_day["day_id"] != day_id:
                     raise NotOpenError(None if open_day is None else open_day["day_id"])
+                if expected_sequence is not None:
+                    sequence = db.execute(
+                        "SELECT COALESCE(MAX(sequence), 0) FROM entries WHERE day_id=?", (day_id,),
+                    ).fetchone()[0]
+                    if saved or expected_sequence != sequence:
+                        raise ConflictError("The brew log changed while saving these additions")
                 reading = self._record_clock(db, reading)
                 entries = [Entry(entry_id, kind, reading.wall_time, source_id, data, reading.context())
                            for entry_id, kind, data in fresh]

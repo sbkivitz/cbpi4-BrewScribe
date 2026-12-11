@@ -712,6 +712,20 @@ class SummaryManager:
                 "boil_litres": recipe["boil_litres"], "sparge_litres": sparge["infuse_litres"] if sparge else None,
                 "yeasts": yeasts}
 
+    def addition_recipe(self, day_id: str, recipe: dict) -> Optional[dict]:
+        """Use the linked recipe's structured ingredients, not a different brew's saved file."""
+        source = source_fields(recipe)
+        folder = self._folder(day_id)
+        kept = self._kept_source(folder)
+        name = source.get("source_xml_recipe") or recipe["name"]
+        if source:
+            data = _read_recipe(folder / "recipe.xml") if kept == source else self._own_file(source)
+        elif not kept:
+            data, _, _ = self._recipe(day_id, [])
+        else:
+            data = self._upload_with(name)
+        return read_recipe(data, [name]) if data is not None else None
+
     def _report_temperature_unit(self, day_id: str, recipe: dict) -> str:
         """The unit an open brew's report will give the recipe file's temperatures in: the one its temperature logs
         share, as chosen when its log opened, since the report's logs are those; else the file's own

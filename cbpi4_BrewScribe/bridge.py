@@ -250,7 +250,7 @@ class CraftBeerPiBridge:
                     for selected in self.service.summaries.temperatures.sensors
                 ]
             parts = path.strip("/").split("/")
-            if path == "/api/brew-day/readings":
+            if path in ("/api/brew-day/readings", "/api/brew-day/additions"):
                 # As for a recipe link, CraftBeerPi's recipe is copied here, on its event loop. A recipe that can't be
                 # read leaves BrewScribe unable to tell a reading's vessel, which the answer then says.
                 try:

@@ -487,9 +487,22 @@ function renderRecipeChoices(items, prefix, kind, form) {
    ingredient. Another ingredient put in the slot in CraftBeerPi since (a hop swapped mid-brew) is still to record. */
 const recipeAdditionMark = (key, name) => JSON.stringify([key, name]);
 function renderRecipeAdditions(entries) {
-  recordedRecipeAdditions = new Set(entries.filter(entry => entry.data.recipe_link_id === contextRecipeLinkId &&
-    (entry.data.recipe_hop_key || entry.data.recipe_addition_key))
-    .map(entry => recipeAdditionMark(entry.data.recipe_hop_key || entry.data.recipe_addition_key, entry.data.name)));
+  const resets = new Map(), steps = recipeForFollowing?.steps || [];
+  let resetAll = 0;
+  for (const entry of entries) {
+    const {event, step} = entry.data;
+    if (entry.kind !== "step" || event !== "step_state_observed" || step?.status !== "I") continue;
+    if (step.id === steps[0]?.id) resetAll = Math.max(resetAll, entry.sequence);
+    else resets.set(step.id, Math.max(resets.get(step.id) || 0, entry.sequence));
+  }
+  recordedRecipeAdditions = new Set(entries.flatMap(entry => {
+    const {recipe_link_id, recipe_hop_key, recipe_addition_key, recipe_addition_name, name} = entry.data;
+    const key = recipe_hop_key || recipe_addition_key;
+    if (!key || recipe_link_id !== contextRecipeLinkId) return [];
+    const stepId = key.slice(0, key.lastIndexOf(":"));
+    if (!entry.pending && entry.sequence <= Math.max(resetAll, resets.get(stepId) || 0)) return [];
+    return [recipeAdditionMark(key.replace(/#1$/, ""), recipe_addition_name || name)];
+  }));
   renderRecipeChoices(expectedHops, "recipe-hop", "hops", "hops-form");
   renderRecipeChoices(expectedFinings, "recipe-addition", "addition", "addition-form");
 }
