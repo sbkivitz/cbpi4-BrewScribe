@@ -42,7 +42,7 @@ LIFECYCLE = {
     "started": "Brew log started", "finished": "Brew log closed", "resumed": "Brew log resumed",
     "interrupted": "Brew log interrupted", "interruption_detected": "Brew log interrupted",
 }
-ADDITION_TYPES = {"hops": "Hops", "water": "Water treatment", "fining": "Fining"}
+ADDITION_TYPES = {"hops": "Hops", "water": "Water treatment", "fining": "Fining", "yeast": "Yeast"}
 AR = '<span class="ar">→</span>'
 
 

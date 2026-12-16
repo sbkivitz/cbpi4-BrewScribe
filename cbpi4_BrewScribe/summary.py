@@ -30,7 +30,7 @@ from .calculations import refractometer_from_entry
 from .calculations import flow_from_timed_readings
 from .history import history as past_brews, record as history_record
 from .recipes import SOURCE_XML, source_fields
-from .report import display_zone, render_plain_report, render_report, yeast_text
+from .report import display_zone, render_plain_report, render_report, water_treatment, yeast_text
 from .report_data import (
     SPARGE_WATER, build, logs_temperature_unit, observed_recipe_names, observed_recipe_sources,
     recipe_file_temperature_unit,
@@ -711,6 +711,39 @@ class SummaryManager:
         return {"og": og if og is not None and 1.0 < og <= 1.2 else None, "top_up": bool(top_up and top_up > 0),
                 "boil_litres": recipe["boil_litres"], "sparge_litres": sparge["infuse_litres"] if sparge else None,
                 "yeasts": yeasts}
+
+    def brew_day_plan(self, day_id: str) -> Optional[dict]:
+        """Extended recipe plan for Brew Day pop-ups: everything in recipe_plan plus post-boil volume/boil-off figures
+        (for instant pre-boil gravity fix advice) and BeerXML water-treatment miscs (for inline salts/acid recording)."""
+        base = self.recipe_plan(day_id)
+        if base is None:
+            return None
+        entries = self.store.entries(day_id)
+        data, _, source = self._recipe(day_id, observed_recipe_sources(entries))
+        names = observed_recipe_names(entries) + ([source["source_xml_recipe"]] if source else [])
+        recipe = read_recipe(data, names) if data is not None and names else None
+        if recipe is None:
+            return base
+        equip = recipe["equipment_profile"]
+        treatments = [
+            {
+                "name": misc["name"],
+                "amount": misc["amount"],
+                "amount_text": misc["amount_text"],
+                "is_weight": bool(misc.get("is_weight")),
+                "use": misc.get("use") or "",
+            }
+            for misc in recipe["miscs"]
+            if water_treatment(misc) and misc.get("name")
+        ]
+        return {
+            **base,
+            "batch_litres": recipe["batch_litres"],
+            "trub_chiller_loss_litres": equip["trub_chiller_loss_litres"],
+            "boil_minutes": recipe["boil_minutes"],
+            "evaporation_percent": equip["evaporation_percent"],
+            "water_treatments": treatments,
+        }
 
     def addition_recipe(self, day_id: str, recipe: dict) -> Optional[dict]:
         """Use the linked recipe's structured ingredients, not a different brew's saved file."""

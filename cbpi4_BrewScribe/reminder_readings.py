@@ -19,6 +19,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
+from .calculations import (
+    boil_off_required, dilution_water, dry_extract_pounds, gravity_points, refractometer_from_entry,
+)
 from .recipe_reference import mash_ph_target
 from .recipes import recipe_identity, step_phase
 from .report_data import logged_recipe, sparge_levels
@@ -631,6 +634,271 @@ def _gravity_sample(choice: dict, setup: Optional[dict]) -> str:
     return "optional"
 
 
+_TREATMENT_QTY = re.compile(
+    r"^\s*(\d+(?:\.\d+)?)\s*(g|grams?|mg|oz|ounces?|ml|milliliters?|millilitres?|l|liters?|litres?|tsp|tbsp|tablet|tablets|campden|item|items|pkg|pkgs|packet|packets|pack|packs)\b",
+    re.IGNORECASE,
+)
+_UNIT_NORM = {
+    "g": "g", "gram": "g", "grams": "g", "mg": "mg", "oz": "oz", "ounce": "oz", "ounces": "oz",
+    "ml": "mL", "milliliter": "mL", "milliliters": "mL", "millilitre": "mL", "millilitres": "mL",
+    "l": "L", "liter": "L", "liters": "L", "litre": "L", "litres": "L",
+    "tsp": "tsp", "tbsp": "tbsp", "tablet": "tablet", "tablets": "tablet", "campden": "tablet",
+    "item": "item", "items": "item",
+    "pkg": "packet", "pkgs": "packet", "packet": "packet", "packets": "packet", "pack": "packet", "packs": "packet",
+}
+
+
+def _parse_amount_unit(amount_text: Optional[str], raw_amount, is_weight: bool = False, default_unit: str = "g"):
+    """Parse a BeerXML amount_text (e.g. '5.00 g', '2.5 mL', '2 pkg') into (amount, unit)."""
+    if isinstance(amount_text, str):
+        m = _TREATMENT_QTY.match(amount_text)
+        if m:
+            try:
+                val = float(m.group(1))
+                if math.isfinite(val) and val > 0:
+                    return round(val, 3), _UNIT_NORM[m.group(2).casefold()]
+            except ValueError:
+                pass
+    if isinstance(raw_amount, (int, float)) and not isinstance(raw_amount, bool) and math.isfinite(raw_amount) and raw_amount > 0:
+        if is_weight:
+            return round(float(raw_amount) * 1000.0, 2), "g"
+        return round(float(raw_amount), 2), default_unit
+    return None, default_unit
+
+
+def _entry_sg(data: dict) -> Optional[float]:
+    """Convert a saved gravity entry's data to specific gravity, or None if invalid."""
+    scale = data.get("scale")
+    value = data.get("value")
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+        return None
+    if scale == "sg":
+        return float(value) if 1.0 < value <= 1.3 else None
+    if scale == "brix":
+        try:
+            est = refractometer_from_entry(data)["estimated_sg"]
+            return est if 1.0 < est <= 1.3 else None
+        except ValueError:
+            return None
+    if scale == "plato":
+        if 0 < value <= 40:
+            est = 1.0 + value / (258.6 - (value / 258.2) * 227.1)
+            return est if 1.0 < est <= 1.3 else None
+    return None
+
+
+def preboil_gravity_check(entries, plan: Optional[dict], volume_unit: Optional[str]) -> Optional[dict]:
+    """Compare recorded pre-boil volume + gravity against the recipe's planned OG and post-boil volume,
+    returning projected OG and a concrete dilution / extra-boil / DME fix when off target by > 2 pts."""
+    if not plan or not plan.get("og"):
+        return None
+    vol_entry = standing_reading(entries, "pre_boil", "volume")
+    grav_entry = standing_reading(entries, "pre_boil", "gravity")
+    if vol_entry is None or grav_entry is None:
+        return None
+    pre_sg = _entry_sg(grav_entry.data)
+    if pre_sg is None:
+        return None
+    planned_og = float(plan["og"])
+    if not (1.0 < planned_og <= 1.2):
+        return None
+    unit = volume_unit if volume_unit in VOLUME_UNITS else vol_entry.data.get("unit")
+    if unit not in VOLUME_UNITS:
+        return None
+    pre_vol = _in_volume_unit(vol_entry.data["value"], vol_entry.data["unit"], unit)["value"]
+    if not pre_vol or pre_vol <= 0:
+        return None
+
+    boil_l = plan.get("boil_litres")
+    evap_pct = plan.get("evaporation_percent")
+    boil_min = plan.get("boil_minutes")
+    batch_l = plan.get("batch_litres")
+    trub_l = plan.get("trub_chiller_loss_litres") or 0.0
+
+    post_vol_l = None
+    boil_off_rate_l_hr = LITRES_PER_US_GALLON  # ~1.0 gal/hr fallback
+    if boil_l and evap_pct and boil_min and boil_l > 0 and evap_pct > 0 and boil_min > 0:
+        boil_off_rate_l_hr = boil_l * (evap_pct / 100.0)
+        post_vol_l = max(1.0, boil_l - boil_off_rate_l_hr * (boil_min / 60.0))
+    elif batch_l and batch_l > 0:
+        post_vol_l = batch_l + max(0.0, trub_l)
+        if boil_l and boil_min and boil_l > post_vol_l and boil_min > 0:
+            boil_off_rate_l_hr = max(0.5, (boil_l - post_vol_l) / (boil_min / 60.0))
+    if not post_vol_l or post_vol_l <= 0:
+        return None
+
+    post_vol = post_vol_l if unit == "l" else post_vol_l / LITRES_PER_US_GALLON
+    post_vol_gal = post_vol_l / LITRES_PER_US_GALLON
+    try:
+        actual_pts = gravity_points(pre_vol, pre_sg, unit)
+    except ValueError:
+        return None
+    projected_og = 1.0 + actual_pts / (post_vol_gal * 1000.0)
+    if not (1.0 < projected_og <= 1.3):
+        return None
+    delta_pts = int(round((projected_og - planned_og) * 1000.0))
+    decimals = VOLUME_UNITS[unit]["decimals"]
+    label = VOLUME_UNITS[unit]["label"]
+    base = {
+        "projected_og": round(projected_og, 3),
+        "planned_og": round(planned_og, 3),
+        "delta_points": delta_pts,
+        "unit": unit,
+        "unit_label": label,
+    }
+    if abs(delta_pts) <= 2:
+        return {
+            **base,
+            "status": "on_target",
+            "summary": f"Projected OG {projected_og:.3f} (on target for {planned_og:.3f}).",
+        }
+    if delta_pts > 2:
+        water = dilution_water(post_vol, projected_og, planned_og, unit)
+        return {
+            **base,
+            "status": "high",
+            "dilution_water": round(water, decimals),
+            "summary": (
+                f"Projected OG {projected_og:.3f} (+{delta_pts} pts over {planned_og:.3f}) - "
+                f"add {water:.{decimals}f} {label} water before boil."
+            ),
+        }
+    extra_boil = boil_off_required(post_vol, projected_og, planned_og, unit)
+    extra_boil_l = extra_boil if unit == "l" else extra_boil * LITRES_PER_US_GALLON
+    extra_min = max(1, int(round((extra_boil_l / max(0.5, boil_off_rate_l_hr)) * 60.0)))
+    dme_lb = dry_extract_pounds(post_vol, projected_og, planned_og, 44.0, unit)
+    if unit == "l":
+        dme_val, dme_unit, dme_txt = round(dme_lb * 453.59237), "g", f"{round(dme_lb * 453.59237)} g"
+    else:
+        dme_val, dme_unit, dme_txt = round(dme_lb, 2), "lb", f"{dme_lb:.2f} lb"
+    return {
+        **base,
+        "status": "low",
+        "boil_off_extra": round(extra_boil, decimals),
+        "extra_minutes": extra_min,
+        "dme_amount": dme_val,
+        "dme_unit": dme_unit,
+        "summary": (
+            f"Projected OG {projected_og:.3f} ({abs(delta_pts)} pts under {planned_og:.3f}) - "
+            f"boil ~{extra_min} min longer ({extra_boil:.{decimals}f} {label}) or add {dme_txt} DME."
+        ),
+    }
+
+
+def _saved_additions(entries, stage: str, addition_type: str) -> list:
+    gone = superseded_entries(entries)
+    out = []
+    for entry in entries:
+        if entry.kind != "addition" or entry.entry_id in gone:
+            continue
+        data = entry.data
+        if data.get("measurement_stage") == stage and data.get("addition_type") == addition_type:
+            out.append(entry)
+    return out
+
+
+def _addition_saved_text(entry) -> str:
+    data = entry.data
+    amt = data["amount"]
+    amt_str = f"{amt:g}" if isinstance(amt, (int, float)) else str(amt)
+    base = f"{data['name']} {amt_str} {data['unit']}"
+    if data.get("temperature") is not None and data.get("temperature_unit") in ("c", "f"):
+        u = "°F" if data["temperature_unit"] == "f" else "°C"
+        base += f" at {data['temperature']:g} {u}"
+    return base
+
+
+def planned_treatments(plan: Optional[dict], entries) -> list:
+    """Water salts and acids from the recipe file + any already-saved HLT water treatments."""
+    saved_entries = _saved_additions(entries, "strike_water", "water")
+    by_name = {}
+    for e in saved_entries:
+        by_name.setdefault(e.data["name"].casefold(), []).append(e)
+    items = []
+    used_ids = set()
+    for misc in (plan or {}).get("water_treatments") or ():
+        amt, unit = _parse_amount_unit(misc.get("amount_text"), misc.get("amount"), bool(misc.get("is_weight")), "g")
+        matched = next((e for e in by_name.get(misc["name"].casefold(), ()) if e.entry_id not in used_ids), None)
+        if matched:
+            used_ids.add(matched.entry_id)
+        items.append({
+            "name": misc["name"],
+            "amount": amt,
+            "unit": unit,
+            "amount_text": misc.get("amount_text") or "",
+            "saved": None if matched is None else {
+                "entry_id": matched.entry_id,
+                "amount": matched.data["amount"],
+                "unit": matched.data["unit"],
+                "text": _addition_saved_text(matched),
+            },
+        })
+    for e in saved_entries:
+        if e.entry_id not in used_ids:
+            items.append({
+                "name": e.data["name"],
+                "amount": e.data["amount"],
+                "unit": e.data["unit"],
+                "amount_text": "",
+                "saved": {
+                    "entry_id": e.entry_id,
+                    "amount": e.data["amount"],
+                    "unit": e.data["unit"],
+                    "text": _addition_saved_text(e),
+                },
+            })
+    return items
+
+
+def planned_yeasts(plan: Optional[dict], entries) -> list:
+    """Yeast strains from the recipe file + any already-saved yeast pitch additions at transfer."""
+    saved_entries = _saved_additions(entries, "transfer", "yeast")
+    by_name = {}
+    for e in saved_entries:
+        by_name.setdefault(e.data["name"].casefold(), []).append(e)
+    items = []
+    used_ids = set()
+    for y in (plan or {}).get("yeasts") or ():
+        name = y.get("name") or y.get("product_id") or "Yeast"
+        amt, unit = _parse_amount_unit(y.get("amount_text"), None, False, "packet")
+        if amt is None:
+            amt = 1.0
+        matched = next((e for e in by_name.get(name.casefold(), ()) if e.entry_id not in used_ids), None)
+        if matched:
+            used_ids.add(matched.entry_id)
+        items.append({
+            "name": name,
+            "amount": amt,
+            "unit": unit,
+            "text": y.get("text") or name,
+            "saved": None if matched is None else {
+                "entry_id": matched.entry_id,
+                "amount": matched.data["amount"],
+                "unit": matched.data["unit"],
+                "temperature": matched.data.get("temperature"),
+                "temperature_unit": matched.data.get("temperature_unit"),
+                "text": _addition_saved_text(matched),
+            },
+        })
+    for e in saved_entries:
+        if e.entry_id not in used_ids:
+            items.append({
+                "name": e.data["name"],
+                "amount": e.data["amount"],
+                "unit": e.data["unit"],
+                "text": e.data["name"],
+                "saved": {
+                    "entry_id": e.entry_id,
+                    "amount": e.data["amount"],
+                    "unit": e.data["unit"],
+                    "temperature": e.data.get("temperature"),
+                    "temperature_unit": e.data.get("temperature_unit"),
+                    "text": _addition_saved_text(e),
+                },
+            })
+    return items
+
+
 def reminder_answer(title: str, facts: dict, context: Optional[dict] = None, entries=()) -> dict:
     """One reminder in the answer to GET /api/brew-day/readings. facts are what its readings share: temperature_unit and
     volume_unit, the open brew's plan from its recipe file (recipe_plan in summary.py), the gravity choice to start in
@@ -639,7 +907,7 @@ def reminder_answer(title: str, facts: dict, context: Optional[dict] = None, ent
     reminder = READING_REMINDERS[title]
     stage = reminder["stage"]
     first = next(item["kind"] for item in reminder["readings"] if item["asked"])
-    return {
+    answer = {
         "title": title, "stage": stage, "stage_name": STAGE_NAMES[stage],
         "vessel": context["vessel"]["name"] if context and context["vessel"] else None,
         "vessel_problem": context["vessel_problem"] if context else None,
@@ -647,6 +915,19 @@ def reminder_answer(title: str, facts: dict, context: Optional[dict] = None, ent
         "readings": [_reading(item["kind"], item["asked"], stage, facts, context, entries)
                      for item in reminder["readings"]],
     }
+    if stage == "pre_boil" and context is not None:
+        check = preboil_gravity_check(entries, facts.get("plan"), facts.get("volume_unit"))
+        if check is not None:
+            answer["gravity_check"] = check
+    elif stage == "strike_water" and context is not None:
+        items = planned_treatments(facts.get("plan"), entries)
+        if items:
+            answer["treatments"] = items
+    elif stage == "transfer" and context is not None:
+        items = planned_yeasts(facts.get("plan"), entries)
+        if items:
+            answer["yeasts"] = items
+    return answer
 
 
 def vessel_volumes(entries, kept: Optional[dict], unit: Optional[str]) -> list:
@@ -733,24 +1014,29 @@ def reading_receipt(entry) -> dict:
 
 
 def saved_text(kind: str, entry) -> str:
-    """A saved reading in words, as Brew Day shows it: "pH 5.40", "1.048 SG", "6.40 gal", "5.40 gal (HLT 10.00 → 4.60)"."""
+    """A saved reading or addition in words, as Brew Day shows it: "pH 5.40", "1.048 SG", "6.40 gal", "Gypsum 5 g"."""
     data = entry.data
     if kind == "ph":
         return reading_text("ph", data["value"])
     if kind == "gravity":
         return gravity_text(data["value"], data["scale"])
+    if kind == "addition":
+        return _addition_saved_text(entry)
     return sparge_text(data) if kind == "sparge_water" else volume_text(data["value"], data["unit"])
 
 
-def readings_receipt(entries: list, kinds: list) -> dict:
-    """The answer to readings saved together, from the entries as BrewScribe saved them, so sending them again gets the
-    same one: each reading's words, and a sentence for Brew Day's log."""
+def readings_receipt(entries: list, kinds: list, gravity_check: Optional[dict] = None) -> dict:
+    """The answer to readings (and optional inline additions) saved together, from the entries as BrewScribe saved
+    them, so sending them again gets the same one: each reading's words, and a sentence for Brew Day's log."""
     stage, vessel = entries[0].data["measurement_stage"], entries[0].data["vessel"]
     saved = [{"entry_id": entry.entry_id, "kind": kind, "text": saved_text(kind, entry)}
              for entry, kind in zip(entries, kinds)]
     words = [f"Sparge water {item['text']}" if item["kind"] == "sparge_water" else item["text"] for item in saved]
-    return {"day_id": entries[0].day_id, "stage": stage, "vessel": vessel, "saved": saved,
-            "text": f"{joined(words)} saved in BrewScribe ({STAGE_NAMES[stage]}, {vessel})"}
+    receipt = {"day_id": entries[0].day_id, "stage": stage, "vessel": vessel, "saved": saved,
+               "text": f"{joined(words)} saved in BrewScribe ({STAGE_NAMES[stage]}, {vessel})"}
+    if gravity_check is not None:
+        receipt["gravity_check"] = gravity_check
+    return receipt
 
 
 def level_receipt(day_id: str, level: dict) -> dict:
