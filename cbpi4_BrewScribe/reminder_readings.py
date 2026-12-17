@@ -808,15 +808,24 @@ def _addition_saved_text(entry) -> str:
     return base
 
 
-def planned_treatments(plan: Optional[dict], entries) -> list:
-    """Water salts and acids from the recipe file + any already-saved HLT water treatments."""
-    saved_entries = _saved_additions(entries, "strike_water", "water")
+def planned_treatments(plan: Optional[dict], entries, stage: str = "strike_water") -> list:
+    """Water salts and acids from the recipe file + any already-saved water treatments for `stage`.
+
+    At `mash_start` (Mash Tun), treatments already recorded at `strike_water` (HLT) are omitted so only
+    salts/acids held back from the HLT are offered for mash-tun dosing."""
+    saved_entries = _saved_additions(entries, stage, "water")
+    earlier_hlt = (
+        {e.data["name"].casefold() for e in _saved_additions(entries, "strike_water", "water")}
+        if stage == "mash_start" else set()
+    )
     by_name = {}
     for e in saved_entries:
         by_name.setdefault(e.data["name"].casefold(), []).append(e)
     items = []
     used_ids = set()
     for misc in (plan or {}).get("water_treatments") or ():
+        if stage == "mash_start" and misc["name"].casefold() in earlier_hlt:
+            continue
         amt, unit = _parse_amount_unit(misc.get("amount_text"), misc.get("amount"), bool(misc.get("is_weight")), "g")
         matched = next((e for e in by_name.get(misc["name"].casefold(), ()) if e.entry_id not in used_ids), None)
         if matched:
@@ -919,8 +928,8 @@ def reminder_answer(title: str, facts: dict, context: Optional[dict] = None, ent
         check = preboil_gravity_check(entries, facts.get("plan"), facts.get("volume_unit"))
         if check is not None:
             answer["gravity_check"] = check
-    elif stage == "strike_water" and context is not None:
-        items = planned_treatments(facts.get("plan"), entries)
+    elif stage in ("strike_water", "mash_start") and context is not None:
+        items = planned_treatments(facts.get("plan"), entries, stage=stage)
         if items:
             answer["treatments"] = items
     elif stage == "transfer" and context is not None:

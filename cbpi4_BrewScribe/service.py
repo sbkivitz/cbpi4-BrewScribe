@@ -371,7 +371,7 @@ _READING_FIELDS = {
 }
 
 
-_INLINE_ADDITION_TYPE = {"strike_water": "water", "transfer": "yeast"}
+_INLINE_ADDITION_TYPE = {"strike_water": "water", "mash_start": "water", "transfer": "yeast"}
 
 
 def _brew_day_readings(body) -> dict:

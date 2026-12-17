@@ -172,6 +172,44 @@ class BrewDayEnhancementsTests(unittest.TestCase):
         # GET now marks both treatments as saved
         rem_after = self._reminder("BrewScribe: Record strike water")
         self.assertTrue(all(t["saved"] is not None for t in rem_after["treatments"]))
+        # Because both treatments were already recorded in HLT, Check mash pH omits them
+        rem_mash = self._reminder("Check mash pH")
+        self.assertNotIn("treatments", rem_mash)
+
+    def test_held_back_water_treatments_carry_over_to_check_mash_ph(self):
+        # Record only Lactic Acid in HLT; hold Gypsum back for the Mash Tun
+        status, _ = self.service.handle("POST", "/api/brew-day/readings", {
+            "day_id": self.day_id,
+            "title": "BrewScribe: Record strike water",
+            "readings": [{"entry_id": str(uuid.uuid4()), "kind": "volume", "value": 20.0, "unit": "us_gal"}],
+            "additions": [
+                {"entry_id": str(uuid.uuid4()), "name": "Lactic Acid", "amount": 3.0, "unit": "mL",
+                 "addition_type": "water"},
+            ],
+        })
+        self.assertEqual(status, 201)
+
+        # Check mash pH now offers ONLY the remaining Gypsum for Mash Tun dosing
+        rem_mash = self._reminder("Check mash pH")
+        self.assertEqual([t["name"] for t in rem_mash.get("treatments", [])], ["Gypsum (Calcium Sulfate)"])
+        self.assertIsNone(rem_mash["treatments"][0]["saved"])
+
+        # Save mash pH + Gypsum atomically at mash_start (Mash Tun)
+        status, receipt = self.service.handle("POST", "/api/brew-day/readings", {
+            "day_id": self.day_id,
+            "title": "Check mash pH",
+            "readings": [{"entry_id": str(uuid.uuid4()), "kind": "ph", "value": 5.38}],
+            "additions": [
+                {"entry_id": str(uuid.uuid4()), "name": "Gypsum (Calcium Sulfate)", "amount": 6.0, "unit": "g",
+                 "addition_type": "water"},
+            ],
+        })
+        self.assertEqual(status, 201)
+        self.assertEqual(receipt["vessel"], "Mash Tun")
+        self.assertIn("pH 5.38", receipt["text"])
+        self.assertIn("Gypsum (Calcium Sulfate) 6 g", receipt["text"])
+        rem_mash_after = self._reminder("Check mash pH")
+        self.assertIsNotNone(rem_mash_after["treatments"][0]["saved"])
 
     def test_inline_yeast_pitch_on_transfer_reminder(self):
         rem = self._reminder("BrewScribe: Record final volume and OG")
